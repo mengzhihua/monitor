@@ -494,3 +494,45 @@ test('cloud desktop opt-in controls bookmarks, navigation and file access per ac
   await page.goto('/?view=files')
   await expect(page.getByRole('button', { name: '前往插件管理' })).toBeVisible()
 })
+
+test('cloud desktop changes reach another open page for the same account', async ({ page, browser, request, baseURL }) => {
+  const update = async (token: string, enabled: boolean) => {
+    const response = await request.post('/api/v1/plugins/cloud-desktop', {
+      headers: { Authorization: 'Bearer ' + token, Origin: baseURL! }, data: { enabled },
+    })
+    expect(response.ok()).toBe(true)
+  }
+  await update('browser-admin-token', true)
+  await update('browser-admin-b-token', true)
+  const other = await browser.newContext({ baseURL, viewport: page.viewportSize() })
+  try {
+    const desktop = await other.newPage()
+    const separateAccount = await other.newPage()
+    const statusFrames: boolean[] = []
+    desktop.on('websocket', ws => ws.on('framereceived', ({ payload }) => {
+      const frame = JSON.parse(String(payload))
+      if (typeof frame.cloud_desktop === 'boolean') statusFrames.push(frame.cloud_desktop)
+    }))
+    await desktop.goto('/?view=files&token=browser-admin-token')
+    await separateAccount.goto('/?view=files&token=browser-admin-b-token')
+    await expect.poll(() => statusFrames).toEqual([true])
+    const shortcuts = (p: Page) => p.getByRole('region', { name: '桌面快捷方式' })
+    await expect(shortcuts(separateAccount)).toBeVisible()
+    await page.goto('/?view=plugins&token=browser-admin-token')
+    const checkbox = page.getByRole('checkbox', { name: '启用云桌面' })
+    await checkbox.uncheck()
+    await expect(desktop.getByRole('button', { name: '前往插件管理' })).toBeVisible()
+    await expect(shortcuts(desktop)).toHaveCount(0)
+    await expect(shortcuts(separateAccount)).toBeVisible()
+    await checkbox.check()
+    await expect(shortcuts(desktop)).toBeVisible()
+    await expect.poll(() => statusFrames).toEqual([true, false, true])
+    await other.setOffline(true)
+    await checkbox.uncheck()
+    await expect(page.getByRole('button', { name: '打开云桌面' })).toHaveCount(0)
+    await other.setOffline(false)
+    await expect.poll(() => statusFrames).toEqual([true, false, true, false])
+    await expect(desktop.getByRole('button', { name: '前往插件管理' })).toBeVisible()
+    await expect(shortcuts(separateAccount)).toBeVisible()
+  } finally { await other.close() }
+})

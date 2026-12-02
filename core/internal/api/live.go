@@ -25,8 +25,9 @@ import (
 // ?node=<id> (or {"node":"id"}) selects which node's samples to receive;
 // remote samples carry "node":"<id>".
 type liveHub struct {
-	log      *slog.Logger
-	upgrader websocket.Upgrader
+	cloudDesktopEnabled func(string) bool
+	log                 *slog.Logger
+	upgrader            websocket.Upgrader
 
 	mu          sync.RWMutex
 	conns       map[*liveConn]struct{}
@@ -37,13 +38,15 @@ type liveHub struct {
 }
 
 type liveConn struct {
-	ws      *websocket.Conn
-	send    chan liveFrame
-	mu      sync.RWMutex
-	node    string          // "" = local host
-	charts  map[string]bool // nil = all
-	resolve func(string) (string, bool)
-	allowed func(string) bool
+	principal      string
+	desktopChanged chan struct{} // nil unless the client subscribes to its personal setting
+	ws             *websocket.Conn
+	send           chan liveFrame
+	mu             sync.RWMutex
+	node           string          // "" = local host
+	charts         map[string]bool // nil = all
+	resolve        func(string) (string, bool)
+	allowed        func(string) bool
 }
 
 // Carry routing metadata beside the shared encoding so checking queued data
@@ -182,6 +185,21 @@ func (h *liveHub) broadcastAlarm(node string, e health.LogEntry) {
 	}
 }
 
+// Wake only this account's subscribers. The writer reads the committed value
+// when it sends, so concurrent saves and a full metrics queue cannot reorder it.
+func (h *liveHub) notifyCloudDesktop(principal string) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for c := range h.conns {
+		if c.desktopChanged != nil && c.principal == principal {
+			select {
+			case c.desktopChanged <- struct{}{}:
+			default: // a pending notification will read the latest setting
+			}
+		}
+	}
+}
+
 func (c *liveConn) wants(node, chart string) bool {
 	c.mu.RLock()
 	wants := c.node == node && (chart == "" || c.charts == nil || c.charts[chart])
@@ -229,6 +247,11 @@ func (h *liveHub) handle(w http.ResponseWriter, r *http.Request, node string, re
 		return
 	}
 	c := &liveConn{ws: ws, send: make(chan liveFrame, 256), node: node, resolve: resolve, allowed: allowed}
+	if u := userOf(r); r.URL.Query().Get("desktop") == "1" && shellPersonalAdmin(u) && h.cloudDesktopEnabled != nil {
+		c.principal = u.principal
+		c.desktopChanged = make(chan struct{}, 1)
+		c.desktopChanged <- struct{}{} // initial state also covers a reconnect
+	}
 	if q := r.URL.Query().Get("charts"); q != "" {
 		c.setCharts(strings.Split(q, ","))
 	}
@@ -306,6 +329,13 @@ func (h *liveHub) writer(c *liveConn) {
 			}
 			_ = c.ws.SetWriteDeadline(time.Now().Add(10 * time.Second))
 			if err := c.ws.WriteMessage(websocket.TextMessage, frame.payload); err != nil {
+				return
+			}
+		case <-c.desktopChanged:
+			_ = c.ws.SetWriteDeadline(time.Now().Add(10 * time.Second))
+			if err := c.ws.WriteJSON(struct {
+				Enabled bool `json:"cloud_desktop"`
+			}{h.cloudDesktopEnabled(c.principal)}); err != nil {
 				return
 			}
 		case <-ping.C:

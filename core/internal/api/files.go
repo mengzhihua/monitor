@@ -42,6 +42,7 @@ func (s *Server) handleCloudDesktopPlugin(w http.ResponseWriter, r *http.Request
 		http.Error(w, "云桌面设置保存失败", http.StatusServiceUnavailable)
 		return
 	}
+	s.live.notifyCloudDesktop(userOf(r).principal)
 	withAuditTarget(r, "cloud-desktop")
 	if *input.Enabled {
 		withAuditNote(r, "enable")

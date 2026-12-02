@@ -70,3 +70,15 @@ func BenchmarkLiveSampleDelivery(b *testing.B) {
 		})
 	}
 }
+
+func TestCloudDesktopNotificationsArePersonalAndCoalesced(t *testing.T) {
+	subscriber := &liveConn{principal: "alice", desktopChanged: make(chan struct{}, 1)}
+	other := &liveConn{principal: "bob", desktopChanged: make(chan struct{}, 1)}
+	legacy := &liveConn{principal: "alice"}
+	h := &liveHub{conns: map[*liveConn]struct{}{subscriber: {}, other: {}, legacy: {}}}
+	h.notifyCloudDesktop("alice")
+	h.notifyCloudDesktop("alice")
+	if len(subscriber.desktopChanged) != 1 || len(other.desktopChanged) != 0 {
+		t.Fatal("expected a single wake-up for Alice only")
+	}
+}

@@ -17,9 +17,10 @@ export const monitoringApi = {
   data: (chart: string, after: number, before = 0, points = 0, signal?: AbortSignal) =>
     get<DataResponse>(`/api/v1/data${nodeQuery({ chart, after, before, points })}`, signal),
   contexts: (signal?: AbortSignal) => get<{ contexts: Record<string, { family: string; title: string; units: string; charts: string[]; dimensions: string[]; priority: number }> }>(`/api/v1/contexts${nodeQuery({})}`, signal),
-  liveURL(charts: string[] = []) {
+  liveURL(charts: string[] = [], desktop = false) {
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
     const params: Record<string, string> = {}
+    if (desktop) params.desktop = '1'
     if (charts.length) params.charts = charts.join(',')
     return `${proto}//${location.host}/api/v1/live${nodeQuery(params)}`
   },

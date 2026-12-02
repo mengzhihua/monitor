@@ -42,7 +42,7 @@ const syncMobile = () => { isMobile.value = media.matches }
 const {
   info, charts, error, needToken, tokenInput, loginError, connected, oidcAvailable,
   alarms, alarmLog, functions, nodes, selectedNode, nodeNotice, isHub, currentNode,
-  healthOn, raised, logsAvailable, refresh, selectNode, forgetNode, refreshAlarms,
+  healthOn, raised, logsAvailable, refresh, setCloudDesktop, selectNode, forgetNode, refreshAlarms,
   submitToken: submitSessionToken, logout: logoutSession,
 } = useMonitorSession({
   alarmHistoryVisible,
@@ -147,7 +147,7 @@ const moduleEvents = computed(() => ({
   close: closeModule,
   ...(workspace.value === 'plugins' ? {
     desktopChanged: (enabled: boolean) => {
-      if (info.value?.platform) info.value.platform.cloud_desktop = enabled
+      setCloudDesktop(enabled)
       void refresh()
     },
     openDesktop: () => navigate('files'),

@@ -47,6 +47,7 @@ export function useMonitorSession(options: MonitorSessionOptions) {
   }))
   const logsAvailable = computed(() => !selectedNode.value || !functions.value.length || functions.value.some(fn => fn.name === 'logs'))
   let generation = 0
+  let desktopRevision = 0
   let loginAttempt = 0
   let disposed = false
   let activeLoad: AbortController | undefined
@@ -145,11 +146,24 @@ export function useMonitorSession(options: MonitorSessionOptions) {
     } catch (reason) { handleAuthenticationFailure(reason, request, signal) }
   }
 
+  function setCloudDesktop(enabled: boolean) {
+    if (typeof info.value?.platform?.cloud_desktop !== 'boolean') return
+    desktopRevision++
+    info.value.platform.cloud_desktop = enabled
+  }
+
   async function load(signal: AbortSignal) {
+    const revision = desktopRevision
+    const token = auth.token
     const request = context()
     try {
       const [metadata, chartResponse] = await Promise.all([monitoringApi.info(signal), monitoringApi.charts(signal)])
       if (!isCurrent(request, signal)) return
+      // A saved setting or live update may arrive while this snapshot is loading.
+      if (revision !== desktopRevision && token === auth.token && typeof metadata.platform?.cloud_desktop === 'boolean'
+        && typeof info.value?.platform?.cloud_desktop === 'boolean') {
+        metadata.platform.cloud_desktop = info.value.platform.cloud_desktop
+      }
       info.value = metadata
       await refreshNodes(signal)
       if (!isCurrent(request, signal)) return
@@ -322,6 +336,7 @@ export function useMonitorSession(options: MonitorSessionOptions) {
     selection.node = selectedNode.value
     syncNodeURL(selectedNode.value)
     live.onState = onLiveState
+    live.onCloudDesktop = setCloudDesktop
     live.onAlarm = onAlarmEvent
     fetch('/api/v1/auth/oidc/status', { signal: oidcRead.signal }).then(response => response.json()).then(status => {
       if (!disposed) oidcAvailable.value = status.enabled === true
@@ -353,11 +368,12 @@ export function useMonitorSession(options: MonitorSessionOptions) {
     cancelAlarmReads()
     live.stop()
     if (live.onState === onLiveState) live.onState = null
+    if (live.onCloudDesktop === setCloudDesktop) live.onCloudDesktop = null
     if (live.onAlarm === onAlarmEvent) live.onAlarm = null
   })
 
   return {
-    info, charts, error, needToken, tokenInput, loginError, connected, oidcAvailable,
+    info, charts, error, needToken, tokenInput, loginError, connected, oidcAvailable, setCloudDesktop,
     alarms, alarmLog, functions, nodes, selectedNode, nodeNotice, isHub, currentNode,
     healthOn, raised, logsAvailable, refresh, selectNode, forgetNode, refreshAlarms, submitToken, logout,
   }

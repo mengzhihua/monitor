@@ -193,6 +193,7 @@ func New(reg *registry.Registry, db *tsdb.Store, sched *collect.Scheduler, opt O
 	}
 	s.shell = newShellState()
 	s.live = newLiveHub(reg, s.log)
+	s.live.cloudDesktopEnabled = s.views.CloudDesktopEnabled
 	s.routes()
 	s.startBackground()
 	return s, nil

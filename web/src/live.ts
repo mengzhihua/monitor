@@ -1,4 +1,5 @@
 import { watch } from 'vue'
+import { auth } from './api/auth'
 import { pageVisible } from './visibility'
 import type { AlarmLogEntry, LiveAlarmMsg, LiveMsg } from './api'
 import { api, selection } from './api'
@@ -17,6 +18,7 @@ class Live {
 
   connected = false
   onState: ((up: boolean) => void) | null = null
+  onCloudDesktop: ((enabled: boolean) => void) | null = null
   onAlarm: ((e: AlarmLogEntry) => void) | null = null
 
   constructor() {
@@ -36,7 +38,8 @@ class Live {
     this.enabled = true
     if (this.ws || !navigator.onLine || !pageVisible.value) return
     clearTimeout(this.retryTimer)
-    const ws = new WebSocket(api.liveURL(this.subscriptions()), api.liveProtocols())
+    const token = auth.token
+    const ws = new WebSocket(api.liveURL(this.subscriptions(), !!this.onCloudDesktop), api.liveProtocols())
     this.ws = ws
     ws.onopen = () => {
       if (this.ws !== ws) return
@@ -44,8 +47,12 @@ class Live {
     }
     ws.onmessage = (e) => {
       if (this.ws !== ws) return
-      let m: LiveMsg | LiveAlarmMsg
+      let m: LiveMsg | LiveAlarmMsg | { cloud_desktop: boolean }
       try { m = JSON.parse(e.data) } catch { return }
+      if ('cloud_desktop' in m) {
+        if (auth.token === token && typeof m.cloud_desktop === 'boolean') this.onCloudDesktop?.(m.cloud_desktop)
+        return
+      }
       if ((m.node ?? '') !== selection.node) return
       if ('alarm' in m) { this.onAlarm?.(m.alarm); return }
       this.handlers.get(m.chart)?.forEach((h) => h(m))
