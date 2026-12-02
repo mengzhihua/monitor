@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"time"
 )
@@ -18,6 +19,15 @@ func (s *Server) handleFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	action := r.PathValue("action")
+	if action == "diagnose" {
+		s.diagnoseFiles(w, r)
+		return
+	}
+	if action == "diagnostic-history" {
+		entries := s.audit.QueryPath(0, 50, userOf(r).Name, "/api/v1/files/diagnose")
+		writeJSON(w, map[string]any{"enabled": s.audit != nil, "entries": entries})
+		return
+	}
 	switch action {
 	case "list", "read", "mkdir", "upload", "rename", "delete", "copy", "move", "zip", "unzip", "read-chunk", "upload-start", "upload-chunk", "upload-finish", "upload-cancel":
 	default:
@@ -29,6 +39,15 @@ func (s *Server) handleFiles(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "无效文件请求", 400)
 		return
 	}
+	result, status, err := s.runFileAction(r, action, args)
+	if err != nil {
+		http.Error(w, err.Error(), status)
+		return
+	}
+	writeJSON(w, result)
+}
+
+func (s *Server) runFileAction(r *http.Request, action string, args map[string]string) (json.RawMessage, int, error) {
 	var result json.RawMessage
 	var err error
 	node := r.URL.Query().Get("node")
@@ -36,21 +55,18 @@ func (s *Server) handleFiles(w http.ResponseWriter, r *http.Request) {
 		result, err = s.opt.Files.Run(action, args)
 	} else {
 		if s.opt.Nodes == nil {
-			http.Error(w, "未找到主机", 404)
-			return
+			return nil, 404, errors.New("未找到主机")
 		}
 		nd, ok := s.opt.Nodes.Get(node)
 		if !ok || nd.IsReplica() {
-			http.Error(w, "请在主机接入的 Hub 打开文件管理", 409)
-			return
+			return nil, 409, errors.New("请在主机接入的 Hub 打开文件管理")
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 		defer cancel()
 		result, err = nd.Files(ctx, action, args)
 	}
 	if err != nil {
-		http.Error(w, err.Error(), 400)
-		return
+		return nil, 400, err
 	}
-	writeJSON(w, result)
+	return result, 200, nil
 }

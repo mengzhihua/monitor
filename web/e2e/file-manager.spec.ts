@@ -375,3 +375,23 @@ test('desktop pins reopen the right directory, persist, and stay private to the 
   await expect(page.locator('.pane h2')).toHaveText(folder)
   await expect(page.getByRole('button', {name:'固定到桌面'})).toBeEnabled()
 })
+
+test('desktop diagnostics run all modes and reload the personal log', async ({ page }, info) => {
+  await page.goto('/?view=files&token=browser-admin-token')
+  const open = () => page.getByRole('region', { name: '桌面快捷方式' }).getByRole('button', { name: '文件诊断' }).click()
+  await open()
+  const panel = page.getByRole('region', { name: '文件诊断' })
+  for (const [mode, text] of [['connection', '24 字节'], ['directory','根目录可读取'], ['transfer', '49152 字节']]) {
+    await panel.getByLabel('诊断模式').selectOption(mode)
+    await panel.getByRole('button', { name: '运行诊断' }).click()
+    await expect(panel.getByRole('status')).toContainText(text)
+    await expect(panel.getByRole('listitem').first()).toContainText(text)
+  }
+  await page.reload()
+  await open()
+  await expect(panel.getByRole('listitem').first()).toContainText('48 KiB 传输校验')
+  await page.screenshot({ path: info.outputPath('diagnostic-history.png') })
+  await page.goto('/?view=files&token=browser-admin-b-token')
+  await open()
+  await expect(panel).toContainText('暂无诊断记录')
+})

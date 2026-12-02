@@ -26,7 +26,7 @@ func (w *statusWriter) WriteHeader(code int) {
 // log. Reads (GET/HEAD/OPTIONS) are never audited either.
 func auditSkip(path string) bool {
 	switch path {
-	case "/api/v1/checks", "/api/v1/ingest/openmetrics", "/api/v1/ingest/otlp",
+	case "/api/v1/files/diagnostic-history", "/api/v1/checks", "/api/v1/ingest/openmetrics", "/api/v1/ingest/otlp",
 		"/v1/metrics", stream.Path, stream.PathACLK, "/api/v1/hub/ring", "/api/v1/claim",
 		"/api/v1/agent/config":
 		return true
@@ -38,8 +38,9 @@ func auditSkip(path string) bool {
 // audited object (e.g. an alarm id from the JSON body, which the middleware
 // cannot see).
 type auditTargetSlot struct {
-	target string
-	note   string
+	target     string
+	note       string
+	durationMs int64
 }
 
 type auditTargetKey struct{}
@@ -88,7 +89,7 @@ func (s *Server) auditWrap(u User, r *http.Request, next http.Handler) http.Hand
 			TS: time.Now().Unix(), User: u.Name, Role: string(u.Role),
 			Remote: remoteHost(req), Method: req.Method, Path: req.URL.Path,
 			Action: req.Method + " " + req.URL.Path, Target: target, Status: sw.status,
-			Note: slot.note,
+			Note: slot.note, DurationMs: slot.durationMs,
 		})
 	})
 }

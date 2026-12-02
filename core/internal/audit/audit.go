@@ -153,6 +153,11 @@ func (l *Log) rewriteLocked() {
 // Query returns newest-first entries with TS > after; user="" matches all.
 // limit<=0 or >1000 clamps to the cap.
 func (l *Log) Query(after int64, limit int, user string) []Entry {
+	return l.QueryPath(after, limit, user, "")
+}
+
+// QueryPath applies an exact route filter before limiting retained entries.
+func (l *Log) QueryPath(after int64, limit int, user, path string) []Entry {
 	if l == nil {
 		return nil
 	}
@@ -164,7 +169,7 @@ func (l *Log) Query(after int64, limit int, user string) []Entry {
 	out := make([]Entry, 0, min(limit, len(l.entries)))
 	for i := len(l.entries) - 1; i >= 0 && len(out) < limit; i-- {
 		e := l.entries[i]
-		if e.TS <= after || (user != "" && e.User != user) {
+		if e.TS <= after || (user != "" && e.User != user) || (path != "" && e.Path != path) {
 			continue
 		}
 		out = append(out, e)

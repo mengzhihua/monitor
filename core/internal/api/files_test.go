@@ -2,11 +2,14 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/mengzhihua/monitor/core/internal/audit"
 	"github.com/mengzhihua/monitor/core/internal/hostfiles"
 	"github.com/mengzhihua/monitor/core/internal/stream"
 )
@@ -24,6 +27,9 @@ func TestHostFileRouting(t *testing.T) {
 			go func() { defer close(done); client.Run(ctx) }()
 			defer func() { cancel(); <-done }()
 			waitNode(t, nodes, "agent-1")
+			for _, mode := range []string{"connection", "directory", "transfer"} {
+				shellRequest(t, server, "/api/v1/files/diagnose?node=agent-1", "alice-test", `{"mode":"`+mode+`"}`, server.URL, 200)
+			}
 			url := "/api/v1/files/mkdir?node=agent-1"
 			body := `{"path":"reports"}`
 			for _, token := range []string{"shared", "reader-test"} {
@@ -39,5 +45,42 @@ func TestHostFileRouting(t *testing.T) {
 			}
 			shellRequest(t, server, "/api/v1/files/list?node=agent-1", "alice-test", `{"path":".."}`, server.URL, 400)
 		})
+	}
+}
+
+func TestFileDiagnosticHistory(t *testing.T) {
+	dir := t.TempDir()
+	journal, err := audit.Open(dir, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(journal.Close)
+	srv, _ := newHub(t, Options{Files: &hostfiles.Store{Dir: t.TempDir()}, Audit: journal,
+		Users: []User{{Name: "alice", Token: "alice-test", Role: RoleAdmin}, {Name: "bob", Token: "bob-test", Role: RoleAdmin}, {Name: "viewer", Token: "read-test", Role: RoleViewer}}})
+	const path = "/api/v1/files/diagnose"
+	const history = "/api/v1/files/diagnostic-history"
+	run := func(url, who, body string, code int) string {
+		return shellRequest(t, srv, url, who, body, srv.URL, code)
+	}
+	run(path, "alice-test", `{"mode":"directory"}`, 200)
+	run(path+"?node=unregistered", "alice-test", `{"mode":"transfer"}`, 409)
+	run(path, "bob-test", `{"mode":"connection"}`, 200)
+	run(path, "read-test", `{"mode":"transfer"}`, 403)
+	run(history, "read-test", "{}", 403)
+	var got struct{ Entries []audit.Entry }
+	if err := json.Unmarshal([]byte(run(history, "alice-test", "{}", 200)), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Entries) != 2 || got.Entries[0].Target != "unregistered" || got.Entries[0].Status != 409 || !strings.Contains(got.Entries[0].Note, "接入的 Hub") || !strings.Contains(got.Entries[1].Note, "目录可读取") {
+		t.Fatalf("history: %+v", got)
+	}
+	// Open a new reader on the persisted journal, independently of the in-memory ring.
+	reader, err := audit.Open(dir, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	if entries := reader.QueryPath(0, 50, "alice", path); len(entries) != 2 || entries[1].Target != "local" {
+		t.Fatalf("persisted history: %+v", entries)
 	}
 }

@@ -3,9 +3,10 @@ import { computed, nextTick, ref } from 'vue'
 import AppIcon from '../../components/AppIcon.vue'
 import type { NodeInfo } from '../../api/hub/types'
 import { shortcutKey, type DesktopShortcut } from './desktopShortcuts'
+import FileDiagnostics from './FileDiagnostics.vue'
 import DesktopClock from './DesktopClock.vue'
 
-type App = 'files' | 'hosts' | 'recent' | 'help'
+type App = 'files' | 'hosts' | 'recent' | 'diagnostics' | 'help'
 type Window = App | 'desktop'
 const props = defineProps<{
   shortcuts: DesktopShortcut[]
@@ -26,6 +27,7 @@ const apps = {
   files: { title: '文件管理', shortcut: '我的电脑', icon: 'computer' },
   hosts: { title: '主机信息', shortcut: '主机信息', icon: 'server' },
   recent: { title: '最近位置', shortcut: '最近位置', icon: 'history' },
+  diagnostics: { title: '文件诊断', shortcut: '文件诊断', icon: 'charts' },
   help: { title: '使用帮助', shortcut: '使用帮助', icon: 'info' },
 } as const
 const active = ref<Window>('desktop')
@@ -215,6 +217,7 @@ defineExpose({ showFiles: () => activate('files') })
             </li>
           </ul>
         </div>
+        <FileDiagnostics v-if="active === 'diagnostics'" :nodes="nodes" />
         <div v-if="active === 'help'" class="utility guide">
           <h3>桌面使用帮助</h3>
           <h4>打开主机文件</h4>

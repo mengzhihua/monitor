@@ -450,3 +450,4 @@ button:focus-visible {
   .desktop-space:has(.pinned-places) .clock-widget { position: static; grid-column: 1 / -1; justify-self: end; }
   .pinned-places { margin-right: 0; }
 }
+.app-art.diagnostics { background: linear-gradient(150deg, #53a4b8, #215e87); }

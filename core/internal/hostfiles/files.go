@@ -58,6 +58,13 @@ func (s *Store) Run(action string, args map[string]string) (json.RawMessage, err
 	if s.closed {
 		return nil, errors.New("文件服务已关闭")
 	}
+	if action == "diagnostic-echo" {
+		probe := args["probe"]
+		if len(probe) == 0 || len(probe) > 65536 {
+			return nil, errors.New("诊断数据大小无效")
+		}
+		return json.Marshal(probe)
+	}
 	if s.Dir == "" {
 		return nil, errors.New("此主机未配置文件目录")
 	}

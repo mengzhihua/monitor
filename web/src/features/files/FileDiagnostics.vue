@@ -1,0 +1,94 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { send } from '../../api/transport'
+import type { NodeInfo } from '../../api/hub/types'
+
+const props = defineProps<{ nodes: NodeInfo[] }>()
+const modes = {
+  connection: '连接检查',
+  directory: '根目录读取',
+  transfer: '48 KiB 传输校验',
+} as const
+type Entry = { ts: number; target?: string; status: number; note?: string; duration_ms: number }
+const node = ref('')
+const mode = ref<keyof typeof modes>('connection')
+const selected = computed(() => props.nodes.find(n => n.id === node.value))
+const busy = ref(false)
+const historyBusy = ref(false)
+const result = ref('')
+const historyError = ref('')
+const enabled = ref(true)
+const entries = ref<Entry[]>([])
+const controller = new AbortController()
+onBeforeUnmount(() => controller.abort())
+function label(id?: string) {
+  return props.nodes.find(n => id === 'local' ? n.local : n.id === id)?.hostname || id || '本机'
+}
+function detail(entry: Entry) {
+  const [key, note] = (entry.note ?? '').split(' · ')
+  return key && key in modes ? modes[key as keyof typeof modes] + ' · ' + note : '诊断请求'
+}
+async function history() {
+  historyBusy.value = true
+  historyError.value = ''
+  try {
+    const data = await send<{ enabled: boolean; entries: Entry[] | null }>('POST', '/api/v1/files/diagnostic-history', {}, controller.signal)
+    entries.value = data.entries ?? []
+    enabled.value = data.enabled
+  } catch (e) { if (!controller.signal.aborted) historyError.value = (e as Error).message }
+  finally { historyBusy.value = false }
+}
+async function run() {
+  if (!selected.value || busy.value || historyBusy.value) return
+  busy.value = true
+  const title = selected.value.hostname + ' · ' + modes[mode.value]
+  result.value = ''
+  try {
+    const data = await send<{ result: string; duration_ms: number }>('POST',
+      '/api/v1/files/diagnose?node=' + encodeURIComponent(node.value), { mode: mode.value }, controller.signal)
+    result.value = title + ' · ' + data.result + '（' + data.duration_ms + ' ms）'
+  } catch (e) { if (!controller.signal.aborted) result.value = title + ' · ' + (e as Error).message }
+  finally {
+    if (!controller.signal.aborted) await history()
+    busy.value = false
+  }
+}
+onMounted(history)
+</script>
+<template>
+  <section class="diagnostics" aria-label="文件诊断">
+    <h3>文件诊断</h3>
+    <form @submit.prevent="run">
+      <label>目标主机<select v-model="node" :disabled="busy">
+        <option v-for="host in nodes" :key="host.id" :value="host.id">{{ host.hostname }}{{ host.status === 'offline' ? '（离线）' : '' }}</option>
+      </select></label>
+      <label>诊断模式<select v-model="mode" :disabled="busy">
+        <option v-for="(text, key) in modes" :key="key" :value="key">{{ text }}</option>
+      </select></label>
+      <button :disabled="!selected || busy || historyBusy">{{ busy ? '诊断中…' : '运行诊断' }}</button>
+    </form>
+    <p v-if="result" role="status">{{ result }}</p>
+    <header><h3>我的诊断日志</h3><button :disabled="busy || historyBusy" @click="history">刷新日志</button></header>
+    <p v-if="historyError" role="alert">{{ historyError }}</p>
+    <p v-else-if="!enabled">审计日志未启用，可在 Hub 运行日志中查看诊断结果。</p>
+    <p v-else-if="!entries.length">{{ historyBusy ? '读取中…' : '暂无诊断记录' }}</p>
+    <ol v-else>
+      <li v-for="(entry, i) in entries" :key="i">
+        <strong>{{ entry.status === 200 ? '通过' : '失败' }} · {{ label(entry.target) }}</strong>
+        <span>{{ detail(entry) }}</span>
+        <small>{{ new Date(entry.ts * 1000).toLocaleString() }} · HTTP {{ entry.status }} · {{ entry.duration_ms }} ms</small>
+      </li>
+    </ol>
+  </section>
+</template>
+<style scoped>
+.diagnostics { flex: 1; overflow: auto; padding: clamp(18px, 3vw, 42px); background: #fbfcfe; color: #21374b; }
+form, header { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; }
+label, li { display: grid; gap: 5px; min-width: 0; }
+select, button { padding: 7px 10px; max-width: 100%; border: 1px solid #becdda; border-radius: 6px; background: white; color: inherit; }
+form button { background: #215eaf; color: white; }
+header { align-items: center; margin-top: 22px; }
+ol { list-style: none; padding: 0; }
+li { padding: 10px 0; border-bottom: 1px solid #dce4ec; overflow-wrap: anywhere; }
+small { color: #506577; }
+</style>
