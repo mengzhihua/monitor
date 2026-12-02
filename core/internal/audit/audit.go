@@ -153,11 +153,16 @@ func (l *Log) rewriteLocked() {
 // Query returns newest-first entries with TS > after; user="" matches all.
 // limit<=0 or >1000 clamps to the cap.
 func (l *Log) Query(after int64, limit int, user string) []Entry {
-	return l.QueryPath(after, limit, user, "")
+	return l.QueryFiltered(after, limit, Filter{User: user})
 }
 
-// QueryPath applies an exact route filter before limiting retained entries.
-func (l *Log) QueryPath(after int64, limit int, user, path string) []Entry {
+type Filter struct {
+	User, Path, Target string
+	FailuresOnly       bool
+}
+
+// QueryFiltered applies all filters before counting entries toward the limit.
+func (l *Log) QueryFiltered(after int64, limit int, filter Filter) []Entry {
 	if l == nil {
 		return nil
 	}
@@ -169,7 +174,10 @@ func (l *Log) QueryPath(after int64, limit int, user, path string) []Entry {
 	out := make([]Entry, 0, min(limit, len(l.entries)))
 	for i := len(l.entries) - 1; i >= 0 && len(out) < limit; i-- {
 		e := l.entries[i]
-		if e.TS <= after || (user != "" && e.User != user) || (path != "" && e.Path != path) {
+		if e.TS <= after || (filter.User != "" && e.User != filter.User) ||
+			(filter.Path != "" && e.Path != filter.Path) ||
+			(filter.Target != "" && e.Target != filter.Target) ||
+			(filter.FailuresOnly && e.Status < 400) {
 			continue
 		}
 		out = append(out, e)

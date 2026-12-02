@@ -6,6 +6,8 @@ import (
 	"errors"
 	"net/http"
 	"time"
+
+	"github.com/mengzhihua/monitor/core/internal/audit"
 )
 
 func (s *Server) handleFiles(w http.ResponseWriter, r *http.Request) {
@@ -24,7 +26,16 @@ func (s *Server) handleFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if action == "diagnostic-history" {
-		entries := s.audit.QueryPath(0, 50, userOf(r).Name, "/api/v1/files/diagnose")
+		query := r.URL.Query()
+		failed := query.Get("failed")
+		if failed != "" && failed != "1" && failed != "0" {
+			http.Error(w, "无效的日志结果筛选", http.StatusBadRequest)
+			return
+		}
+		entries := s.audit.QueryFiltered(0, 50, audit.Filter{
+			User: userOf(r).Name, Path: "/api/v1/files/diagnose",
+			Target: query.Get("target"), FailuresOnly: failed == "1",
+		})
 		writeJSON(w, map[string]any{"enabled": s.audit != nil, "entries": entries})
 		return
 	}

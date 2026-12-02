@@ -101,7 +101,44 @@ func TestFileDiagnosticHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer reader.Close()
-	if entries := reader.QueryPath(0, 50, "alice", path); len(entries) != 2 || entries[1].Target != "local" {
+	if entries := reader.QueryFiltered(0, 50, audit.Filter{User: "alice", Path: path}); len(entries) != 2 || entries[1].Target != "local" {
 		t.Fatalf("persisted history: %+v", entries)
+	}
+}
+
+func TestFileHistoryFiltersBeforeLimit(t *testing.T) {
+	journal, err := audit.Open("", 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(journal.Close)
+	srv, _ := newHub(t, Options{Audit: journal, Users: []User{{Name: "alice", Token: "alice-test", Role: RoleAdmin}}})
+	const route = "/api/v1/files/diagnose"
+	appendEntry := func(user, path, target string, status int) {
+		journal.Append(audit.Entry{TS: 1, User: user, Path: path, Target: target, Status: status})
+	}
+	appendEntry("alice", route, "offline-agent", 409)
+	appendEntry("bob", route, "offline-agent", 400)
+	appendEntry("alice", "/api/v1/files/list", "offline-agent", 400)
+	for i := 0; i < 55; i++ {
+		appendEntry("alice", route, "offline-agent", 200)
+		appendEntry("alice", route, "local", 400)
+	}
+	for _, tc := range []struct {
+		query         string
+		count, status int
+	}{
+		{"", 50, 400}, {"?target=offline-agent", 50, 200},
+		{"?failed=1", 50, 400}, {"?target=offline-agent&failed=1&user=bob", 1, 409},
+		{"?target=absent", 0, 0},
+	} {
+		body := shellRequest(t, srv, "/api/v1/files/diagnostic-history"+tc.query, "alice-test", "{}", srv.URL, 200)
+		var got struct{ Entries []audit.Entry }
+		if err := json.Unmarshal([]byte(body), &got); err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Entries) != tc.count || (tc.count > 0 && got.Entries[0].Status != tc.status) {
+			t.Fatalf("%q: unexpected results: %+v", tc.query, got.Entries)
+		}
 	}
 }

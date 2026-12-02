@@ -18,6 +18,8 @@ const selected = computed(() => props.nodes.find(n => n.id === node.value))
 const busy = ref(false)
 const historyBusy = ref(false)
 const result = ref('')
+const historyHost = ref(props.location ? props.location.nodeID || 'local' : '')
+const failuresOnly = ref(false)
 const historyError = ref('')
 const enabled = ref(true)
 const entries = ref<Entry[]>([])
@@ -33,8 +35,13 @@ function detail(entry: Entry) {
 async function history() {
   historyBusy.value = true
   historyError.value = ''
+  entries.value = []
+  const query = new URLSearchParams()
+  if (historyHost.value) query.set('target', historyHost.value)
+  if (failuresOnly.value) query.set('failed', '1')
+  const url = '/api/v1/files/diagnostic-history' + (query.size ? '?' + query : '')
   try {
-    const data = await send<{ enabled: boolean; entries: Entry[] | null }>('POST', '/api/v1/files/diagnostic-history', {}, controller.signal)
+    const data = await send<{ enabled: boolean; entries: Entry[] | null }>('POST', url, {}, controller.signal)
     entries.value = data.entries ?? []
     enabled.value = data.enabled
   } catch (e) { if (!controller.signal.aborted) historyError.value = (e as Error).message }
@@ -73,9 +80,16 @@ onMounted(history)
     </form>
     <p v-if="result" role="status">{{ result }}</p>
     <header><h3>我的诊断日志</h3><button :disabled="busy || historyBusy" @click="history">刷新日志</button></header>
+    <div v-if="enabled" class="log-filters" role="group" aria-label="筛选诊断日志">
+      <label>日志主机<select v-model="historyHost" :disabled="busy || historyBusy" @change="history">
+        <option value="">全部主机</option>
+        <option v-for="host in nodes" :key="host.id" :value="host.local ? 'local' : host.id">{{ host.hostname }}</option>
+      </select></label>
+      <label class="failure-filter"><input v-model="failuresOnly" type="checkbox" :disabled="busy || historyBusy" @change="history" />仅看失败</label>
+    </div>
     <p v-if="historyError" role="alert">{{ historyError }}</p>
     <p v-else-if="!enabled">审计日志未启用，可在 Hub 运行日志中查看诊断结果。</p>
-    <p v-else-if="!entries.length">{{ historyBusy ? '读取中…' : '暂无诊断记录' }}</p>
+    <p v-else-if="!entries.length">{{ historyBusy ? '读取中…' : historyHost || failuresOnly ? '没有符合筛选条件的诊断记录' : '暂无诊断记录' }}</p>
     <ol v-else>
       <li v-for="(entry, i) in entries" :key="i">
         <strong>{{ entry.status === 200 ? '通过' : '失败' }} · {{ label(entry.target) }}</strong>
@@ -87,10 +101,11 @@ onMounted(history)
 </template>
 <style scoped>
 .diagnostics { flex: 1; overflow: auto; padding: clamp(18px, 3vw, 42px); background: #fbfcfe; color: #21374b; }
-form, header { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; }
+form, header, .log-filters { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; }
 label, li { display: grid; gap: 5px; min-width: 0; }
 select, input, button { padding: 7px 10px; max-width: 100%; border: 1px solid #becdda; border-radius: 6px; background: white; color: inherit; }
 form button { background: #215eaf; color: white; }
+.failure-filter { display: flex; align-items: center; padding-block: 7px; }
 header { align-items: center; margin-top: 22px; }
 ol { list-style: none; padding: 0; }
 li { padding: 10px 0; border-bottom: 1px solid #dce4ec; overflow-wrap: anywhere; }
