@@ -433,6 +433,12 @@ footer button,
   padding: 22px;
   background: white;
 }
+.delete-targets {
+  max-height: 30vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding-inline-start: 1.5em;
+}
 .prompt::backdrop {
   background: #0d1d3650;
 }

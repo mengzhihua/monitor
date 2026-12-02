@@ -44,7 +44,9 @@ function rememberDirectory(nodeID: string, path: string[]) {
   recent.value = [{ nodeID, path: [...path] }, ...existing].slice(0, 20)
 }
 const files = ref<Entry[]>([])
-const picked = ref<string[]>([])
+const picked = ref(new Set<string>())
+let rangeAnchor = ''
+const deleteTargets = ref<string[]>([])
 const filter = ref('')
 const typeFilter = ref<'all' | 'folder' | 'image' | 'doc' | 'archive'>('all')
 const layout = ref<'grid' | 'list'>(
@@ -113,7 +115,7 @@ const entries = computed(() =>
         (sortDesc.value ? nameOrder.compare(b.name, a.name) : nameOrder.compare(a.name, b.name)),
     ),
 )
-const selection = computed(() => entries.value.filter((f) => picked.value.includes(f.name)))
+const selection = computed(() => entries.value.filter((f) => picked.value.has(f.name)))
 const menuEntry = computed(() => entries.value.find((f) => f.name === menu.value?.name) ?? null)
 const selected = computed(() => selection.value[0] ?? null)
 const selectedBytes = computed(() => selection.value.reduce((sum, f) => sum + (f.kind === 'file' ? f.size : 0), 0))
@@ -147,7 +149,7 @@ function reset() {
   progress.value = ''
   notice.value = ''
   page.value = 1
-  picked.value = []
+  clearSelection()
   menu.value = null
   typeFilter.value = 'all'
   error.value = ''
@@ -167,7 +169,7 @@ async function refresh(pick = '') {
         if (pick) {
           const position = entries.value.findIndex(entry => entry.name === pick)
           if (position >= 0) {
-            picked.value = [pick]
+            selectOne(pick)
             page.value = Math.floor(position / 100) + 1
           } else error.value = '分享的项目已移动或删除'
         }
@@ -198,27 +200,42 @@ function jump() {
   if (!place.value.node) return
   go(place.value.node, address.value.split(/[/\\]+/).filter((part) => part && part !== '.' && part !== '..'))
 }
+function clearSelection() {
+  picked.value.clear()
+  rangeAnchor = ''
+}
+function selectOne(name: string) {
+  picked.value = new Set([name])
+  rangeAnchor = name
+}
+function toggle(f: Entry) {
+  if (picked.value.delete(f.name)) {
+    if (rangeAnchor === f.name) rangeAnchor = ''
+  } else {
+    picked.value.add(f.name)
+    rangeAnchor = f.name
+  }
+}
 function choose(f: Entry, event: MouseEvent) {
   menu.value = null
-  const names = pageItems.value.map((item) => item.name)
-  if (event.shiftKey && picked.value.length) {
-    const anchor = names.indexOf(picked.value[picked.value.length - 1]!)
-    const target = names.indexOf(f.name)
-    const [from, to] = anchor < target ? [anchor, target] : [target, anchor]
-    picked.value = names.slice(Math.max(0, from), to + 1)
-    return
+  if (event.shiftKey && rangeAnchor) {
+    const items = entries.value
+    const anchor = items.findIndex(item => item.name === rangeAnchor)
+    if (anchor >= 0) {
+      const target = items.findIndex(item => item.name === f.name)
+      const range = items.slice(Math.min(anchor, target), Math.max(anchor, target) + 1)
+      picked.value = new Set(range.map(item => item.name))
+      return
+    }
   }
-  if (event.ctrlKey || event.metaKey) {
-    picked.value = picked.value.includes(f.name) ? picked.value.filter((name) => name !== f.name) : [...picked.value, f.name]
-    return
-  }
-  picked.value = [f.name]
+  if (event.ctrlKey || event.metaKey) toggle(f)
+  else selectOne(f.name)
 }
 function runMenuAction(action: 'rename' | 'download' | 'unzip') {
   const entry = menuEntry.value
   menu.value = null
   if (!entry) return
-  picked.value = [entry.name]
+  selectOne(entry.name)
   if (action === 'rename') ask('rename')
   else if (action === 'download') void read(entry, false)
   else void act('unzip', { path: filePath(entry.name), dest: filePath() })
@@ -226,7 +243,7 @@ function runMenuAction(action: 'rename' | 'download' | 'unzip') {
 const menuPanel = ref<HTMLDivElement>()
 async function showMenu(event: MouseEvent, f?: Entry) {
   event.preventDefault()
-  if (f && !picked.value.includes(f.name)) picked.value = [f.name]
+  if (f && !picked.value.has(f.name)) selectOne(f.name)
   menu.value = { x: event.clientX, y: event.clientY, name: f?.name || '' }
   await nextTick()
   if (!menu.value || !menuPanel.value) return
@@ -248,7 +265,7 @@ function onPaneKey(event: KeyboardEvent) {
     ask('rename')
   } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a' && place.value.node) {
     event.preventDefault()
-    picked.value = pageItems.value.map((item) => item.name)
+    selectPage()
   }
 }
 function order(key: string) {
@@ -259,7 +276,8 @@ function order(key: string) {
   }
 }
 function selectPage() {
-  picked.value = pageItems.value.map((item) => item.name)
+  for (const item of pageItems.value) picked.value.add(item.name)
+  rangeAnchor = pageItems.value[0]?.name || ''
 }
 function nodeKey() {
   if (!place.value.node) return ''
@@ -333,14 +351,11 @@ function share() {
     notice.value = '已复制分享链接'
   }).catch(() => {})
 }
-function toggle(f: Entry) {
-  picked.value = picked.value.includes(f.name) ? picked.value.filter((name) => name !== f.name) : [...picked.value, f.name]
-}
 function onPaneClick(event: MouseEvent) {
   menu.value = null
   const target = event.target as HTMLElement
   if (target.closest('.item, .menu, .cols, button, input, select, a')) return
-  picked.value = []
+  clearSelection()
 }
 function iconSize(value: 'large' | 'small') {
   icons.value = value
@@ -371,12 +386,13 @@ function view(value: 'grid' | 'list') {
   sessionStorage.setItem('monitor.files.layout', value)
 }
 function open(f: Entry) {
-  picked.value = [f.name]
+  selectOne(f.name)
   menu.value = null
   if (f.kind === 'folder') go(place.value.node, [...place.value.path, f.name])
   else if (f.kind === 'file') void read(f, true)
 }
 function ask(action: 'mkdir' | 'rename' | 'delete' | 'mkfile') {
+  if (action === 'delete') deleteTargets.value = selection.value.map(item => item.name)
   mode.value = action
   name.value = action === 'rename' ? selected.value?.name || '' : ''
   dialog.value?.showModal()
@@ -404,7 +420,7 @@ function submit() {
   }
   dialog.value?.close()
   if (mode.value === 'delete') {
-    void runBatch('delete', selection.value.map(item => filePath(item.name)))
+    void runBatch('delete', deleteTargets.value.map(target => filePath(target)))
     return
   }
   if (mode.value === 'mkfile') {
@@ -665,7 +681,8 @@ onBeforeUnmount(() => {
             ><button :disabled="busy" @click="ask('mkfile')">新建文件</button
             ><button :disabled="busy" @click="uploader?.click()"><AppIcon name="save" />上传</button
             ><input ref="uploader" type="file" multiple hidden :disabled="busy" @change="upload" /><span class="split" />
-            <button v-if="pageItems.length" :disabled="busy" @click="selectPage">全选</button>
+            <button v-if="pageItems.length" :disabled="busy" @click="selectPage">{{ entries.length > 100 ? '全选本页' : '全选' }}</button>
+            <button v-if="picked.size" :disabled="busy" @click="clearSelection">清除选择</button>
             <button v-if="selection.length" :disabled="busy" @click="remember('copy')">复制</button>
             <button v-if="selection.length" :disabled="busy" @click="remember('cut')">剪切</button>
             <button v-if="clip && clip.node === nodeKey()" :disabled="busy" @click="paste">粘贴</button>
@@ -761,8 +778,8 @@ onBeforeUnmount(() => {
                 v-for="f in pageItems"
                 :key="f.name"
                 class="item"
-                :class="{ chosen: picked.includes(f.name), row: layout === 'list' }"
-                :aria-pressed="picked.includes(f.name)"
+                :class="{ chosen: picked.has(f.name), row: layout === 'list' }"
+                :aria-pressed="picked.has(f.name)"
                 @click.stop="choose(f, $event)"
                 @dblclick.stop="open(f)"
                 @contextmenu.stop="showMenu($event, f)"
@@ -771,9 +788,9 @@ onBeforeUnmount(() => {
                 <span
                   v-if="layout === 'list'"
                   class="tick"
-                  :class="{ on: picked.includes(f.name) }"
+                  :class="{ on: picked.has(f.name) }"
                   role="checkbox"
-                  :aria-checked="picked.includes(f.name)"
+                  :aria-checked="picked.has(f.name)"
                   :aria-label="'选择 ' + f.name"
                   @click.stop="toggle(f)"
                 />
@@ -879,9 +896,12 @@ onBeforeUnmount(() => {
             <p>链接只在已登录的个人管理员之间打开，不会对外公开下载。</p>
             <input :value="shareURL" readonly aria-label="分享链接" />
           </template>
-          <p v-else-if="mode === 'delete'">
-            {{ selection.length > 1 ? '删除选中的 ' + selection.length + ' 项？' : '删除「' + selected?.name + '」？' }}仅可删除文件或空目录。
-          </p>
+          <template v-else-if="mode === 'delete'">
+            <p>{{ deleteTargets.length > 1 ? '删除选中的 ' + deleteTargets.length + ' 项？' : '删除「' + deleteTargets[0] + '」？' }}仅可删除文件或空目录。</p>
+            <ul v-if="deleteTargets.length > 1" class="delete-targets" aria-label="待删除项目">
+              <li v-for="target in deleteTargets" :key="target">{{ target }}</li>
+            </ul>
+          </template>
           <input v-else v-model="name" required autofocus aria-label="名称" maxlength="255" />
           <div>
             <button type="button" @click="dialog?.close()">{{ mode === 'preview' ? '关闭' : '取消' }}</button
