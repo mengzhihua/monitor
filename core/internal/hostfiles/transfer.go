@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -59,15 +58,30 @@ func (s *Store) transfer(root *os.Root, action, path string, args map[string]str
 		if !os.SameFile(st, actual) {
 			return nil, errors.New("文件已变化，请重新下载")
 		}
-		revision := fmt.Sprintf("%d/%d", actual.Size(), actual.ModTime().UnixNano())
-		if expected := args["revision"]; expected != "" && expected != revision {
+		size := actual.Size()
+		if size > maxTransfer || off > size {
 			return nil, errors.New("文件已变化，请重新下载")
 		}
-		data, err := io.ReadAll(io.NewSectionReader(f, off, MaxBytes))
+		id, err := downloadFileID(f, actual)
 		if err != nil {
 			return nil, err
 		}
-		return json.Marshal(map[string]any{"data": data, "size": actual.Size(), "revision": revision})
+		revision := fmt.Sprintf("%d/%d/%s", size, actual.ModTime().UnixNano(), id)
+		if expected := args["revision"]; expected != "" && expected != revision {
+			return nil, errors.New("文件已变化，请重新下载")
+		}
+		data := make([]byte, min(int64(MaxBytes), size-off))
+		if _, err := f.ReadAt(data, off); err != nil {
+			return nil, err
+		}
+		after, err := f.Stat()
+		if err != nil {
+			return nil, err
+		}
+		if after.Size() != size || !after.ModTime().Equal(actual.ModTime()) {
+			return nil, errors.New("文件已变化，请重新下载")
+		}
+		return json.Marshal(map[string]any{"data": data, "size": size, "revision": revision})
 	}
 	if action == "upload-start" {
 		if s.upload != nil {

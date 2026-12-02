@@ -298,3 +298,51 @@ for (const interruption of ['navigate', 'stop'] as const) {
     expect(data.equals(await readFile((await (await downloaded).path())!))).toBe(true)
   })
 }
+
+test('stopped and incomplete downloads never publish a partial file and can be retried', async ({ page }, info) => {
+  const name = `download-check-${info.project.name}-${info.repeatEachIndex}.bin`
+  const bytes = Buffer.alloc(700000, 59)
+  await page.goto('/?view=files&fileNode=local&file=/&token=browser-admin-token')
+  const upload = page.locator('input[type=file]')
+  await expect(upload).toBeEnabled()
+  await upload.setInputFiles({ name, mimeType: 'application/octet-stream', buffer: bytes })
+  await page.locator('.pane .item').filter({ hasText: name }).click()
+  const download = page.locator('.toolbar').getByRole('button', { name: '下载', exact: true })
+  const saved: string[] = []
+  page.on('download', event => saved.push(event.suggestedFilename()))
+
+  let received = false
+  let phase: 'hold' | 'short' | 'pass' = 'hold'
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/api/v1/files/read-chunk?*', async route => {
+    if (route.request().postDataJSON().offset === '0' || phase === 'pass') return route.continue()
+    const hold = phase === 'hold'
+    const response = await route.fetch()
+    if (hold) {
+      received = true
+      await gate
+      await route.fulfill({ response })
+    } else {
+      const part = await response.json()
+      await route.fulfill({ json: { ...part, data: Buffer.from('short').toString('base64') } })
+    }
+  })
+  try {
+    await download.click()
+    await expect.poll(() => received).toBe(true)
+    await page.getByRole('button', { name: '停止下载', exact: true }).click()
+    await expect(page.locator('.browser footer')).toContainText('已停止下载')
+  } finally {
+    release()
+  }
+  phase = 'short'
+  await download.click()
+  await expect(page.locator('.pane [role=alert]')).toContainText('文件块长度异常')
+  phase = 'pass'
+  expect(saved).toEqual([])
+  const finished = page.waitForEvent('download')
+  await download.click()
+  expect(bytes.equals(await readFile((await (await finished).path())!))).toBe(true)
+  expect(saved).toEqual([name])
+})

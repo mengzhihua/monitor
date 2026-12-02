@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import FileDesktop from './FileDesktop.vue'
 import { chunkSize, maxTransfer, uploadHostFile } from './upload'
 import AppIcon from '../../components/AppIcon.vue'
@@ -84,6 +84,7 @@ const dropping = ref(false)
 const page = ref(1)
 const progress = ref('')
 const uploading = ref(false)
+const downloadRequest = shallowRef<AbortController>()
 const stopping = ref(false)
 let controller = new AbortController()
 let epoch = 0
@@ -136,13 +137,13 @@ const title = computed(() => place.value.path.at(-1) || place.value.node?.hostna
 function filePath(child?: string) {
   return [...place.value.path, ...(child ? [child] : [])].join('/') || '.'
 }
-function call<T>(action: string, args: Record<string, string>) {
+function call<T>(action: string, args: Record<string, string>, signal = controller.signal) {
   const node = place.value.node!
   return send<T>(
     'POST',
     '/api/v1/files/' + action + '?node=' + encodeURIComponent(node.local ? '' : node.id),
     args,
-    controller.signal,
+    signal,
   )
 }
 function reset() {
@@ -150,6 +151,8 @@ function reset() {
   controller.abort()
   controller = new AbortController()
   uploading.value = false
+  downloadRequest.value?.abort()
+  downloadRequest.value = undefined
   stopping.value = false
   progress.value = ''
   notice.value = ''
@@ -484,27 +487,33 @@ async function uploadFiles(list: File[]) {
     }
   }
 }
-async function downloadFile(f: Entry, current: number) {
+function stopDownload() {
+  downloadRequest.value?.abort()
+  notice.value = '已停止下载'
+}
+async function downloadFile(f: Entry, signal: AbortSignal) {
   if (f.size > maxTransfer) throw Error('单个文件上限为 128 MiB')
   const parts: ArrayBuffer[] = []
-  let offset = 0,
-    revision = '',
-    size = 0
+  let offset = 0
+  let revision = ''
+  let size = 0
+  progress.value = '正在下载 ' + f.name + ' 0%'
   do {
-    if (current !== epoch) return
     const part = await call<{ data: string; revision: string; size: number }>('read-chunk', {
-      path: filePath(f.name),
-      offset: String(offset),
-      revision,
-    })
-    const chunk = Uint8Array.from(atob(part.data), (c) => c.charCodeAt(0))
+      path: filePath(f.name), offset: String(offset), revision,
+    }, signal)
+    signal.throwIfAborted()
+    if (!Number.isSafeInteger(part.size) || part.size < 0 || part.size > maxTransfer || typeof part.revision !== 'string' || !part.revision) {
+      throw Error('下载数据无效，请重新下载')
+    }
+    if (revision && (revision !== part.revision || size !== part.size)) throw Error('文件已变化，请重新下载')
     size = part.size
     revision = part.revision
-    if (!chunk.length && offset < size) throw Error('下载中断，请重新下载')
+    const chunk = Uint8Array.from(atob(part.data), c => c.charCodeAt(0))
+    if (chunk.length !== Math.min(chunkSize, size - offset)) throw Error('文件块长度异常，请重新下载')
     parts.push(chunk.buffer)
     offset += chunk.length
-    if (current !== epoch) return
-    progress.value = '正在下载 ' + Math.round((100 * offset) / Math.max(size, 1)) + '%'
+    progress.value = '正在下载 ' + f.name + ' ' + (size ? Math.round(100 * offset / size) : 100) + '%'
   } while (offset < size)
   const url = URL.createObjectURL(new Blob(parts)),
     a = document.createElement('a')
@@ -519,16 +528,20 @@ function clearPreview() {
   preview.value = ''
 }
 async function read(f: Entry, show: boolean) {
+  if (busy.value) return
   if (show && f.size > chunkSize) {
     error.value = '预览上限为 512 KiB，可选择下载'
     return
   }
   const current = epoch
+  downloadRequest.value = show ? undefined : new AbortController()
+  const signal = downloadRequest.value?.signal ?? controller.signal
+  notice.value = ''
   busy.value = true
   error.value = ''
   try {
     if (!show) {
-      await downloadFile(f, current)
+      await downloadFile(f, signal)
       return
     }
     const encoded = await call<string>('read', { path: filePath(f.name) })
@@ -557,9 +570,10 @@ async function read(f: Entry, show: boolean) {
     mode.value = 'preview'
     dialog.value?.showModal()
   } catch (e) {
-    if (current === epoch) error.value = (e as Error).message
+    if (current === epoch && !signal.aborted) error.value = (e as Error).message
   } finally {
     if (current === epoch) {
+      downloadRequest.value = undefined
       busy.value = false
       progress.value = ''
     }
@@ -592,6 +606,7 @@ onBeforeUnmount(() => {
   inventoryRequest?.abort()
   epoch++
   controller.abort()
+  downloadRequest.value?.abort()
   clearPreview()
 })
 </script>
@@ -739,6 +754,7 @@ onBeforeUnmount(() => {
             <p v-if="busy" role="status">
               {{ progress || '正在处理…' }}
               <button v-if="uploading" :disabled="stopping" @click="stopUpload">停止上传</button>
+              <button v-if="downloadRequest" @click="stopDownload">停止下载</button>
             </p>
             <div v-if="place.node && layout === 'list'" class="cols" role="row">
               <span />
