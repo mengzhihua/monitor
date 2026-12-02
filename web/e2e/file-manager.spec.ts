@@ -346,3 +346,32 @@ test('stopped and incomplete downloads never publish a partial file and can be r
   expect(bytes.equals(await readFile((await (await finished).path())!))).toBe(true)
   expect(saved).toEqual([name])
 })
+
+test('desktop pins reopen the right directory, persist, and stay private to the account', async ({ page, baseURL, request }, info) => {
+  const folder = '桌面目录-' + info.project.name
+  const response = await request.post('/api/v1/files/mkdir', {
+    headers: { Authorization: 'Bearer browser-admin-token', Origin: baseURL! }, data: { path: folder },
+  })
+  expect(response.ok()).toBe(true)
+  await page.goto('/?view=files&fileNode=local&file=' + encodeURIComponent(folder + '/') + '&token=browser-admin-token')
+  await page.getByRole('button', { name: '固定到桌面' }).click()
+  await expect(page.getByRole('button', { name: '从桌面移除' })).toHaveAttribute('aria-pressed', 'true')
+  await page.goto('/?view=files')
+  const pins = page.getByRole('group', { name: '固定位置' })
+  const open = pins.getByRole('button', { name: '打开 browser-test / ' + folder })
+  await expect(open).toBeVisible()
+  await page.screenshot({ path: info.outputPath('pinned-desktop.png') })
+  await open.click()
+  await expect(page.locator('.pane h2')).toHaveText(folder)
+  await page.goto('/?view=files&token=browser-admin-b-token')
+  await expect(page.getByRole('region', { name: '桌面快捷方式' })).toBeVisible()
+  await expect(pins).toHaveCount(0)
+  await page.goto('/?view=files&token=browser-admin-token')
+  await pins.getByRole('button', { name: '移除快捷方式 browser-test / ' + folder }).click()
+  await page.reload()
+  await expect(page.getByRole('region', { name: '桌面快捷方式' })).toBeVisible()
+  await expect(pins).toHaveCount(0)
+  await page.goto('/?view=files&fileNode=local&file=' + encodeURIComponent(folder + '/'))
+  await expect(page.locator('.pane h2')).toHaveText(folder)
+  await expect(page.getByRole('button', {name:'固定到桌面'})).toBeEnabled()
+})

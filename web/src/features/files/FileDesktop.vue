@@ -2,11 +2,14 @@
 import { computed, nextTick, ref } from 'vue'
 import AppIcon from '../../components/AppIcon.vue'
 import type { NodeInfo } from '../../api/hub/types'
+import { shortcutKey, type DesktopShortcut } from './desktopShortcuts'
 import DesktopClock from './DesktopClock.vue'
 
 type App = 'files' | 'hosts' | 'recent' | 'help'
 type Window = App | 'desktop'
 const props = defineProps<{
+  shortcuts: DesktopShortcut[]
+  shortcutError: string
   nodes: NodeInfo[]
   recent: { node: NodeInfo; path: string[] }[]
   inventoryError: string
@@ -15,6 +18,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   navigate: [node: NodeInfo | null, path: string[]]
+  unpin: [item: DesktopShortcut]
   refresh: []
   exit: []
 }>()
@@ -53,6 +57,11 @@ function toggleSize() {
 }
 const desktopButton = ref<HTMLButtonElement>()
 const online = computed(() => props.nodes.filter((n) => n.status === 'live').length)
+const desktopLinks = computed(() => props.shortcuts.map(item => {
+  const node = props.nodes.find(n => n.id === item.nodeID)
+  const host = node?.hostname ?? item.hostname
+  return { item, node, label: [host, ...item.path].join(' / '), title: item.path.at(-1) || host }
+}))
 function activate(app: Window) {
   if (app !== 'desktop' && !running.value.includes(app)) running.value.push(app)
   active.value = app
@@ -119,6 +128,18 @@ defineExpose({ showFiles: () => activate('files') })
             {{ app.shortcut }}
           </button>
         </div>
+        <div v-if="desktopLinks.length" class="pinned-places" aria-label="固定位置" role="group">
+          <div v-for="link in desktopLinks" :key="shortcutKey(link.item)" class="pinned-place">
+            <button class="open-place" :aria-label="'打开 ' + link.label" :title="link.label"
+              :disabled="!link.node || link.node.status === 'offline'" @click="link.node && openLocation(link.node, link.item.path)">
+              <span class="app-art pinned-art"><AppIcon :name="link.item.path.length ? 'files' : 'server'" :size="28" /></span>
+              <strong>{{ link.title }}</strong>
+              <small>{{ !link.node ? (loading ? '读取中' : '不可用') : link.node.status === 'offline' ? '离线' : link.item.path.length ? link.node.hostname : '主机根目录' }}</small>
+            </button>
+            <button class="remove-place" :aria-label="'移除快捷方式 ' + link.label" title="移除快捷方式" @click="emit('unpin', link.item)">×</button>
+          </div>
+        </div>
+        <p v-if="shortcutError" role="alert">{{ shortcutError }}</p>
       </section>
       <section
         ref="frame"

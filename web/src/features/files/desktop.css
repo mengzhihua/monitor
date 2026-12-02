@@ -404,3 +404,49 @@ button:focus-visible {
     align-self: stretch;
   }
 }
+
+.desktop-space:has(.pinned-places) {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-content: start;
+  column-gap: clamp(8px, 2vw, 32px);
+}
+.pinned-places {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  align-self: start;
+  gap: 8px;
+  max-width: 600px;
+  margin-right: min(22vw, 180px);
+}
+.pinned-place { position: relative; min-width: 0; }
+.open-place {
+  width: 100%;
+  flex-direction: column;
+  padding: 8px 4px;
+  color: white;
+  text-shadow: 0 1px 4px #173044;
+}
+.open-place strong, .open-place small {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.open-place small { font-size: 11px; }
+.pinned-art { background: linear-gradient(145deg, #28ae9c, #146b81); }
+.pinned-place .remove-place {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 50%;
+  background: #123344;
+  color: white;
+}
+@media (max-width: 720px) {
+  .desktop-space:has(.pinned-places) .clock-widget { position: static; grid-column: 1 / -1; justify-self: end; }
+  .pinned-places { margin-right: 0; }
+}

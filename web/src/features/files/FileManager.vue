@@ -7,6 +7,10 @@ import { hubApi } from '../../api/hub/client'
 import type { NodeInfo } from '../../api/hub/types'
 import { send } from '../../api/transport'
 
+import { shortcutKey, useDesktopShortcuts, type DesktopShortcut } from './desktopShortcuts'
+
+const props = defineProps<{ account: string }>()
+const { shortcuts, save } = useDesktopShortcuts(() => props.account)
 defineEmits<{ close: [] }>()
 type Entry = { name: string; kind: 'folder' | 'file' | 'other'; size: number; modified: number }
 type Place = { node: NodeInfo | null; path: string[] }
@@ -134,6 +138,15 @@ const percent = computed(() => {
 const bytes = (n: number) =>
   n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KiB' : (n / 1048576).toFixed(1) + ' MiB'
 const title = computed(() => place.value.path.at(-1) || place.value.node?.hostname || '我的电脑')
+const currentShortcut = computed(() => {
+  const { node, path } = place.value
+  return node ? { nodeID: node.id, hostname: node.hostname, path: [...path] } : null
+})
+const pinned = computed(() => currentShortcut.value && shortcuts.value.some(item => shortcutKey(item) === shortcutKey(currentShortcut.value!)))
+const shortcutError = ref('')
+function setPinned(item: DesktopShortcut, pin: boolean) {
+  shortcutError.value = save(item, pin) ? '' : '无法保存桌面快捷方式，请检查浏览器存储设置'
+}
 function filePath(child?: string) {
   return [...place.value.path, ...(child ? [child] : [])].join('/') || '.'
 }
@@ -614,7 +627,7 @@ onBeforeUnmount(() => {
 <template>
   <Teleport to="body"
     ><dialog ref="windowDialog" class="explorer" @cancel.prevent="$emit('close')" aria-label="文件管理">
-      <FileDesktop ref="desktop" :nodes="nodes" :recent="recentHosts" :busy="busy" :inventory-error="inventoryError" :loading="loadingNodes"
+      <FileDesktop ref="desktop" :nodes="nodes" :recent="recentHosts" :shortcuts="shortcuts" :shortcut-error="shortcutError" @unpin="setPinned($event, false)" :busy="busy" :inventory-error="inventoryError" :loading="loadingNodes"
         @refresh="loadNodes" @navigate="go" @exit="$emit('close')">
       <aside class="rail">
         <h1><AppIcon name="files" :size="23" /> 文件管理</h1>
@@ -678,6 +691,7 @@ onBeforeUnmount(() => {
             ><button :disabled="busy" @click="ask('mkfile')">新建文件</button
             ><button :disabled="busy" @click="uploader?.click()"><AppIcon name="save" />上传</button
             ><input ref="uploader" type="file" multiple hidden :disabled="busy" @change="upload" /><span class="split" />
+            <button v-if="currentShortcut" :disabled="busy" :aria-pressed="!!pinned" @click="setPinned(currentShortcut, !pinned)">{{ pinned ? '从桌面移除' : '固定到桌面' }}</button>
             <button v-if="pageItems.length" :disabled="busy" @click="selectPage">{{ entries.length > 100 ? '全选本页' : '全选' }}</button>
             <button v-if="picked.size" :disabled="busy" @click="clearSelection">清除选择</button>
             <button v-if="selection.length" :disabled="busy" @click="remember('copy')">复制</button>
@@ -750,6 +764,7 @@ onBeforeUnmount(() => {
             @keydown="onPaneKey"
           >
             <h2>{{ title }}</h2>
+            <p v-if="shortcutError" role="alert">{{ shortcutError }}</p>
             <p v-if="error || (!place.node && inventoryError)" role="alert">{{ error || inventoryError }} <button @click="refresh()">重新读取</button></p>
             <p v-if="busy" role="status">
               {{ progress || '正在处理…' }}

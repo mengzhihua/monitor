@@ -126,6 +126,7 @@ watch([workspace, moduleView, pendingChart], () => {
 const moduleProps = computed(() => {
   const role = info.value?.user?.role || 'viewer'
   switch (workspace.value) {
+    case 'files': return { account: info.value?.user?.name || '' }
     case 'operations': return { role }
     case 'setup': return { role }
     case 'services': return { role }
