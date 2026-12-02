@@ -258,8 +258,8 @@ test('paginated file selection keeps its range anchor and deletes only confirmed
   expect(remaining.map(entry => entry.name).sort()).toEqual(names.filter(file => file !== name(100) && file !== name(101)))
 })
 
-for (const interruption of ['navigate', 'stop'] as const) {
-  test(`interrupted chunked upload releases the host slot (${interruption})`, async ({ page }, info) => {
+for (const interruption of ['navigate', 'stop', 'disable'] as const) {
+  test(`interrupted chunked upload releases the host slot (${interruption})`, async ({ page, request, baseURL }, info) => {
     await page.goto('/?view=files&fileNode=local&file=/&token=browser-admin-token')
     const upload = page.locator('input[type=file]')
     await expect(upload).toBeEnabled()
@@ -287,6 +287,17 @@ for (const interruption of ['navigate', 'stop'] as const) {
         await page.getByRole('navigation', { name: '文件路径' }).getByRole('button', { name: '我的电脑' }).click()
         await page.locator('.item.host').filter({ hasText: 'browser-test' }).click()
         await expect(upload).toBeEnabled()
+        await upload.setInputFiles(file(retry))
+      } else if (interruption === 'disable') {
+        const response = await request.post('/api/v1/plugins/cloud-desktop', {
+          headers: { Origin: baseURL!, Authorization: 'Bearer browser-admin-token' }, data: { enabled: false },
+        })
+        expect(response.ok()).toBe(true)
+        await expect(page.getByRole('button', { name: '前往插件管理' })).toBeVisible()
+        const cancelled = page.waitForResponse(response => response.url().includes('/files/upload-cancel?'))
+        release()
+        expect((await cancelled).status()).toBe(200)
+        await page.goto('/?view=files&fileNode=local&file=/&token=browser-admin-b-token')
         await upload.setInputFiles(file(retry))
       } else {
         await page.getByRole('button', { name: '停止上传', exact: true }).click()

@@ -3,6 +3,7 @@ package api
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"log/slog"
 	"net"
@@ -90,6 +91,7 @@ type Options struct {
 }
 
 type Server struct {
+	uploadCleanupKey   [32]byte
 	backgroundCancel   context.CancelFunc
 	backgroundWG       sync.WaitGroup
 	closeOnce          sync.Once
@@ -125,6 +127,7 @@ func New(reg *registry.Registry, db *tsdb.Store, sched *collect.Scheduler, opt O
 		operationPeerSlots: make(chan struct{}, operationPeerConcurrency),
 		ingest:             ingest.NewMapper(ingest.Options{Prefix: "om", Plugin: "ingest", Module: "openmetrics", Family: "openmetrics"}),
 		otlp:               ingest.NewMapper(ingest.Options{Prefix: "otlp", Plugin: "ingest", Module: "otlp", Family: "otlp"})}
+	rand.Read(s.uploadCleanupKey[:])
 	for _, c := range opt.AllowFrom {
 		if !strings.Contains(c, "/") {
 			if strings.Contains(c, ":") {

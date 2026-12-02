@@ -169,3 +169,47 @@ func TestCloudDesktopPersonalOptIn(t *testing.T) {
 	shellRequest(t, restored, toggle, "alice-test", `{"enabled":false}`, restored.URL, 200)
 	shellRequest(t, restored, list, "alice-test", body, restored.URL, 403)
 }
+
+func TestDisabledDesktopCanReleaseItsOwnStagedUpload(t *testing.T) {
+	dir := t.TempDir()
+	srv, _ := newHub(t, Options{Files: &hostfiles.Store{Dir: dir}, Users: []User{
+		{Name: "alice", Token: "alice-test", Role: RoleAdmin}, {Name: "bob", Token: "bob-test", Role: RoleAdmin},
+	}})
+	post := func(token, route string, args any, code int) string {
+		t.Helper()
+		body, err := json.Marshal(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return shellRequest(t, srv, route, token, string(body), srv.URL, code)
+	}
+	const plugin = "/api/v1/plugins/cloud-desktop"
+	const files = "/api/v1/files/"
+	for _, who := range []string{"alice-test", "bob-test"} {
+		post(who, plugin, map[string]bool{"enabled": true}, 200)
+	}
+	args := map[string]string{"path": "first.bin", "size": "700000", "cleanup_receipt": "1"}
+	var start struct{ ID, Receipt string }
+	if err := json.Unmarshal([]byte(post("alice-test", files+"upload-start", args, 200)), &start); err != nil || start.ID == "" || start.Receipt == "" {
+		t.Fatal("missing upload receipt")
+	}
+	cancel := map[string]string{"path": "first.bin", "id": start.ID, "receipt": start.Receipt}
+	post("alice-test", plugin, map[string]bool{"enabled": false}, 200)
+	post("alice-test", files+"upload-finish", cancel, 403)
+	post("bob-test", files+"upload-cancel", cancel, 403)
+	post("alice-test", files+"upload-cancel?node=other", cancel, 403)
+	post("alice-test", files+"upload-cancel", map[string]string{"path": "other.bin", "id": start.ID, "receipt": start.Receipt}, 403)
+	post("alice-test", files+"upload-cancel", map[string]string{"path": "first.bin", "id": start.ID}, 403)
+	post("alice-test", files+"upload-cancel", cancel, 200)
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Fatal("staged file not cleaned up")
+	}
+	delete(args, "cleanup_receipt")
+	var legacyID string
+	if err := json.Unmarshal([]byte(post("bob-test", files+"upload-start", args, 200)), &legacyID); err != nil || legacyID == "" {
+		t.Fatal("legacy upload start did not return an ID")
+	}
+	// A delayed duplicate cancellation for Alice's finished task cannot release Bob's slot.
+	post("alice-test", files+"upload-cancel", cancel, 400)
+	post("bob-test", files+"upload-cancel", map[string]string{"path": "first.bin", "id": legacyID}, 200)
+}

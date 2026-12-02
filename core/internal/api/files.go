@@ -2,6 +2,9 @@ package api
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -56,11 +59,13 @@ func (s *Server) handleFiles(w http.ResponseWriter, r *http.Request) {
 	if !s.allowFileAccount(w, r) {
 		return
 	}
-	if !s.views.CloudDesktopEnabled(userOf(r).principal) {
+	action := r.PathValue("action")
+	u := userOf(r)
+	enabled := s.views.CloudDesktopEnabled(u.principal)
+	if !enabled && action != "upload-cancel" {
 		http.Error(w, "请先在插件管理中启用云桌面", http.StatusForbidden)
 		return
 	}
-	action := r.PathValue("action")
 	if action == "diagnose" {
 		s.diagnoseFiles(w, r)
 		return
@@ -90,12 +95,41 @@ func (s *Server) handleFiles(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "无效文件请求", 400)
 		return
 	}
+	// Only an already-issued upload can be released after opt-out. Never
+	// forward a receipt to the host or include it in audit records.
+	node := r.URL.Query().Get("node")
+	if action == "upload-cancel" && (!enabled || args["receipt"] != "") {
+		want := s.uploadCleanupReceipt(u.principal, node, args["path"], args["id"])
+		if args["id"] == "" || !hmac.Equal([]byte(args["receipt"]), []byte(want)) {
+			http.Error(w, "无法验证上传清理凭据", http.StatusForbidden)
+			return
+		}
+	}
+	withReceipt := action == "upload-start" && args["cleanup_receipt"] == "1"
+	delete(args, "receipt")
+	delete(args, "cleanup_receipt")
 	result, status, err := s.runFileAction(r, action, args)
 	if err != nil {
 		http.Error(w, err.Error(), status)
 		return
 	}
+	if withReceipt {
+		var id string
+		if json.Unmarshal(result, &id) != nil || id == "" {
+			http.Error(w, "无法读取上传任务编号", http.StatusBadGateway)
+			return
+		}
+		writeJSON(w, map[string]string{"id": id, "receipt": s.uploadCleanupReceipt(u.principal, node, args["path"], id)})
+		return
+	}
 	writeJSON(w, result)
+}
+
+func (s *Server) uploadCleanupReceipt(principal, node, path, id string) string {
+	data, _ := json.Marshal([4]string{principal, node, path, id})
+	mac := hmac.New(sha256.New, s.uploadCleanupKey[:])
+	mac.Write(data)
+	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
 func (s *Server) runFileAction(r *http.Request, action string, args map[string]string) (json.RawMessage, int, error) {
