@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import FileDesktop from './FileDesktop.vue'
+import { chunkSize, maxTransfer, uploadHostFile } from './upload'
 import AppIcon from '../../components/AppIcon.vue'
 import { hubApi } from '../../api/hub/client'
 import type { NodeInfo } from '../../api/hub/types'
@@ -82,6 +83,8 @@ const menu = ref<{ x: number; y: number; name: string } | null>(null)
 const dropping = ref(false)
 const page = ref(1)
 const progress = ref('')
+const uploading = ref(false)
+const stopping = ref(false)
 let controller = new AbortController()
 let epoch = 0
 const status = (n: NodeInfo) => (n.status === 'live' ? '在线' : n.status === 'stale' ? '数据过期' : '离线')
@@ -124,7 +127,7 @@ const kindLabel = (f: Entry) =>
 const when = (f: Entry) => (f.modified ? new Date(f.modified * 1000).toLocaleString() : '')
 const pageItems = computed(() => entries.value.slice((page.value - 1) * 100, page.value * 100))
 const percent = computed(() => {
-  const match = progress.value.match(/(\d+)%/)
+  const match = progress.value.match(/(\d+)%$/)
   return match ? Number(match[1]) : busy.value ? 100 : 0
 })
 const bytes = (n: number) =>
@@ -146,6 +149,8 @@ function reset() {
   epoch++
   controller.abort()
   controller = new AbortController()
+  uploading.value = false
+  stopping.value = false
   progress.value = ''
   notice.value = ''
   page.value = 1
@@ -424,7 +429,7 @@ function submit() {
     return
   }
   if (mode.value === 'mkfile') {
-    void act('upload', { path: filePath(n), data: encodeChunk(new TextEncoder().encode('')) })
+    void act('upload', { path: filePath(n), data: '' })
     return
   }
   void act(mode.value, { path: filePath(mode.value === 'mkdir' ? n : selected.value!.name), name: n })
@@ -439,13 +444,11 @@ async function dropFiles(list: FileList | undefined) {
   dropping.value = false
   await uploadFiles(Array.from(list || []))
 }
-function encodeChunk(data: Uint8Array) {
-  let binary = ''
-  for (let i = 0; i < data.length; i += 8192) binary += String.fromCharCode(...data.subarray(i, i + 8192))
-  return btoa(binary)
+function stopUpload() {
+  stopping.value = true
+  progress.value = '正在停止上传…'
+  controller.abort()
 }
-const chunkSize = 512 * 1024
-const maxTransfer = 128 * 1024 * 1024
 async function uploadFiles(list: File[]) {
   if (!place.value.node || !list.length) return
   if (busy.value) {
@@ -453,16 +456,22 @@ async function uploadFiles(list: File[]) {
     return
   }
   const current = epoch
+  const { signal } = controller
+  const node = place.value.node.local ? '' : place.value.node.id
   let failure = ''
   busy.value = true
+  uploading.value = true
   error.value = ''
   try {
     for (const f of list) {
-      if (epoch !== current) return
+      if (signal.aborted) break
+      progress.value = '准备上传 ' + f.name
       try {
-        await uploadFile(f, current, place.value.node)
+        await uploadHostFile(node, filePath(f.name), f, signal, percent => {
+          progress.value = '正在上传 ' + f.name + ' ' + percent + '%'
+        })
       } catch (reason) {
-        failure = f.name + '：' + (reason as Error).message
+        if (reason !== signal.reason) failure = f.name + '：' + (reason as Error).message
         break
       }
     }
@@ -473,33 +482,6 @@ async function uploadFiles(list: File[]) {
       await refreshRequest
       if (failure && epoch === refreshEpoch) error.value = failure
     }
-  }
-}
-async function uploadFile(f: File, current: number, node: NodeInfo) {
-  if (f.size > maxTransfer) throw new Error('单个文件上限为 128 MiB')
-  const path = filePath(f.name)
-  let id = ''
-  try {
-    if (f.size > chunkSize) id = await call<string>('upload-start', { path, size: String(f.size) })
-    for (let offset = 0; offset < f.size || offset === 0; offset += chunkSize) {
-      const data = encodeChunk(new Uint8Array(await f.slice(offset, offset + chunkSize).arrayBuffer()))
-      if (current !== epoch) return
-      progress.value =
-        '正在上传 ' + Math.round((100 * Math.min(offset + chunkSize, f.size)) / Math.max(1, f.size)) + '%'
-      if (id) await call('upload-chunk', { path, id, offset: String(offset), data })
-      else await call('upload', { path, data })
-    }
-    if (current !== epoch) return
-    if (id) {
-      await call('upload-finish', { path, id })
-      id = ''
-    }
-  } finally {
-    if (id)
-      void send('POST', '/api/v1/files/upload-cancel?node=' + encodeURIComponent(node.local ? '' : node.id), {
-        id,
-        path,
-      }).catch(() => {})
   }
 }
 async function downloadFile(f: Entry, current: number) {
@@ -754,7 +736,10 @@ onBeforeUnmount(() => {
           >
             <h2>{{ title }}</h2>
             <p v-if="error || (!place.node && inventoryError)" role="alert">{{ error || inventoryError }} <button @click="refresh()">重新读取</button></p>
-            <p v-if="busy" role="status">{{ progress || '正在处理…' }}</p>
+            <p v-if="busy" role="status">
+              {{ progress || '正在处理…' }}
+              <button v-if="uploading" :disabled="stopping" @click="stopUpload">停止上传</button>
+            </p>
             <div v-if="place.node && layout === 'list'" class="cols" role="row">
               <span />
               <button type="button" :aria-pressed="sort === 'name'" @click="order('name')">名称</button>

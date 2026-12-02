@@ -1,0 +1,65 @@
+import { send } from '../../api/transport'
+
+export const chunkSize = 512 * 1024
+export const maxTransfer = 128 * 1024 * 1024
+
+// Each host has a single staging slot. Keep it reserved through cancellation,
+// including when the user reopens the file manager while a reply is in flight.
+const pending = new Map<string, Promise<void>>()
+
+function encodeChunk(data: Uint8Array) {
+  let binary = ''
+  for (let i = 0; i < data.length; i += 8192) binary += String.fromCharCode(...data.subarray(i, i + 8192))
+  return btoa(binary)
+}
+
+export async function uploadHostFile(node: string, path: string, file: File, signal: AbortSignal, progress: (percent: number) => void) {
+  if (file.size > maxTransfer) throw new Error('单个文件上限为 128 MiB')
+  const previous = pending.get(node)
+  const task = transfer()
+  pending.set(node, task)
+  try {
+    await task
+  } finally {
+    if (pending.get(node) === task) pending.delete(node)
+  }
+
+  function call<T>(action: string, args: Record<string, string> = {}) {
+    return send<T>('POST', '/api/v1/files/' + action + '?node=' + encodeURIComponent(node), { ...args, path })
+  }
+
+  async function transfer() {
+    if (previous) await previous.catch(() => {})
+    signal.throwIfAborted()
+    let id = ''
+    try {
+      // Let each issued write return its acknowledgement before releasing the
+      // slot. Aborting the start request could discard the only cancellation ID.
+      if (file.size > chunkSize) id = await call<string>('upload-start', { size: String(file.size) })
+      for (let offset = 0; offset < file.size || offset === 0; offset += chunkSize) {
+        signal.throwIfAborted()
+        const chunk = await file.slice(offset, offset + chunkSize).arrayBuffer()
+        signal.throwIfAborted()
+        const data = encodeChunk(new Uint8Array(chunk))
+        if (id) await call('upload-chunk', { id, offset: String(offset), data })
+        else await call('upload', { data })
+        if (!signal.aborted) progress(file.size ? Math.round(100 * (offset + chunk.byteLength) / file.size) : 100)
+      }
+      if (id) {
+        signal.throwIfAborted()
+        await call('upload-finish', { id })
+      }
+    } catch (error) {
+      if (id) {
+        try {
+          await call('upload-cancel', { id })
+        } catch (cleanupError) {
+          // A failed finish can already have released the slot. Preserve the
+          // original write error unless cleanup itself prevented a requested stop.
+          if (error === signal.reason) throw cleanupError
+        }
+      }
+      throw error
+    }
+  }
+}

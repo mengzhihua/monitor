@@ -248,3 +248,53 @@ test('paginated file selection keeps its range anchor and deletes only confirmed
   const remaining = await list.json() as { name: string }[]
   expect(remaining.map(entry => entry.name).sort()).toEqual(names.filter(file => file !== name(100) && file !== name(101)))
 })
+
+for (const interruption of ['navigate', 'stop'] as const) {
+  test(`interrupted chunked upload releases the host slot (${interruption})`, async ({ page }, info) => {
+    await page.goto('/?view=files&fileNode=local&file=/&token=browser-admin-token')
+    const upload = page.locator('input[type=file]')
+    await expect(upload).toBeEnabled()
+    const suffix = interruption + '-' + info.project.name
+    const original = 'interrupted-' + suffix + '.bin'
+    const retry = 'retry-' + suffix + '.bin'
+    const data = Buffer.alloc(700000, 137)
+    const file = (name: string) => ({ name, mimeType: 'application/octet-stream', buffer: data })
+    const action = interruption === 'navigate' ? 'upload-start' : 'upload-chunk'
+    let held = false
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    await page.route('**/api/v1/files/' + action + '?*', async route => {
+      if (route.request().postDataJSON().path !== original || held) return route.continue()
+      const response = await route.fetch()
+      expect(response.ok()).toBe(true)
+      held = true
+      await gate
+      await route.fulfill({ response })
+    })
+    try {
+      await upload.setInputFiles([file(original), file('queued-' + suffix)])
+      await expect.poll(() => held).toBe(true)
+      if (interruption === 'navigate') {
+        await page.getByRole('navigation', { name: '文件路径' }).getByRole('button', { name: '我的电脑' }).click()
+        await page.locator('.item.host').filter({ hasText: 'browser-test' }).click()
+        await expect(upload).toBeEnabled()
+        await upload.setInputFiles(file(retry))
+      } else {
+        await page.getByRole('button', { name: '停止上传', exact: true }).click()
+      }
+    } finally {
+      release()
+    }
+    if (interruption === 'stop') {
+      await expect(upload).toBeEnabled()
+      await upload.setInputFiles(file(retry))
+    }
+    const entry = (name: string) => page.locator('.pane .item').filter({ hasText: name })
+    await entry(retry).click()
+    await expect(entry(original)).toHaveCount(0)
+    await expect(entry('queued-' + suffix)).toHaveCount(0)
+    const downloaded = page.waitForEvent('download')
+    await page.getByRole('button', { name: '下载', exact: true }).click()
+    expect(data.equals(await readFile((await (await downloaded).path())!))).toBe(true)
+  })
+}
