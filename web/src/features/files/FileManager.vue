@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import FileDesktop from './FileDesktop.vue'
 import AppIcon from '../../components/AppIcon.vue'
 import { hubApi } from '../../api/hub/client'
@@ -50,7 +50,7 @@ const icons = ref(sessionStorage.getItem('monitor.files.icons') === 'small' ? 's
 const notice = ref('')
 const clip = ref<{ op: 'copy' | 'cut'; node: string; paths: string[] } | null>(null)
 const shareURL = ref('')
-const pendingPick = ref('')
+const desktop = ref<InstanceType<typeof FileDesktop>>()
 const details = ref(false)
 const error = ref('')
 const busy = ref(false)
@@ -84,6 +84,7 @@ const typeOf = (f: Entry) => {
   }
   return (groups[typeFilter.value] || []).includes(ext)
 }
+const nameOrder = new Intl.Collator('zh-CN', { numeric: true })
 const entries = computed(() =>
   files.value
     .filter((f) => matches(f.name) && typeOf(f))
@@ -97,7 +98,7 @@ const entries = computed(() =>
             : sort.value === 'kind'
               ? (sortDesc.value ? b.kind.localeCompare(a.kind) : a.kind.localeCompare(b.kind))
               : 0) ||
-        (sortDesc.value ? b.name.localeCompare(a.name, 'zh-CN', { numeric: true }) : a.name.localeCompare(b.name, 'zh-CN', { numeric: true })),
+        (sortDesc.value ? nameOrder.compare(b.name, a.name) : nameOrder.compare(a.name, b.name)),
     ),
 )
 const selection = computed(() => entries.value.filter((f) => picked.value.includes(f.name)))
@@ -141,7 +142,7 @@ function reset() {
   files.value = []
   dialog.value?.close()
 }
-async function refresh() {
+async function refresh(pick = '') {
   reset()
   const current = epoch
   busy.value = true
@@ -150,9 +151,12 @@ async function refresh() {
       const list = await call<Entry[]>('list', { path: filePath() })
       if (current === epoch) {
         files.value = list
-        if (pendingPick.value) {
-          picked.value = [pendingPick.value]
-          pendingPick.value = ''
+        if (pick) {
+          const position = entries.value.findIndex(entry => entry.name === pick)
+          if (position >= 0) {
+            picked.value = [pick]
+            page.value = Math.floor(position / 100) + 1
+          } else error.value = '分享的项目已移动或删除'
         }
         rememberDirectory(place.value.node!.id, place.value.path)
       }
@@ -165,12 +169,12 @@ async function refresh() {
     if (current === epoch) busy.value = false
   }
 }
-function go(node: NodeInfo | null, path: string[] = []) {
+function go(node: NodeInfo | null, path: string[] = [], pick = '') {
   places.value.splice(index.value + 1, Infinity, { node, path })
   index.value++
   filter.value = ''
   address.value = node ? '/' + path.join('/') : ''
-  void refresh()
+  void refresh(pick)
 }
 function up() {
   if (!place.value.node) return
@@ -197,14 +201,25 @@ function choose(f: Entry, event: MouseEvent) {
   }
   picked.value = [f.name]
 }
-function showMenu(event: MouseEvent, f?: Entry) {
+function runMenuAction(action: 'rename' | 'download' | 'unzip') {
+  const entry = menuEntry.value
+  menu.value = null
+  if (!entry) return
+  picked.value = [entry.name]
+  if (action === 'rename') ask('rename')
+  else if (action === 'download') void read(entry, false)
+  else void act('unzip', { path: filePath(entry.name), dest: filePath() })
+}
+const menuPanel = ref<HTMLDivElement>()
+async function showMenu(event: MouseEvent, f?: Entry) {
   event.preventDefault()
   if (f && !picked.value.includes(f.name)) picked.value = [f.name]
-  menu.value = {
-    x: Math.max(8, Math.min(event.clientX, window.innerWidth - 180)),
-    y: Math.max(8, Math.min(event.clientY, window.innerHeight - 240)),
-    name: f?.name || '',
-  }
+  menu.value = { x: event.clientX, y: event.clientY, name: f?.name || '' }
+  await nextTick()
+  if (!menu.value || !menuPanel.value) return
+  const bounds = menuPanel.value.getBoundingClientRect()
+  menu.value.x = Math.max(8, Math.min(menu.value.x, document.documentElement.clientWidth - bounds.width - 8))
+  menu.value.y = Math.max(8, Math.min(menu.value.y, window.innerHeight - bounds.height - 8))
 }
 function onPaneKey(event: KeyboardEvent) {
   const tag = (event.target as HTMLElement).tagName
@@ -276,16 +291,17 @@ function share() {
   url.searchParams.set('view', 'files')
   url.searchParams.delete('token')
   const key = nodeKey()
-  if (key && key !== 'local') url.searchParams.set('node', key)
-  else url.searchParams.delete('node')
+  url.searchParams.delete('node')
+  url.searchParams.set('fileNode', key)
   const parts = [...place.value.path]
   if (selection.value.length === 1) parts.push(selection.value[0]!.name)
-  url.searchParams.set('file', parts.join('/'))
+  const directory = selection.value.length !== 1 || selection.value[0]?.kind === 'folder'
+  url.searchParams.set('file', parts.join('/') + (directory ? '/' : ''))
   shareURL.value = url.toString()
   mode.value = 'share'
   menu.value = null
   dialog.value?.showModal()
-  void navigator.clipboard.writeText(shareURL.value).then(() => {
+  void navigator.clipboard?.writeText(shareURL.value).then(() => {
     notice.value = '已复制分享链接'
   }).catch(() => {})
 }
@@ -364,7 +380,7 @@ function submit() {
   }
   dialog.value?.close()
   if (mode.value === 'delete') {
-    void remove(picked.value.length ? [...picked.value] : [selected.value!.name])
+    void remove(selection.value.map(item => item.name))
     return
   }
   if (mode.value === 'mkfile') {
@@ -393,11 +409,11 @@ async function upload(event: Event) {
   const input = event.target as HTMLInputElement
   const list = [...(input.files || [])]
   input.value = ''
-  for (const f of list) await uploadFile(f)
+  await uploadFiles(list)
 }
 async function dropFiles(list: FileList | undefined) {
   dropping.value = false
-  for (const f of [...(list || [])]) await uploadFile(f)
+  await uploadFiles(Array.from(list || []))
 }
 function encodeChunk(data: Uint8Array) {
   let binary = ''
@@ -406,22 +422,39 @@ function encodeChunk(data: Uint8Array) {
 }
 const chunkSize = 512 * 1024
 const maxTransfer = 128 * 1024 * 1024
-async function uploadFile(f: File) {
-  if (!place.value.node) return
+async function uploadFiles(list: File[]) {
+  if (!place.value.node || !list.length) return
   if (busy.value) {
     error.value = '请等待当前操作完成后再上传'
     return
   }
-  if (f.size > maxTransfer) {
-    error.value = '单个文件上限为 128 MiB'
-    return
-  }
-  const current = epoch,
-    path = filePath(f.name),
-    node = place.value.node
-  let id = ''
+  const current = epoch
+  let failure = ''
   busy.value = true
   error.value = ''
+  try {
+    for (const f of list) {
+      if (epoch !== current) return
+      try {
+        await uploadFile(f, current, place.value.node)
+      } catch (reason) {
+        failure = f.name + '：' + (reason as Error).message
+        break
+      }
+    }
+  } finally {
+    if (epoch === current) {
+      const refreshRequest = refresh()
+      const refreshEpoch = epoch
+      await refreshRequest
+      if (failure && epoch === refreshEpoch) error.value = failure
+    }
+  }
+}
+async function uploadFile(f: File, current: number, node: NodeInfo) {
+  if (f.size > maxTransfer) throw new Error('单个文件上限为 128 MiB')
+  const path = filePath(f.name)
+  let id = ''
   try {
     if (f.size > chunkSize) id = await call<string>('upload-start', { path, size: String(f.size) })
     for (let offset = 0; offset < f.size || offset === 0; offset += chunkSize) {
@@ -437,19 +470,12 @@ async function uploadFile(f: File) {
       await call('upload-finish', { path, id })
       id = ''
     }
-    if (current === epoch) await refresh()
-  } catch (e) {
-    if (current === epoch) error.value = (e as Error).message
   } finally {
     if (id)
       void send('POST', '/api/v1/files/upload-cancel?node=' + encodeURIComponent(node.local ? '' : node.id), {
         id,
         path,
       }).catch(() => {})
-    if (current === epoch) {
-      busy.value = false
-      progress.value = ''
-    }
   }
 }
 async function downloadFile(f: Entry, current: number) {
@@ -534,16 +560,21 @@ async function read(f: Entry, show: boolean) {
   }
 }
 async function openShared() {
-  await loadNodes()
   const params = new URL(location.href).searchParams
   const file = params.get('file')
-  if (!file) return
-  const wanted = params.get('node')
-  const node = nodes.value.find((item) => (wanted ? item.id === wanted : item.local))
-  if (!node || node.status === 'offline') return
-  const parts = file.split('/').filter((part) => part && part !== '.' && part !== '..')
-  pendingPick.value = parts.at(-1) || ''
-  go(node, parts.slice(0, -1))
+  const initialEpoch = epoch
+  if (file !== null) desktop.value?.showFiles()
+  await loadNodes()
+  if (file === null || initialEpoch !== epoch || inventoryRequest?.signal.aborted) return
+  const wanted = params.get('fileNode') ?? params.get('node')
+  const node = nodes.value.find(item => wanted && wanted !== 'local' ? item.id === wanted : item.local)
+  if (!node || node.status === 'offline') {
+    error.value = inventoryError.value || '分享的主机离线或当前账号不可见'
+    return
+  }
+  const parts = file.split('/').filter(Boolean)
+  const pick = file.endsWith('/') ? '' : parts.pop() ?? ''
+  go(node, parts, pick)
 }
 onMounted(() => {
   windowDialog.value?.showModal()
@@ -562,7 +593,7 @@ onBeforeUnmount(() => {
 <template>
   <Teleport to="body"
     ><dialog ref="windowDialog" class="explorer" @cancel.prevent="$emit('close')" aria-label="文件管理">
-      <FileDesktop :nodes="nodes" :recent="recent" :busy="busy" :inventory-error="inventoryError" :loading="loadingNodes"
+      <FileDesktop ref="desktop" :nodes="nodes" :recent="recent" :busy="busy" :inventory-error="inventoryError" :loading="loadingNodes"
         @refresh="loadNodes" @navigate="go" @exit="$emit('close')">
       <aside class="rail">
         <h1><AppIcon name="files" :size="23" /> 文件管理</h1>
@@ -609,7 +640,7 @@ onBeforeUnmount(() => {
               @keydown.enter.prevent="jump"
             />
           </nav>
-          <button aria-label="刷新" @click="refresh"><AppIcon name="refresh" /></button>
+          <button aria-label="刷新" @click="refresh()"><AppIcon name="refresh" /></button>
           <label
             ><AppIcon name="search" :size="16" /><input
               v-model="filter"
@@ -696,7 +727,7 @@ onBeforeUnmount(() => {
             @keydown="onPaneKey"
           >
             <h2>{{ title }}</h2>
-            <p v-if="error || (!place.node && inventoryError)" role="alert">{{ error || inventoryError }} <button @click="refresh">重新读取</button></p>
+            <p v-if="error || (!place.node && inventoryError)" role="alert">{{ error || inventoryError }} <button @click="refresh()">重新读取</button></p>
             <p v-if="busy" role="status">{{ progress || '正在处理…' }}</p>
             <div v-if="place.node && layout === 'list'" class="cols" role="row">
               <span />
@@ -754,7 +785,7 @@ onBeforeUnmount(() => {
                 </template>
               </button>
             </div>
-            <div v-if="menu" class="menu" :style="{ left: menu.x + 'px', top: menu.y + 'px' }" @click.stop>
+            <div v-if="menu" ref="menuPanel" class="menu" :style="{ left: menu.x + 'px', top: menu.y + 'px' }" @click.stop>
               <button v-if="menuEntry" @click="open(menuEntry)">打开</button>
               <button :disabled="busy || !place.node" @click="menu = null; ask('mkdir')">新建文件夹</button>
               <button :disabled="busy || !place.node" @click="menu = null; ask('mkfile')">新建文件</button>
@@ -763,12 +794,12 @@ onBeforeUnmount(() => {
               <button v-if="selection.length" :disabled="busy" @click="remember('cut')">剪切</button>
               <button v-if="clip && clip.node === nodeKey()" :disabled="busy" @click="menu = null; paste()">粘贴</button>
               <button v-if="selection.length" :disabled="busy" @click="menu = null; pack()">压缩</button>
-              <button v-if="menuEntry?.name.toLowerCase().endsWith('.zip')" :disabled="busy" @click="menu = null; act('unzip', { path: filePath(menuEntry.name), dest: filePath() })">解压</button>
+              <button v-if="menuEntry?.name.toLowerCase().endsWith('.zip')" :disabled="busy" @click="runMenuAction('unzip')">解压</button>
               <button v-if="place.node" @click="copyPath(menuEntry?.name)">复制路径</button>
               <button v-if="place.node" @click="share">分享</button>
               <button v-if="menuEntry" @click="details = true; menu = null">属性</button>
-              <button v-if="menuEntry" :disabled="busy" @click="menu = null; picked = [menuEntry.name]; ask('rename')">重命名</button>
-              <button v-if="menuEntry?.kind === 'file'" :disabled="busy" @click="picked = [menuEntry.name]; menu = null; read(menuEntry, false)">下载</button>
+              <button v-if="menuEntry" :disabled="busy" @click="runMenuAction('rename')">重命名</button>
+              <button v-if="menuEntry?.kind === 'file'" :disabled="busy" @click="runMenuAction('download')">下载</button>
               <button v-if="selection.length" :disabled="busy" @click="menu = null; ask('delete')">删除</button>
             </div>
             <p v-if="!busy && !error && !(place.node ? entries : hosts).length" class="empty">

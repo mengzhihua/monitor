@@ -78,6 +78,7 @@ function closeWindow() {
 function status(node: NodeInfo) {
   return node.status === 'live' ? '在线' : node.status === 'stale' ? '数据过期' : '离线'
 }
+defineExpose({ showFiles: () => activate('files') })
 </script>
 
 <template>
