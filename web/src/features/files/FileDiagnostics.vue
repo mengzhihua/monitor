@@ -3,15 +3,17 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { send } from '../../api/transport'
 import type { NodeInfo } from '../../api/hub/types'
 
-const props = defineProps<{ nodes: NodeInfo[] }>()
+const props = defineProps<{ nodes: NodeInfo[]; location?: { nodeID: string; path: string } }>()
 const modes = {
   connection: '连接检查',
   directory: '根目录读取',
   transfer: '48 KiB 传输校验',
+  path: '指定目录读取',
 } as const
 type Entry = { ts: number; target?: string; status: number; note?: string; duration_ms: number }
-const node = ref('')
-const mode = ref<keyof typeof modes>('connection')
+const node = ref(props.location?.nodeID ?? '')
+const path = ref(props.location?.path ?? '.')
+const mode = ref<keyof typeof modes>(props.location ? 'path' : 'connection')
 const selected = computed(() => props.nodes.find(n => n.id === node.value))
 const busy = ref(false)
 const historyBusy = ref(false)
@@ -45,7 +47,8 @@ async function run() {
   result.value = ''
   try {
     const data = await send<{ result: string; duration_ms: number }>('POST',
-      '/api/v1/files/diagnose?node=' + encodeURIComponent(node.value), { mode: mode.value }, controller.signal)
+      '/api/v1/files/diagnose?node=' + encodeURIComponent(selected.value.local ? '' : node.value),
+      mode.value === 'path' ? { mode: 'path', path: path.value } : { mode: mode.value }, controller.signal)
     result.value = title + ' · ' + data.result + '（' + data.duration_ms + ' ms）'
   } catch (e) { if (!controller.signal.aborted) result.value = title + ' · ' + (e as Error).message }
   finally {
@@ -59,12 +62,13 @@ onMounted(history)
   <section class="diagnostics" aria-label="文件诊断">
     <h3>文件诊断</h3>
     <form @submit.prevent="run">
-      <label>目标主机<select v-model="node" :disabled="busy">
+      <label>目标主机<select v-model="node" :disabled="busy" @change="path = '.'; result = ''">
         <option v-for="host in nodes" :key="host.id" :value="host.id">{{ host.hostname }}{{ host.status === 'offline' ? '（离线）' : '' }}</option>
       </select></label>
       <label>诊断模式<select v-model="mode" :disabled="busy">
         <option v-for="(text, key) in modes" :key="key" :value="key">{{ text }}</option>
       </select></label>
+      <label v-if="mode === 'path'">相对路径<input v-model="path" required :disabled="busy" placeholder="例如 reports/本周，根目录填 ." /></label>
       <button :disabled="!selected || busy || historyBusy">{{ busy ? '诊断中…' : '运行诊断' }}</button>
     </form>
     <p v-if="result" role="status">{{ result }}</p>
@@ -85,7 +89,7 @@ onMounted(history)
 .diagnostics { flex: 1; overflow: auto; padding: clamp(18px, 3vw, 42px); background: #fbfcfe; color: #21374b; }
 form, header { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; }
 label, li { display: grid; gap: 5px; min-width: 0; }
-select, button { padding: 7px 10px; max-width: 100%; border: 1px solid #becdda; border-radius: 6px; background: white; color: inherit; }
+select, input, button { padding: 7px 10px; max-width: 100%; border: 1px solid #becdda; border-radius: 6px; background: white; color: inherit; }
 form button { background: #215eaf; color: white; }
 header { align-items: center; margin-top: 22px; }
 ol { list-style: none; padding: 0; }

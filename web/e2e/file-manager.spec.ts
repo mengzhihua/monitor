@@ -395,3 +395,23 @@ test('desktop diagnostics run all modes and reload the personal log', async ({ p
   await open()
   await expect(panel).toContainText('暂无诊断记录')
 })
+
+test('a failed folder opens diagnostics at the same host and path', async ({ page }, info) => {
+  const path = 'private-missing-' + info.project.name
+  await page.goto('/?view=files&fileNode=local&file=/' + path + '/&token=browser-admin-token')
+  await page.getByRole('button', { name: '诊断此目录' }).click()
+  const panel = page.getByRole('region', { name: '文件诊断' })
+  await expect(panel.getByLabel('目标主机').locator('option:checked')).toHaveText('browser-test')
+  await expect(panel.getByLabel('诊断模式')).toHaveValue('path')
+  await expect(panel.getByLabel('相对路径')).toHaveValue(path)
+  const run = panel.getByRole('button', { name: '运行诊断' })
+  await run.click()
+  await expect(panel.getByRole('status')).toContainText('目录不存在')
+  const latest = panel.getByRole('listitem').first()
+  await expect(latest).toContainText('指定目录读取 · 目录不存在')
+  await expect(latest).not.toContainText(path)
+  await panel.getByLabel('相对路径').fill('.')
+  await run.click()
+  await expect(latest).toContainText('通过')
+  await expect(latest).toContainText('根目录可读取')
+})

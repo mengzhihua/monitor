@@ -66,6 +66,7 @@ const desktopLinks = computed(() => props.shortcuts.map(item => {
 }))
 function activate(app: Window) {
   if (app !== 'desktop' && !running.value.includes(app)) running.value.push(app)
+  if (app !== 'diagnostics') diagnosticLocation.value = undefined
   active.value = app
   void nextTick(() =>
     (app === 'desktop' ? desktopButton.value : titlebar.value)?.focus({ preventScroll: true }),
@@ -83,7 +84,12 @@ function closeWindow() {
 function status(node: NodeInfo) {
   return node.status === 'live' ? '在线' : node.status === 'stale' ? '数据过期' : '离线'
 }
-defineExpose({ showFiles: () => activate('files') })
+const diagnosticLocation = ref<{ nodeID: string; path: string }>()
+function diagnoseLocation(node: NodeInfo, path: string[]) {
+  diagnosticLocation.value = { nodeID: node.id, path: path.join('/') || '.' }
+  activate('diagnostics')
+}
+defineExpose({ showFiles: () => activate('files'), diagnoseLocation })
 </script>
 
 <template>
@@ -217,7 +223,7 @@ defineExpose({ showFiles: () => activate('files') })
             </li>
           </ul>
         </div>
-        <FileDiagnostics v-if="active === 'diagnostics'" :nodes="nodes" />
+        <FileDiagnostics v-if="active === 'diagnostics'" :nodes="nodes" :location="diagnosticLocation" />
         <div v-if="active === 'help'" class="utility guide">
           <h3>桌面使用帮助</h3>
           <h4>打开主机文件</h4>

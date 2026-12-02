@@ -4,15 +4,18 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
+	"strings"
 	"time"
 )
 
 // diagnoseFiles uses the same node routing and authorization as the file manager.
 func (s *Server) diagnoseFiles(w http.ResponseWriter, r *http.Request) {
-	var req struct{ Mode string }
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req); err != nil {
+	var req struct{ Mode, Path string }
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&req); err != nil {
 		http.Error(w, "无效诊断请求", 400)
 		return
 	}
@@ -23,6 +26,12 @@ func (s *Server) diagnoseFiles(w http.ResponseWriter, r *http.Request) {
 	case "transfer":
 		size = 48 * 1024
 	case "directory":
+		req.Path = "."
+	case "path":
+		if !fs.ValidPath(req.Path) || strings.ContainsAny(req.Path, "\\:\x00") {
+			http.Error(w, "请输入管理根目录内的相对路径", 400)
+			return
+		}
 	default:
 		http.Error(w, "未知诊断模式", 400)
 		return
@@ -30,16 +39,20 @@ func (s *Server) diagnoseFiles(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	var note string
 	var status int
-	if req.Mode == "directory" {
-		result, code, err := s.runFileAction(r, "list", map[string]string{"path": "."})
+	if req.Mode == "directory" || req.Mode == "path" {
+		result, code, err := s.runFileAction(r, "list", map[string]string{"path": req.Path})
 		status = code
 		var entries []json.RawMessage
 		if err != nil {
-			note = diagnosticFailure(err, "目录读取失败，请检查文件根目录及其读取权限")
+			note = directoryDiagnosticFailure(err)
 		} else if json.Unmarshal(result, &entries) != nil || entries == nil {
 			status, note = 502, "目录响应无效"
 		} else {
-			note = fmt.Sprintf("根目录可读取，共 %d 项", len(entries))
+			label := "指定目录"
+			if req.Path == "." {
+				label = "根目录"
+			}
+			note = fmt.Sprintf("%s可读取，共 %d 项", label, len(entries))
 		}
 	} else {
 		data := make([]byte, size)
@@ -91,5 +104,22 @@ func diagnosticFailure(err error, fallback string) string {
 		return reason
 	default:
 		return fallback
+	}
+}
+
+func directoryDiagnosticFailure(err error) string {
+	// Agent file calls transport error text; local calls retain their typed errors.
+	reason := strings.ToLower(err.Error())
+	switch {
+	case errors.Is(err, fs.ErrNotExist), strings.HasSuffix(reason, ": no such file or directory"),
+		strings.HasSuffix(reason, ": the system cannot find the file specified."),
+		strings.HasSuffix(reason, ": the system cannot find the path specified."):
+		return "目录不存在，请检查路径是否已移动或删除"
+	case errors.Is(err, fs.ErrPermission), strings.HasSuffix(reason, ": permission denied"), strings.HasSuffix(reason, ": access is denied."):
+		return "目录读取权限不足，请检查 Agent 运行账户的权限"
+	case reason == "请选择目录", strings.HasSuffix(reason, ": not a directory"):
+		return "路径指向文件，请选择目录"
+	default:
+		return diagnosticFailure(err, "目录读取失败，请检查路径及其读取权限")
 	}
 }

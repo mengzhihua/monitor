@@ -30,6 +30,27 @@ func TestHostFileRouting(t *testing.T) {
 			for _, mode := range []string{"connection", "directory", "transfer"} {
 				shellRequest(t, server, "/api/v1/files/diagnose?node=agent-1", "alice-test", `{"mode":"`+mode+`"}`, server.URL, 200)
 			}
+			if err := os.Mkdir(filepath.Join(remote, "agent-only"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			diagnose := "/api/v1/files/diagnose?node=agent-1"
+			for _, tc := range []struct {
+				path, want string
+				status     int
+			}{
+				{"agent-only", "指定目录可读取，共 0 项", 200},
+				{"private-missing", "目录不存在", 400},
+				{"../outside", "相对路径", 400},
+			} {
+				body, err := json.Marshal(map[string]string{"mode": "path", "path": tc.path})
+				if err != nil {
+					t.Fatal(err)
+				}
+				result := shellRequest(t, server, diagnose, "alice-test", string(body), server.URL, tc.status)
+				if !strings.Contains(result, tc.want) || strings.Contains(result, tc.path) {
+					t.Fatalf("directory diagnostic: %q", result)
+				}
+			}
 			url := "/api/v1/files/mkdir?node=agent-1"
 			body := `{"path":"reports"}`
 			for _, token := range []string{"shared", "reader-test"} {

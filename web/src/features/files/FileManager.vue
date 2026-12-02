@@ -765,7 +765,9 @@ onBeforeUnmount(() => {
           >
             <h2>{{ title }}</h2>
             <p v-if="shortcutError" role="alert">{{ shortcutError }}</p>
-            <p v-if="error || (!place.node && inventoryError)" role="alert">{{ error || inventoryError }} <button @click="refresh()">重新读取</button></p>
+            <p v-if="error || (!place.node && inventoryError)" role="alert">{{ error || inventoryError }} <button @click="refresh()">重新读取</button>
+              <button v-if="place.node" @click="desktop?.diagnoseLocation(place.node, place.path)">诊断此目录</button>
+            </p>
             <p v-if="busy" role="status">
               {{ progress || '正在处理…' }}
               <button v-if="uploading" :disabled="stopping" @click="stopUpload">停止上传</button>
