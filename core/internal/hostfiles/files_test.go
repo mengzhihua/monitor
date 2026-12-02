@@ -68,3 +68,30 @@ func TestUploadPublicationAndCancellation(t *testing.T) {
 		t.Fatal("concurrent file changed")
 	}
 }
+
+func TestCloseDiscardsPartialUpload(t *testing.T) {
+	dir := t.TempDir()
+	store := &Store{Dir: dir}
+	args := map[string]string{"path": "unfinished.bin", "size": strconv.Itoa(MaxBytes + 1)}
+	id, err := store.Run("upload-start", args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var handle string
+	if err := json.Unmarshal(id, &handle); err != nil {
+		t.Fatal(err)
+	}
+	args["id"], args["offset"], args["data"] = handle, "0", "YQ=="
+	if _, err := store.Run("upload-chunk", args); err != nil {
+		t.Fatal(err)
+	}
+	store.Close()
+	store.Close()
+	if _, err := store.Run("upload-start", args); err == nil {
+		t.Fatal("closed store accepted an upload")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("partial upload remains after shutdown: entries=%v err=%v", entries, err)
+	}
+}

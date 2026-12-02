@@ -25,7 +25,18 @@ type Store struct {
 	Dir    string
 	Create bool
 	mu     sync.Mutex
+	closed bool
 	upload *upload
+}
+
+// Close discards any unfinished upload and stops accepting file operations.
+func (s *Store) Close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closed = true
+	if s.upload != nil {
+		s.clearUpload()
+	}
 }
 
 func valid(path string) bool {
@@ -44,6 +55,9 @@ func (s *Store) Run(action string, args map[string]string) (json.RawMessage, err
 		return nil, errors.New("文件操作进行中，请重试")
 	}
 	defer s.mu.Unlock()
+	if s.closed {
+		return nil, errors.New("文件服务已关闭")
+	}
 	if s.Dir == "" {
 		return nil, errors.New("此主机未配置文件目录")
 	}

@@ -337,6 +337,7 @@ func runDaemonRuntime(parent context.Context, cfg *config.Config, cfgPath string
 	}
 	srv.Close()
 	workers.wait(shutdownCtx, log)
+	files.Close()
 	sched.Close()
 	if err := db.Close(); err != nil {
 		log.Error("tsdb close", "err", err)
