@@ -14,6 +14,10 @@ const index = ref(0)
 const place = computed(() => places.value[index.value]!)
 const nodes = ref<NodeInfo[]>([])
 const recent = ref<{ nodeID: string; path: string[] }[]>([])
+const recentHosts = computed(() => recent.value.flatMap(({ nodeID, path }) => {
+  const node = nodes.value.find(n => n.id === nodeID)
+  return node ? [{ node, path }] : []
+}))
 const inventoryError = ref('')
 const loadingNodes = ref(false)
 let inventoryRequest: AbortController | undefined
@@ -48,7 +52,15 @@ const layout = ref<'grid' | 'list'>(
 )
 const icons = ref(sessionStorage.getItem('monitor.files.icons') === 'small' ? 'small' : 'large')
 const notice = ref('')
-const clip = ref<{ op: 'copy' | 'cut'; node: string; paths: string[] } | null>(null)
+type FileClipboard = { op: 'copy' | 'cut'; node: string; hostname: string; paths: string[] }
+const clip = ref<FileClipboard | null>(null)
+const clipboardHint = computed(() => {
+  const source = clip.value
+  if (!source) return ''
+  const label = source.op === 'cut' ? '已剪切' : '已复制'
+  const destination = source.node === nodeKey() ? '打开目标目录后粘贴' : '返回该主机后可粘贴'
+  return `${label}「${source.hostname}」的 ${source.paths.length} 项，${destination}`
+})
 const shareURL = ref('')
 const desktop = ref<InstanceType<typeof FileDesktop>>()
 const details = ref(false)
@@ -133,6 +145,7 @@ function reset() {
   controller.abort()
   controller = new AbortController()
   progress.value = ''
+  notice.value = ''
   page.value = 1
   picked.value = []
   menu.value = null
@@ -254,27 +267,42 @@ function nodeKey() {
 }
 function remember(op: 'copy' | 'cut') {
   if (!selection.value.length || !place.value.node) return
-  clip.value = { op, node: nodeKey(), paths: selection.value.map((item) => filePath(item.name)) }
-  notice.value = op === 'cut' ? '已剪切，打开目标文件夹后粘贴' : '已复制，打开目标文件夹后粘贴'
+  clip.value = { op, node: nodeKey(), hostname: place.value.node.hostname, paths: selection.value.map((item) => filePath(item.name)) }
+  notice.value = ''
   menu.value = null
 }
-async function paste() {
-  if (!clip.value || clip.value.node !== nodeKey() || !place.value.node) return
-  const current = epoch
+function paste() {
   const saved = clip.value
+  if (!saved || saved.node !== nodeKey() || !place.value.node) return
+  return runBatch(saved.op === 'cut' ? 'move' : 'copy', saved.paths, saved)
+}
+async function runBatch(action: 'move' | 'copy' | 'delete', paths: string[], saved?: FileClipboard) {
+  if (busy.value || !paths.length) return
+  const current = epoch
+  const dest = filePath()
+  let completed = 0
+  let failure = ''
   busy.value = true
   error.value = ''
   try {
-    for (const item of saved.paths) {
+    for (const path of paths) {
       if (current !== epoch) return
-      await call(saved.op === 'cut' ? 'move' : 'copy', { path: item, dest: filePath() })
+      await call(action, action === 'delete' ? { path } : { path, dest })
+      completed++
     }
-    if (saved.op === 'cut') clip.value = null
-    if (current === epoch) await refresh()
   } catch (e) {
-    if (current === epoch) error.value = (e as Error).message
+    failure = `已完成 ${completed}/${paths.length} 项。「${paths[completed]}」：${(e as Error).message}`
   } finally {
-    if (current === epoch) busy.value = false
+    if (saved && clip.value === saved && completed > 0) {
+      if (completed < paths.length) saved.paths = paths.slice(completed)
+      else if (action === 'move') clip.value = null
+    }
+    if (current === epoch) {
+      const listing = refresh()
+      const refreshEpoch = epoch
+      await listing
+      if (failure && epoch === refreshEpoch) error.value = [failure, error.value].filter(Boolean).join('；')
+    }
   }
 }
 async function pack() {
@@ -332,10 +360,6 @@ async function copyPath(name?: string) {
     notice.value = ''
   }, 2000)
 }
-function openRecent(item: { nodeID: string; path: string[] }) {
-  const node = nodes.value.find((n) => n.id === item.nodeID)
-  if (node && node.status !== 'offline') go(node, item.path)
-}
 function step(delta: number) {
   index.value += delta
   filter.value = ''
@@ -380,7 +404,7 @@ function submit() {
   }
   dialog.value?.close()
   if (mode.value === 'delete') {
-    void remove(selection.value.map(item => item.name))
+    void runBatch('delete', selection.value.map(item => filePath(item.name)))
     return
   }
   if (mode.value === 'mkfile') {
@@ -388,22 +412,6 @@ function submit() {
     return
   }
   void act(mode.value, { path: filePath(mode.value === 'mkdir' ? n : selected.value!.name), name: n })
-}
-async function remove(names: string[]) {
-  const current = epoch
-  busy.value = true
-  error.value = ''
-  try {
-    for (const item of names) {
-      if (current !== epoch) return
-      await call('delete', { path: filePath(item) })
-    }
-    if (current === epoch) await refresh()
-  } catch (e) {
-    if (current === epoch) error.value = (e as Error).message
-  } finally {
-    if (current === epoch) busy.value = false
-  }
 }
 async function upload(event: Event) {
   const input = event.target as HTMLInputElement
@@ -593,7 +601,7 @@ onBeforeUnmount(() => {
 <template>
   <Teleport to="body"
     ><dialog ref="windowDialog" class="explorer" @cancel.prevent="$emit('close')" aria-label="文件管理">
-      <FileDesktop ref="desktop" :nodes="nodes" :recent="recent" :busy="busy" :inventory-error="inventoryError" :loading="loadingNodes"
+      <FileDesktop ref="desktop" :nodes="nodes" :recent="recentHosts" :busy="busy" :inventory-error="inventoryError" :loading="loadingNodes"
         @refresh="loadNodes" @navigate="go" @exit="$emit('close')">
       <aside class="rail">
         <h1><AppIcon name="files" :size="23" /> 文件管理</h1>
@@ -611,10 +619,11 @@ onBeforeUnmount(() => {
         >
           <AppIcon name="server" :size="15" />{{ n.hostname }}
         </button>
-        <template v-if="recent.length">
+        <template v-if="recentHosts.length">
           <p class="group">最近</p>
-          <button v-for="(item, i) in recent" :key="i" class="side-host" @click="openRecent(item)">
-            <AppIcon name="files" :size="15" />{{ item.path.at(-1) || '根目录' }}
+          <button v-for="item in recentHosts" :key="JSON.stringify([item.node.id, item.path])" class="side-host"
+            :title="item.node.hostname + ' / ' + item.path.join(' / ')" :disabled="item.node.status === 'offline'" @click="go(item.node, item.path)">
+            <AppIcon name="files" :size="15" />{{ item.node.hostname }} / {{ item.path.at(-1) || '根目录' }}
           </button>
         </template>
       </aside>
@@ -835,10 +844,10 @@ onBeforeUnmount(() => {
             {{ Math.ceil(entries.length / 100) }}
             <button :disabled="page * 100 >= entries.length" @click="page++">下一页</button>
           </div>
-          <span v-if="notice">{{ notice }}</span>
-          <span v-else-if="progress" class="meter" role="progressbar" :aria-valuenow="percent" aria-valuemin="0" aria-valuemax="100"
+          <span v-if="progress" class="meter" role="progressbar" :aria-valuenow="percent" aria-valuemin="0" aria-valuemax="100"
             ><i :style="{ width: percent + '%' }"
           /></span>
+          <span v-else-if="notice || clipboardHint">{{ notice || clipboardHint }}</span>
           <button v-if="selected && selected.kind !== 'other'" :disabled="busy" @click="open(selected)">
             打开 {{ selected.name }}
           </button>

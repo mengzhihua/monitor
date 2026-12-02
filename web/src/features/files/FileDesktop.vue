@@ -8,7 +8,7 @@ type App = 'files' | 'hosts' | 'recent' | 'help'
 type Window = App | 'desktop'
 const props = defineProps<{
   nodes: NodeInfo[]
-  recent: { nodeID: string; path: string[] }[]
+  recent: { node: NodeInfo; path: string[] }[]
   inventoryError: string
   loading: boolean
   busy: boolean
@@ -53,12 +53,6 @@ function toggleSize() {
 }
 const desktopButton = ref<HTMLButtonElement>()
 const online = computed(() => props.nodes.filter((n) => n.status === 'live').length)
-const recentHosts = computed(() =>
-  props.recent.flatMap((location) => {
-    const node = props.nodes.find((n) => n.id === location.nodeID)
-    return node ? [{ node, path: location.path }] : []
-  }),
-)
 function activate(app: Window) {
   if (app !== 'desktop' && !running.value.includes(app)) running.value.push(app)
   active.value = app
@@ -183,9 +177,9 @@ defineExpose({ showFiles: () => activate('files') })
         </div>
         <div v-if="active === 'recent'" class="utility">
           <h3>最近访问的目录</h3>
-          <p v-if="!recentHosts.length">从「我的电脑」打开主机目录后，可以在这里再次访问。</p>
+          <p v-if="!recent.length">从「我的电脑」打开主机目录后，可以在这里再次访问。</p>
           <ul>
-            <li v-for="entry in recentHosts" :key="JSON.stringify([entry.node.id, entry.path])">
+            <li v-for="entry in recent" :key="JSON.stringify([entry.node.id, entry.path])">
               <button
                 class="recent-place"
                 :disabled="entry.node.status === 'offline'"

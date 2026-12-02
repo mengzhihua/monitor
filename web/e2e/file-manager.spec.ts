@@ -153,3 +153,50 @@ test('leaving a host directory cancels remaining queued uploads', async ({page})
   expect(received).toEqual(['first.txt'])
   await expect(page.locator('.pane .item').filter({hasText:'second.txt'})).toHaveCount(0)
 })
+
+test('a partial move shows completed files and retries only the remaining selection', async ({ page, request, baseURL }, info) => {
+  const folder = 'move-retry-' + info.project.name
+  const seed = async (action: string, path: string, data?: string) => {
+    const response = await request.post('/api/v1/files/' + action, {
+      headers: { Authorization: 'Bearer browser-admin-token', Origin: baseURL! },
+      data: { path, data },
+    })
+    expect(response.ok()).toBe(true)
+  }
+  await seed('mkdir', folder)
+  await seed('mkdir', folder + '/dest')
+  for (const path of ['a.txt', 'b.txt', 'dest/b.txt']) {
+    await seed('upload', folder + '/' + path, Buffer.from(path).toString('base64'))
+  }
+  await page.goto('/?view=files&fileNode=local&file=' + folder + '/&token=browser-admin-token')
+  const tool = (name: string) => page.locator('.toolbar').getByRole('button', { name, exact: true })
+  const item = (name: string) => page.locator('.pane .item').filter({ hasText: name })
+  await page.getByRole('button', { name: '列表视图' }).click()
+  await item('a.txt').getByRole('checkbox').click()
+  await item('b.txt').getByRole('checkbox').click()
+  await expect(page.locator('.pane .item[aria-pressed=true]')).toHaveCount(2)
+  await tool('剪切').click()
+  await item('dest').dblclick()
+  await tool('粘贴').click()
+  await expect(page.locator('.pane [role=alert]')).toContainText('b.txt')
+  await expect(item('a.txt')).toBeVisible()
+  await item('b.txt').click()
+  await tool('重命名').click()
+  await page.getByRole('textbox', { name: '名称' }).fill('original.txt')
+  await page.getByRole('button', { name: '确定', exact: true }).click()
+  await expect(item('original.txt')).toBeVisible()
+  await tool('粘贴').click()
+  await expect(item('b.txt')).toBeVisible()
+  await expect(tool('粘贴')).toHaveCount(0)
+  for (const [name, content] of [['a.txt', 'a.txt'], ['b.txt', 'b.txt'], ['original.txt', 'dest/b.txt']] as const) {
+    const response = await request.post('/api/v1/files/read', {
+      headers: { Authorization: 'Bearer browser-admin-token', Origin: baseURL! },
+      data: { path: folder + '/dest/' + name },
+    })
+    expect(response.ok()).toBe(true)
+    expect(Buffer.from(await response.json(), 'base64').toString()).toBe(content)
+  }
+  await tool('上级').click()
+  await expect(item('dest')).toBeVisible()
+  await expect(page.locator('.pane .item')).toHaveCount(1)
+})
