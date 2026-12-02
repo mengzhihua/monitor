@@ -137,6 +137,33 @@ test('batch operations and shared locations use the visible directory and select
   await expect(duplicate).toHaveCount(0)
 })
 
+
+test('address resolves relative paths and preserves forward history at the same location', async ({ page, request, baseURL }, info) => {
+  const folder = '地址导航-' + info.project.name
+  for (const path of [folder, folder + '/一层', folder + '/同级 目录']) {
+    const response = await request.post('/api/v1/files/mkdir?node=', {
+      headers: { Authorization: 'Bearer browser-admin-token', Origin: baseURL! }, data: { path },
+    })
+    expect(response.ok()).toBe(true)
+  }
+  await page.goto('/?view=files&fileNode=local&file=/&token=browser-admin-token')
+  const address = page.getByRole('textbox', { name: '地址' })
+  async function enter(value: string, expected: string) {
+    await address.fill(value)
+    await address.press('Enter')
+    await expect(address).toHaveValue(expected)
+    await expect(page.getByRole('button', { name: '上传', exact: true })).toBeEnabled()
+  }
+  await enter('/' + folder + '/一层', '/' + folder + '/一层')
+  await enter('../同级 目录', '/' + folder + '/同级 目录')
+  await page.getByRole('button', { name: '后退' }).click()
+  await enter('./', '/' + folder + '/一层')
+  await page.getByRole('button', { name: '前进' }).click()
+  await expect(address).toHaveValue('/' + folder + '/同级 目录')
+  await enter('../../../../', '/')
+  await expect(page.locator('.pane .item').filter({ hasText: folder })).toBeVisible()
+})
+
 test('leaving a host directory cancels remaining queued uploads', async ({page}) => {
   await page.goto('/?view=files&fileNode=local&file=/&token=browser-admin-token')
   const upload = page.getByRole('button', {name:'上传',exact:true})

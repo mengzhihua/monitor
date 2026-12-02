@@ -219,7 +219,17 @@ function up() {
 }
 function jump() {
   if (!place.value.node) return
-  go(place.value.node, address.value.split(/[/\\]+/).filter((part) => part && part !== '.' && part !== '..'))
+  const input = address.value
+  const path = !input || /^[/\\]/.test(input) ? [] : [...place.value.path]
+  for (const part of input.split(/[/\\]+/)) {
+    if (part === '..') path.pop()
+    else if (part && part !== '.') path.push(part)
+  }
+  if (path.join('/') === place.value.path.join('/')) {
+    address.value = '/' + path.join('/')
+    return
+  }
+  go(place.value.node, path)
 }
 function clearSelection() {
   picked.value.clear()
@@ -671,6 +681,7 @@ onBeforeUnmount(() => {
               v-if="place.node"
               v-model="address"
               aria-label="地址"
+              title="输入主机内的路径，例如 /资料 或 ../归档"
               placeholder="/目录"
               @keydown.enter.prevent="jump"
             />
