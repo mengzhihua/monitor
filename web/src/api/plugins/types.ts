@@ -1,4 +1,5 @@
 export interface PlatformInfo {
+  cloud_desktop?: boolean
   api_version: number
   scope: 'local'
   capabilities: string[]

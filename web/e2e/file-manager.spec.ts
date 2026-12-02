@@ -2,6 +2,15 @@ import { expect, test } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 import { openTools } from './mobile-navigation'
 
+test.beforeEach(async ({ request, baseURL }) => {
+  for (const token of ['browser-admin-token', 'browser-admin-b-token']) {
+    const response = await request.post('/api/v1/plugins/cloud-desktop', {
+      headers: { Authorization: 'Bearer ' + token, Origin: baseURL! }, data: { enabled: true },
+    })
+    expect(response.status()).toBe(200)
+  }
+})
+
 test('registered host workspace opens from monitoring and handles real files', async ({ page }, info) => {
   await page.goto('/?view=charts&token=browser-admin-token')
   await openTools(page)

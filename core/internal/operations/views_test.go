@@ -170,3 +170,36 @@ func TestViewsAcceptsExplicitEmptyEnvelopeWithoutRewriting(t *testing.T) {
 		t.Fatalf("opening rewrote valid empty state: %s, %v", b, err)
 	}
 }
+
+func TestCloudDesktopAndSavedViewsSurviveIndependentEdits(t *testing.T) {
+	dir := t.TempDir()
+	s, err := OpenViews(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := strings.Repeat("a", 64)
+	if err := s.SetCloudDesktop(key, true); err != nil {
+		t.Fatal(err)
+	}
+	views := []SavedView{exampleView()}
+	if _, err := s.Replace(key, 0, views); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := OpenViews(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !restored.CloudDesktopEnabled(key) {
+		t.Fatal("view edit lost cloud desktop setting")
+	}
+	if err := restored.SetCloudDesktop(key, false); err != nil {
+		t.Fatal(err)
+	}
+	current, err := OpenViews(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.CloudDesktopEnabled(key) || !reflect.DeepEqual(current.Get(key).Views, views) {
+		t.Fatal("disabling cloud desktop did not preserve saved views")
+	}
+}

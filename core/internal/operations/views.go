@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -40,8 +41,9 @@ type ViewCollection struct {
 }
 
 type viewState struct {
-	Version  int                       `json:"version"`
-	Accounts map[string]ViewCollection `json:"accounts"`
+	CloudDesktop map[string]bool           `json:"cloud_desktop,omitempty"`
+	Version      int                       `json:"version"`
+	Accounts     map[string]ViewCollection `json:"accounts"`
 }
 
 type ViewStore struct {
@@ -106,6 +108,14 @@ func OpenViews(dir string) (*ViewStore, error) {
 			return nil, errors.New("invalid saved views account")
 		}
 	}
+	if len(disk.CloudDesktop) > maxViewAccounts {
+		return nil, errors.New("too many cloud desktop accounts")
+	}
+	for key := range disk.CloudDesktop {
+		if !validViewKey(key) {
+			return nil, errors.New("invalid cloud desktop account")
+		}
+	}
 	s.state = disk
 	return s, nil
 }
@@ -139,25 +149,61 @@ func (s *ViewStore) Replace(key string, revision uint64, views []SavedView) (Vie
 		return ViewCollection{}, ErrViewCapacity
 	}
 	updated := ViewCollection{Revision: revision + 1, Views: append([]SavedView{}, views...)}
-	next := viewState{Version: 1, Accounts: make(map[string]ViewCollection, len(s.state.Accounts)+1)}
-	for k, c := range s.state.Accounts {
-		next.Accounts[k] = c
-	}
+	next := s.state
+	next.Accounts = maps.Clone(s.state.Accounts)
 	next.Accounts[key] = updated
-	b, err := json.Marshal(next)
-	if err != nil {
+	if err := s.persist(next); err != nil {
 		return ViewCollection{}, err
 	}
+	return copyViews(updated), nil
+}
+
+func (s *ViewStore) CloudDesktopEnabled(key string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.state.CloudDesktop[key]
+}
+
+func (s *ViewStore) SetCloudDesktop(key string, enabled bool) error {
+	if !validViewKey(key) {
+		return ErrInvalidView
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state.CloudDesktop[key] == enabled {
+		return nil
+	}
+	if enabled && len(s.state.CloudDesktop) >= maxViewAccounts {
+		return ErrViewCapacity
+	}
+	next := s.state
+	next.CloudDesktop = maps.Clone(next.CloudDesktop)
+	if enabled {
+		if next.CloudDesktop == nil {
+			next.CloudDesktop = make(map[string]bool)
+		}
+		next.CloudDesktop[key] = true
+	} else {
+		delete(next.CloudDesktop, key)
+	}
+	return s.persist(next)
+}
+
+func (s *ViewStore) persist(next viewState) error {
+	b, err := json.Marshal(next)
+	if err != nil {
+		return err
+	}
 	if len(b) > maxViewsBytes {
-		return ViewCollection{}, ErrViewCapacity
+		return ErrViewCapacity
 	}
 	if s.path != "" {
 		if err := writeViews(s.path, b); err != nil {
-			return ViewCollection{}, fmt.Errorf("persist saved views: %w", err)
+			return fmt.Errorf("persist personal preferences: %w", err)
 		}
 	}
 	s.state = next
-	return copyViews(updated), nil
+	return nil
 }
 
 func writeViews(path string, b []byte) error {

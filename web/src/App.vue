@@ -145,6 +145,13 @@ const moduleProps = computed(() => {
 })
 const moduleEvents = computed(() => ({
   close: closeModule,
+  ...(workspace.value === 'plugins' ? {
+    desktopChanged: (enabled: boolean) => {
+      if (info.value?.platform) info.value.platform.cloud_desktop = enabled
+      void refresh()
+    },
+    openDesktop: () => navigate('files'),
+  } : {}),
   ...(workspace.value === 'setup' ? { go: (target: 'charts' | 'config' | 'rules' | 'services') => { if (target === 'charts') drill('', ''); else navigate(target) } } : {}),
   ...(workspace.value === 'operations' ? { drill, solve: solveProblem, setup: () => navigate('setup') } : {}),
   ...(workspace.value === 'rules' ? { changed: refresh } : {}),
@@ -215,7 +222,8 @@ onBeforeUnmount(() => { media.removeEventListener('change', syncMobile); window.
       </form>
       <template v-else-if="info">
         <div class="workspace-context"><span>{{ activeModule?.group || '工作区' }} / {{ activeModule?.label || workspace }}</span><span>{{ scopeLabel }}</span></div>
-        <p v-if="!activeModule" class="empty">当前节点或账号暂不可使用此模块。<button @click="navigate('operations', false)">返回运维总览</button></p>
+        <p v-if="workspace === 'files' && context.platform?.cloud_desktop === false" class="empty">当前账号尚未启用云桌面。<button @click="navigate('plugins')">前往插件管理</button></p>
+        <p v-else-if="!activeModule" class="empty">当前节点或账号暂不可使用此模块。<button @click="navigate('operations', false)">返回运维总览</button></p>
         <p v-else-if="workspace === 'alarms' && !healthOn" class="empty">当前节点未启用告警。</p>
         <WorkspaceModuleHost v-else :component="activeModule.component" :key="moduleKey" ref="moduleView" v-bind="moduleProps" v-on="moduleEvents" />
       </template>

@@ -20,6 +20,7 @@ type PluginRuntime interface {
 }
 
 type platformInfo struct {
+	CloudDesktop    *bool    `json:"cloud_desktop,omitempty"`
 	APIVersion      int      `json:"api_version"`
 	Scope           string   `json:"scope"`
 	Capabilities    []string `json:"capabilities"`
@@ -29,6 +30,10 @@ type platformInfo struct {
 func (s *Server) platformInfo(r *http.Request) platformInfo {
 	info := platformInfo{APIVersion: 1, Scope: "local", Capabilities: []string{}, PluginProtocols: []string{plugins.ProtocolV1}}
 	u := userOf(r)
+	if shellPersonalAdmin(u) {
+		enabled := s.views.CloudDesktopEnabled(u.principal)
+		info.CloudDesktop = &enabled
+	}
 	if s.opt.Plugins != nil && u.Role == RoleAdmin && u.principal != "" {
 		info.Capabilities = append(info.Capabilities, "plugins.catalog.v1", "plugins.control.v1")
 	}
@@ -41,6 +46,7 @@ func (s *Server) registerPluginRoutes(m *http.ServeMux) {
 		writeJSON(w, s.platformInfo(r))
 	})
 	m.HandleFunc("GET /api/v1/plugins", s.handlePlugins)
+	m.HandleFunc("POST /api/v1/plugins/cloud-desktop", s.handleCloudDesktopPlugin)
 	m.HandleFunc("POST /api/v1/plugins/actions", s.handlePluginAction)
 }
 

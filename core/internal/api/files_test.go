@@ -20,6 +20,7 @@ func TestHostFileRouting(t *testing.T) {
 			local := t.TempDir()
 			remote := t.TempDir()
 			server, nodes := newHub(t, Options{Files: &hostfiles.Store{Dir: local}, Token: "shared", Users: []User{{Name: "alice", Token: "alice-test", Role: RoleAdmin}, {Name: "reader", Token: "reader-test", Role: RoleViewer}}})
+			shellRequest(t, server, "/api/v1/plugins/cloud-desktop", "alice-test", `{"enabled":true}`, server.URL, 200)
 			reg, db, _ := newAgent(t, server.URL, nil)
 			client := stream.NewClient(reg, db, stream.ClientOptions{Files: &hostfiles.Store{Dir: remote}, Destinations: []string{server.URL}, APIKey: testKey, Protocol: protocol, Timeout: 5 * time.Second})
 			ctx, cancel := context.WithCancel(context.Background())
@@ -83,6 +84,9 @@ func TestFileDiagnosticHistory(t *testing.T) {
 	run := func(url, who, body string, code int) string {
 		return shellRequest(t, srv, url, who, body, srv.URL, code)
 	}
+	for _, token := range []string{"alice-test", "bob-test"} {
+		run("/api/v1/plugins/cloud-desktop", token, `{"enabled":true}`, 200)
+	}
 	run(path, "alice-test", `{"mode":"directory"}`, 200)
 	run(path+"?node=unregistered", "alice-test", `{"mode":"transfer"}`, 409)
 	run(path, "bob-test", `{"mode":"connection"}`, 200)
@@ -113,6 +117,7 @@ func TestFileHistoryFiltersBeforeLimit(t *testing.T) {
 	}
 	t.Cleanup(journal.Close)
 	srv, _ := newHub(t, Options{Audit: journal, Users: []User{{Name: "alice", Token: "alice-test", Role: RoleAdmin}}})
+	shellRequest(t, srv, "/api/v1/plugins/cloud-desktop", "alice-test", `{"enabled":true}`, srv.URL, 200)
 	const route = "/api/v1/files/diagnose"
 	appendEntry := func(user, path, target string, status int) {
 		journal.Append(audit.Entry{TS: 1, User: user, Path: path, Target: target, Status: status})
@@ -141,4 +146,26 @@ func TestFileHistoryFiltersBeforeLimit(t *testing.T) {
 			t.Fatalf("%q: unexpected results: %+v", tc.query, got.Entries)
 		}
 	}
+}
+
+func TestCloudDesktopPersonalOptIn(t *testing.T) {
+	opt := Options{OperationsDir: t.TempDir(), Files: &hostfiles.Store{Dir: t.TempDir()}, Token: "shared",
+		Users: []User{{Name: "alice", Token: "alice-test", Role: RoleAdmin}, {Name: "bob", Token: "bob-test", Role: RoleAdmin}, {Name: "viewer", Token: "read-test", Role: RoleViewer}}}
+	srv, _ := newHub(t, opt)
+	const toggle = "/api/v1/plugins/cloud-desktop"
+	const list = "/api/v1/files/list"
+	const body = `{"path":"."}`
+	const on = `{"enabled":true}`
+	for _, token := range []string{"read-test", "shared"} {
+		shellRequest(t, srv, toggle, token, on, srv.URL, 403)
+	}
+	shellRequest(t, srv, toggle, "alice-test", on, "", 403)
+	shellRequest(t, srv, toggle, "alice-test", "{}", srv.URL, 400)
+	shellRequest(t, srv, list, "alice-test", body, srv.URL, 403)
+	shellRequest(t, srv, toggle, "alice-test", on, srv.URL, 200)
+	restored, _ := newHub(t, opt)
+	shellRequest(t, restored, list, "alice-test", body, restored.URL, 200)
+	shellRequest(t, restored, list, "bob-test", body, restored.URL, 403)
+	shellRequest(t, restored, toggle, "alice-test", `{"enabled":false}`, restored.URL, 200)
+	shellRequest(t, restored, list, "alice-test", body, restored.URL, 403)
 }

@@ -4,20 +4,59 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"time"
 
 	"github.com/mengzhihua/monitor/core/internal/audit"
 )
 
-func (s *Server) handleFiles(w http.ResponseWriter, r *http.Request) {
+func (s *Server) allowFileAccount(w http.ResponseWriter, r *http.Request) bool {
 	w.Header().Set("Cache-Control", "no-store")
 	if !shellPersonalAdmin(userOf(r)) || r.URL.Query().Has("token") {
 		http.Error(w, "文件管理需要个人管理员账户", 403)
-		return
+		return false
 	}
 	if !s.shellSecure(r) || !s.shellOrigin(r) {
 		http.Error(w, "请通过同源 HTTPS 或本机回环地址访问文件管理", 403)
+		return false
+	}
+	return true
+}
+
+func (s *Server) handleCloudDesktopPlugin(w http.ResponseWriter, r *http.Request) {
+	if !s.allowFileAccount(w, r) {
+		return
+	}
+	var input struct {
+		Enabled *bool `json:"enabled"`
+	}
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+	d.DisallowUnknownFields()
+	if d.Decode(&input) != nil || input.Enabled == nil || d.Decode(new(any)) != io.EOF {
+		http.Error(w, "无效的云桌面设置", http.StatusBadRequest)
+		return
+	}
+	if err := s.views.SetCloudDesktop(userOf(r).principal, *input.Enabled); err != nil {
+		s.log.Error("save cloud desktop setting", "error", err)
+		http.Error(w, "云桌面设置保存失败", http.StatusServiceUnavailable)
+		return
+	}
+	withAuditTarget(r, "cloud-desktop")
+	if *input.Enabled {
+		withAuditNote(r, "enable")
+	} else {
+		withAuditNote(r, "disable")
+	}
+	writeJSON(w, map[string]bool{"enabled": *input.Enabled})
+}
+
+func (s *Server) handleFiles(w http.ResponseWriter, r *http.Request) {
+	if !s.allowFileAccount(w, r) {
+		return
+	}
+	if !s.views.CloudDesktopEnabled(userOf(r).principal) {
+		http.Error(w, "请先在插件管理中启用云桌面", http.StatusForbidden)
 		return
 	}
 	action := r.PathValue("action")
