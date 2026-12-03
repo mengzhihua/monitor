@@ -341,6 +341,15 @@ function paste() {
   if (!saved || saved.node !== nodeKey() || !place.value.node) return
   return runBatch(saved.op === 'cut' ? 'move' : 'copy', saved.paths, saved)
 }
+function selectRemainingDeletes(paths: string[]) {
+  const pending = new Set(paths)
+  const remaining = entries.value.filter(entry => pending.has(filePath(entry.name)))
+  const first = remaining[0]
+  if (!first) return
+  picked.value = new Set(remaining.map(entry => entry.name))
+  rangeAnchor = first.name
+  page.value = Math.floor(entries.value.indexOf(first) / 100) + 1
+}
 async function runBatch(action: 'move' | 'copy' | 'delete', paths: string[], saved?: FileClipboard) {
   if (busy.value || !paths.length) return
   const current = epoch
@@ -369,7 +378,10 @@ async function runBatch(action: 'move' | 'copy' | 'delete', paths: string[], sav
       const listing = refresh()
       const refreshEpoch = epoch
       await listing
-      if (failure && epoch === refreshEpoch) error.value = [failure, error.value].filter(Boolean).join('；')
+      if (failure && epoch === refreshEpoch) {
+        if (action === 'delete') selectRemainingDeletes(paths.slice(completed))
+        error.value = [failure, error.value].filter(Boolean).join('；')
+      }
     }
   }
 }

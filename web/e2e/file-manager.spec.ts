@@ -238,6 +238,41 @@ test('partial copy resumes per destination and keeps the original clipboard', as
   await expect(item('b 副本.txt')).toBeVisible()
 })
 
+test('partial deletion reselects remaining targets and requires a fresh confirmation', async ({ page, request, baseURL }, info) => {
+  const folder = 'delete-retry-' + info.project.name
+  const headers = { Authorization: 'Bearer browser-admin-token', Origin: baseURL! }
+  async function fileAction(action: string, path: string) {
+    const response = await request.post('/api/v1/files/' + action, {
+      headers, data: action === 'upload' ? { path, data: '' } : { path },
+    })
+    expect(response.ok()).toBe(true)
+  }
+  for (const dir of [folder, folder + '/a', folder + '/b']) await fileAction('mkdir', dir)
+  for (const file of ['b/child.txt', 'c.txt', 'keep.txt']) await fileAction('upload', folder + '/' + file)
+  await page.goto('/?view=files&fileNode=local&file=' + folder + '/&token=browser-admin-token')
+  await page.getByRole('button', { name: '列表视图' }).click()
+  const check = (name: string) => page.getByRole('checkbox', { name: '选择 ' + name, exact: true })
+  for (const name of ['a', 'b', 'c.txt']) await check(name).click()
+  const remove = page.locator('.toolbar').getByRole('button', { name: '删除', exact: true })
+  const confirm = page.getByRole('button', { name: '确认删除' })
+  await remove.click()
+  await confirm.click()
+  await expect(page.locator('.pane [role=alert]')).toContainText('已完成 1/3')
+  await expect(check('a')).toHaveCount(0)
+  await expect(check('b')).toBeChecked()
+  await expect(check('c.txt')).toBeChecked()
+  await expect(check('keep.txt')).not.toBeChecked()
+  await fileAction('delete', folder + '/b/child.txt')
+  await remove.click()
+  await expect(page.locator('.prompt li')).toHaveText(['b', 'c.txt'])
+  await page.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(check('b')).toBeChecked()
+  await remove.click()
+  await confirm.click()
+  await expect(page.locator('.pane .item')).toHaveCount(1)
+  await expect(check('keep.txt')).toBeVisible()
+})
+
 test('a partial move shows completed files and retries only the remaining selection', async ({ page, request, baseURL }, info) => {
   const folder = 'move-retry-' + info.project.name
   const seed = async (action: string, path: string, data?: string) => {
