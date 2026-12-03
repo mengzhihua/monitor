@@ -190,6 +190,54 @@ test('leaving a host directory cancels remaining queued uploads', async ({page})
   await expect(page.locator('.pane .item').filter({hasText:'second.txt'})).toHaveCount(0)
 })
 
+test('partial copy resumes per destination and keeps the original clipboard', async ({ page, request, baseURL }, info) => {
+  const folder = 'copy-retry-' + info.project.name
+  const headers = { Authorization: 'Bearer browser-admin-token', Origin: baseURL! }
+  for (const path of [folder, folder + '/first', folder + '/second']) {
+    expect((await request.post('/api/v1/files/mkdir', { headers, data: { path } })).ok()).toBe(true)
+  }
+  for (const name of ['a.txt', 'b.txt']) {
+    expect((await request.post('/api/v1/files/upload', {
+      headers, data: { path: folder + '/' + name, data: Buffer.from(name).toString('base64') },
+    })).ok()).toBe(true)
+  }
+  await page.goto('/?view=files&fileNode=local&file=' + folder + '/&token=browser-admin-token')
+  const items = page.locator('.pane .item')
+  const tool = (name: string) => page.locator('.toolbar').getByRole('button', { name, exact: true })
+  const item = (name: string) => items.filter({ hasText: name })
+  async function openDestination(name: string) {
+    await item(name).click()
+    await page.getByRole('button', { name: '打开 ' + name, exact: true }).click()
+    await expect(page.getByRole('textbox', { name: '地址' })).toHaveValue('/' + folder + '/' + name)
+  }
+  await page.getByRole('button', { name: '列表视图' }).click()
+  for (const name of ['a.txt', 'b.txt']) await item(name).getByRole('checkbox').click()
+  await tool('复制').click()
+  await openDestination('first')
+  const endpoint = '**/api/v1/files/copy?*'
+  await page.route(endpoint, route => route.request().postDataJSON().path.endsWith('/b.txt')
+    ? route.fulfill({ status: 503, body: 'test interruption' }) : route.continue())
+  await tool('粘贴').click()
+  await expect(page.locator('.pane [role=alert]')).toContainText('已完成 1/2')
+  await expect(item('a.txt')).toBeVisible()
+  await page.unroute(endpoint)
+  await tool('上级').click()
+  await openDestination('second')
+  await tool('粘贴').click()
+  await expect(items).toHaveCount(2)
+  await expect(item('a.txt')).toBeVisible()
+  await expect(item('b.txt')).toBeVisible()
+  await tool('上级').click()
+  await openDestination('first')
+  await tool('粘贴').click()
+  await expect(item('b.txt')).toBeVisible()
+  await expect(items).toHaveCount(2)
+  await tool('粘贴').click()
+  await expect(items).toHaveCount(4)
+  await expect(item('a 副本.txt')).toBeVisible()
+  await expect(item('b 副本.txt')).toBeVisible()
+})
+
 test('a partial move shows completed files and retries only the remaining selection', async ({ page, request, baseURL }, info) => {
   const folder = 'move-retry-' + info.project.name
   const seed = async (action: string, path: string, data?: string) => {

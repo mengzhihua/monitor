@@ -59,11 +59,19 @@ const layout = ref<'grid' | 'list'>(
 )
 const icons = ref(sessionStorage.getItem('monitor.files.icons') === 'small' ? 'small' : 'large')
 const notice = ref('')
-type FileClipboard = { op: 'copy' | 'cut'; node: string; hostname: string; paths: string[] }
+type FileClipboard = {
+  op: 'copy' | 'cut'
+  node: string
+  hostname: string
+  paths: string[]
+  copiedByDestination: Map<string, number>
+}
 const clip = ref<FileClipboard | null>(null)
 const clipboardHint = computed(() => {
   const source = clip.value
   if (!source) return ''
+  const copied = source.node === nodeKey() && source.copiedByDestination.get(filePath())
+  if (copied) return `本目录已复制 ${copied}/${source.paths.length} 项，再次粘贴可继续`
   const label = source.op === 'cut' ? '已剪切' : '已复制'
   const destination = source.node === nodeKey() ? '打开目标目录后粘贴' : '返回该主机后可粘贴'
   return `${label}「${source.hostname}」的 ${source.paths.length} 项，${destination}`
@@ -321,7 +329,10 @@ function nodeKey() {
 }
 function remember(op: 'copy' | 'cut') {
   if (!selection.value.length || !place.value.node) return
-  clip.value = { op, node: nodeKey(), hostname: place.value.node.hostname, paths: selection.value.map((item) => filePath(item.name)) }
+  clip.value = {
+    op, node: nodeKey(), hostname: place.value.node.hostname,
+    paths: selection.value.map((item) => filePath(item.name)), copiedByDestination: new Map(),
+  }
   notice.value = ''
   menu.value = null
 }
@@ -334,22 +345,25 @@ async function runBatch(action: 'move' | 'copy' | 'delete', paths: string[], sav
   if (busy.value || !paths.length) return
   const current = epoch
   const dest = filePath()
-  let completed = 0
+  let completed = saved?.copiedByDestination.get(dest) ?? 0
   let failure = ''
   busy.value = true
   error.value = ''
   try {
-    for (const path of paths) {
+    for (; completed < paths.length; completed++) {
       if (current !== epoch) return
+      const path = paths[completed]!
       await call(action, action === 'delete' ? { path } : { path, dest })
-      completed++
     }
   } catch (e) {
     failure = `已完成 ${completed}/${paths.length} 项。「${paths[completed]}」：${(e as Error).message}`
   } finally {
     if (saved && clip.value === saved && completed > 0) {
-      if (completed < paths.length) saved.paths = paths.slice(completed)
-      else if (action === 'move') clip.value = null
+      if (action === 'copy') {
+        if (completed === paths.length) saved.copiedByDestination.delete(dest)
+        else saved.copiedByDestination.set(dest, completed)
+      } else if (completed === paths.length) clip.value = null
+      else saved.paths = paths.slice(completed)
     }
     if (current === epoch) {
       const listing = refresh()
