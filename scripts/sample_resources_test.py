@@ -32,6 +32,23 @@ def clocks(value, wall=None, boot=None):
             "boottime": value if boot is None else boot}
 
 
+class SamplingTimeline:
+    """A clock and stop-event stand-in that advances only when the sampler waits."""
+    source = "fixture_boottime"
+
+    def __init__(self):
+        self.value = 0
+
+    def now(self):
+        return clocks(self.value)
+
+    def is_set(self):
+        return False
+
+    def wait(self, seconds):
+        self.value += seconds
+
+
 def point(value, identity=None, cpu=1, status="ok"):
     result = {"status": status, "started": clocks(value), "finished": clocks(value)}
     if status == "ok":
@@ -179,16 +196,7 @@ class SummaryTests(unittest.TestCase):
             self.assertEqual(json.loads(path.read_text()), {"new": True})
 
     def test_half_hour_intermediate_summaries_and_bounded_final_with_fake_clock(self):
-        class FakeClock:
-            source, value = "fixture_boottime", 0
-            def now(self):
-                return clocks(self.value)
-        class Stop:
-            def is_set(self):
-                return False
-            def wait(self, seconds):
-                clock.value += seconds
-        clock = FakeClock()
+        timeline = SamplingTimeline()
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "report.json"
             args = sampler.parser().parse_args(["--seconds", "3601", "--interval", "600", "--output", str(path)])
@@ -197,20 +205,22 @@ class SummaryTests(unittest.TestCase):
                 reports.append(copy.deepcopy(value))
                 sampler.atomic_json(path, value)
             probe = mock.Mock(sample=mock.Mock(return_value={"status": "missing"}))
-            sampler.run(args, probe=probe, clock=clock, stop=Stop(), publish=publish)
+            sampler.run(args, probe=probe, clock=timeline, stop=timeline, publish=publish)
             self.assertEqual([(r["elapsed_seconds"], r["final"]) for r in reports], [(0, False), (1800, False), (3600, False), (3601, True)])
             self.assertEqual(reports[-1]["samples"], 7)
             self.assertEqual(len(path.with_suffix(".samples.jsonl").read_text().splitlines()), 7)
             with self.assertRaises(FileExistsError):
-                sampler.run(args, probe=probe, clock=clock, stop=Stop())
+                sampler.run(args, probe=probe, clock=timeline, stop=timeline)
 
     def test_failed_probe_still_publishes_final_with_prior_samples(self):
+        timeline = SamplingTimeline()
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "report.json"
-            args = sampler.parser().parse_args(["--seconds", ".1", "--interval", ".01", "--output", str(path)])
+            args = sampler.parser().parse_args(["--seconds", "10", "--interval", "1", "--output", str(path)])
             probe = mock.Mock(sample=mock.Mock(side_effect=[{"status": "missing"}, RuntimeError("fixture")]))
-            with self.assertRaises(RuntimeError):
-                sampler.run(args, probe=probe)
+            with self.assertRaisesRegex(RuntimeError, "fixture"):
+                sampler.run(args, probe=probe, clock=timeline, stop=timeline)
+            self.assertEqual(probe.sample.call_count, 2)
             report = json.loads(path.read_text())
             self.assertTrue(report["final"])
             self.assertEqual(report["finish_reason"], "sampler_error")
