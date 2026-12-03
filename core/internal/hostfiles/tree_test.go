@@ -8,6 +8,33 @@ import (
 	"testing"
 )
 
+func TestRepeatedArchiveWithDottedNames(t *testing.T) {
+	dir := t.TempDir()
+	store := &Store{Dir: dir}
+	const folder = "项目..资料"
+	const file = "记录..txt"
+	if err := os.Mkdir(filepath.Join(dir, folder), 0750); err != nil {
+		t.Fatal(err)
+	}
+	for i, content := range []string{"初稿", "修订稿"} {
+		if err := os.WriteFile(filepath.Join(dir, folder, file), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.Run("zip", map[string]string{"path": ".", "names": `["项目..资料"]`, "name": "归档.zip"}); err != nil {
+			t.Fatalf("archive %d: %v", i, err)
+		}
+	}
+	for _, version := range []struct{ name, content string }{{"归档", "初稿"}, {"归档 副本", "修订稿"}} {
+		if _, err := store.Run("unzip", map[string]string{"path": version.name + ".zip", "dest": "."}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(filepath.Join(dir, version.name, folder, file))
+		if err != nil || string(got) != version.content {
+			t.Fatalf("%s: got %q, want %q, error %v", version.name, got, version.content, err)
+		}
+	}
+}
+
 func TestCopyMoveZipAndExtract(t *testing.T) {
 	dir := t.TempDir()
 	store := &Store{Dir: dir}

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -172,7 +173,7 @@ func (s *Store) extract(root *os.Root, src, destDir string) error {
 
 func unzipOne(root *os.Root, folder string, item *zip.File, budget *treeBudget) error {
 	raw := item.Name
-	if raw == "" || strings.Contains(raw, `\`) || strings.Contains(raw, "..") || path.IsAbs(raw) {
+	if raw == "" || strings.Contains(raw, `\`) || slices.Contains(strings.Split(raw, "/"), "..") || path.IsAbs(raw) {
 		return errors.New("压缩包包含无效路径")
 	}
 	name := path.Clean(raw)
