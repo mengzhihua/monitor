@@ -571,7 +571,18 @@ test('a failed folder opens diagnostics at the same host and path', async ({ pag
   await expect(panel.getByLabel('诊断模式')).toHaveValue('path')
   await expect(panel.getByLabel('相对路径')).toHaveValue(path)
   const run = panel.getByRole('button', { name: '运行诊断' })
-  await run.click()
+  const endpoint = '**/api/v1/files/diagnose?*'
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  await page.route(endpoint, async route => { await pending; await route.continue() }, { times: 1 })
+  try {
+    await Promise.all([page.waitForRequest(request => new URL(request.url()).pathname === '/api/v1/files/diagnose'), run.click()])
+    await page.getByRole('button', { name: '最小化窗口' }).click()
+    await expect(panel).toBeHidden()
+    await page.locator('.taskbar').getByRole('button', { name: '文件诊断' }).click()
+    await expect(panel.getByRole('button', { name: '诊断中…' })).toBeDisabled()
+    await expect(panel.getByLabel('相对路径')).toHaveValue(path)
+  } finally { release() }
   await expect(panel.getByRole('status')).toContainText('目录不存在')
   const latest = panel.getByRole('listitem').first()
   await expect(latest).toContainText('指定目录读取 · 目录不存在')
@@ -592,4 +603,10 @@ test('a failed folder opens diagnostics at the same host and path', async ({ pag
   await expect(latest).toContainText('目录不存在')
   await failures.uncheck()
   await expect(latest).toContainText('通过')
+  await page.getByRole('button', { name: '关闭窗口' }).click()
+  await expect(page.locator('.taskbar').getByRole('button', { name: '文件诊断' })).toHaveCount(0)
+  await page.getByRole('region', { name: '桌面快捷方式' }).getByRole('button', { name: '文件诊断' }).click()
+  await expect(panel.getByLabel('诊断模式')).toHaveValue('connection')
+  await expect(panel.getByRole('status')).toHaveCount(0)
+  await expect(panel.getByRole('listitem').first()).toContainText('根目录可读取')
 })
