@@ -43,7 +43,10 @@ def main() -> int:
 
     with tempfile.TemporaryDirectory(prefix='monitor-pidfile-') as tmp:
         root = pathlib.Path(tmp)
-        data = root / 'data'
+        package = root / 'Monitor Release'
+        package.mkdir()
+        shutil.copy2(bin_path, package / 'monitord')
+        data = root / 'Monitor Data'
         data.mkdir()
         cfg = root / 'config.yaml'
         cfg.write_text('collectors:\n  enabled: [cpu, mem]\nplugins:\n  enabled: false\nhealth:\n  enabled: false\n')
@@ -51,7 +54,7 @@ def main() -> int:
         port = free_port()
         env = os.environ.copy()
         env.update({
-            'MONITOR_BIN': str(bin_path),
+            'MONITOR_BIN': str(package / 'monitord'),
             'MONITOR_DATA_DIR': str(data),
             'MONITOR_CONFIG': str(cfg),
             'MONITOR_LISTEN': f'127.0.0.1:{port}',

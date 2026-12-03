@@ -62,9 +62,10 @@ is_monitord_proc() {
 		monitord|monitord.exe) return 0 ;;
 		esac
 	fi
-	cmd=$(cmdline_of "$p")
-	argv0=${cmd%% *}
-	base=${argv0##*/}
+	# BSD ps reports the executable separately from its arguments. Its path
+	# can contain spaces when the package is unpacked under a user's folder.
+	exe=$(ps -ww -p "$p" -o comm= 2>/dev/null) || return 1
+	base=${exe##*/}
 	case "$base" in
 	monitord|monitord.exe) return 0 ;;
 	esac
