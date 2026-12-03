@@ -237,6 +237,39 @@ test('a partial move shows completed files and retries only the remaining select
   await expect(page.locator('.pane .item')).toHaveCount(1)
 })
 
+test('type filters distinguish directories from files and survive a refresh', async ({ page, request, baseURL }, info) => {
+  const root = '类型-' + info.project.name
+  const headers = { Authorization: 'Bearer browser-admin-token', Origin: baseURL! }
+  for (const path of [root, root + '/备份.zip']) {
+    expect((await request.post('/api/v1/files/mkdir', { headers, data: { path } })).ok()).toBe(true)
+  }
+  for (const name of ['资料.ZIP', 'zip']) {
+    expect((await request.post('/api/v1/files/upload', { headers, data: { path: root + '/' + name, data: '' } })).ok()).toBe(true)
+  }
+  await page.goto('/?view=files&fileNode=local&file=' + root + '/&token=browser-admin-token')
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const items = page.locator('.pane .item')
+  await button('压缩包').click()
+  await expect(items).toHaveCount(1)
+  await expect(items).toContainText('资料.ZIP')
+  await button('刷新').click()
+  await expect(items).toHaveCount(1)
+  await expect(button('压缩包')).toHaveAttribute('aria-pressed', 'true')
+  await button('全选').click()
+  await expect(button('解压')).toBeVisible()
+  await button('删除').click()
+  await expect(page.locator('.prompt')).toContainText('删除「资料.ZIP」？')
+  await button('取消').click()
+  await button('图片').click()
+  await expect(page.locator('.pane .empty')).toHaveText('没有匹配项')
+  await button('文件夹').click()
+  await items.click({ button: 'right' })
+  await expect(button('解压')).toHaveCount(0)
+  await page.locator('.pane .menu').getByRole('button', { name: '打开', exact: true }).click()
+  await expect(button('全部')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('.pane .empty')).toContainText('此文件夹为空')
+})
+
 test('paginated file selection keeps its range anchor and deletes only confirmed matches', async ({ page, request, baseURL }, info) => {
   const folder = 'pages-' + info.project.name
   const headers = { Authorization: 'Bearer browser-admin-token', Origin: baseURL! }

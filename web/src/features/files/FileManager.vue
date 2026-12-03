@@ -95,21 +95,23 @@ let epoch = 0
 const status = (n: NodeInfo) => (n.status === 'live' ? '在线' : n.status === 'stale' ? '数据过期' : '离线')
 const matches = (name: string) => name.toLocaleLowerCase().includes(filter.value.toLocaleLowerCase())
 const hosts = computed(() => nodes.value.filter((n) => matches(n.hostname)))
-const typeOf = (f: Entry) => {
-  const ext = f.name.split('.').pop()?.toLowerCase() || ''
-  if (typeFilter.value === 'all') return true
-  if (typeFilter.value === 'folder') return f.kind === 'folder'
-  const groups: Record<string, string[]> = {
-    image: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp'],
-    doc: ['txt', 'md', 'pdf', 'doc', 'docx', 'xls', 'xlsx', 'csv', 'ppt', 'pptx', 'json', 'yaml', 'yml', 'log'],
-    archive: ['zip', 'tar', 'gz', 'tgz', '7z', 'rar'],
-  }
-  return (groups[typeFilter.value] || []).includes(ext)
+const extensions = {
+  image: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp'],
+  doc: ['txt', 'md', 'pdf', 'doc', 'docx', 'xls', 'xlsx', 'csv', 'ppt', 'pptx', 'json', 'yaml', 'yml', 'log'],
+  archive: ['zip', 'tar', 'gz', 'tgz', '7z', 'rar'],
 }
+function matchesType(entry: Entry) {
+  const type = typeFilter.value
+  if (type === 'all') return true
+  if (type === 'folder') return entry.kind === 'folder'
+  const dot = entry.name.lastIndexOf('.')
+  return entry.kind === 'file' && dot >= 0 && extensions[type].includes(entry.name.slice(dot + 1).toLowerCase())
+}
+const isZip = (entry?: Entry | null) => entry?.kind === 'file' && entry.name.toLowerCase().endsWith('.zip')
 const nameOrder = new Intl.Collator('zh-CN', { numeric: true })
 const entries = computed(() =>
   files.value
-    .filter((f) => matches(f.name) && typeOf(f))
+    .filter((f) => matches(f.name) && matchesType(f))
     .sort(
       (a, b) =>
         Number(b.kind === 'folder') - Number(a.kind === 'folder') ||
@@ -172,7 +174,6 @@ function reset() {
   page.value = 1
   clearSelection()
   menu.value = null
-  typeFilter.value = 'all'
   error.value = ''
   busy.value = false
   files.value = []
@@ -208,8 +209,12 @@ async function refresh(pick = '') {
 function go(node: NodeInfo | null, path: string[] = [], pick = '') {
   places.value.splice(index.value + 1, Infinity, { node, path })
   index.value++
+  readLocation(pick)
+}
+function readLocation(pick = '') {
   filter.value = ''
-  address.value = node ? '/' + path.join('/') : ''
+  typeFilter.value = 'all'
+  address.value = place.value.node ? '/' + place.value.path.join('/') : ''
   void refresh(pick)
 }
 function up() {
@@ -408,9 +413,7 @@ async function copyPath(name?: string) {
 }
 function step(delta: number) {
   index.value += delta
-  filter.value = ''
-  address.value = place.value.node ? '/' + place.value.path.join('/') : ''
-  void refresh()
+  readLocation()
 }
 function view(value: 'grid' | 'list') {
   layout.value = value
@@ -709,7 +712,7 @@ onBeforeUnmount(() => {
             <button v-if="selection.length" :disabled="busy" @click="remember('cut')">剪切</button>
             <button v-if="clip && clip.node === nodeKey()" :disabled="busy" @click="paste">粘贴</button>
             <button v-if="selection.length" :disabled="busy" @click="pack">压缩</button>
-            <button v-if="selection.length === 1 && selection[0]!.name.toLowerCase().endsWith('.zip')" :disabled="busy" @click="act('unzip', { path: filePath(selection[0]!.name), dest: filePath() })">解压</button>
+            <button v-if="selection.length === 1 && isZip(selected)" :disabled="busy" @click="act('unzip', { path: filePath(selection[0]!.name), dest: filePath() })">解压</button>
             <button :disabled="busy" @click="share">分享</button>
             <template v-if="selection.length"
               ><button :disabled="busy || selection.length !== 1" @click="ask('rename')">重命名</button
@@ -849,7 +852,7 @@ onBeforeUnmount(() => {
               <button v-if="selection.length" :disabled="busy" @click="remember('cut')">剪切</button>
               <button v-if="clip && clip.node === nodeKey()" :disabled="busy" @click="menu = null; paste()">粘贴</button>
               <button v-if="selection.length" :disabled="busy" @click="menu = null; pack()">压缩</button>
-              <button v-if="menuEntry?.name.toLowerCase().endsWith('.zip')" :disabled="busy" @click="runMenuAction('unzip')">解压</button>
+              <button v-if="isZip(menuEntry)" :disabled="busy" @click="runMenuAction('unzip')">解压</button>
               <button v-if="place.node" @click="copyPath(menuEntry?.name)">复制路径</button>
               <button v-if="place.node" @click="share">分享</button>
               <button v-if="menuEntry" @click="details = true; menu = null">属性</button>
@@ -858,7 +861,7 @@ onBeforeUnmount(() => {
               <button v-if="selection.length" :disabled="busy" @click="menu = null; ask('delete')">删除</button>
             </div>
             <p v-if="!busy && !error && !(place.node ? entries : hosts).length" class="empty">
-              {{ filter ? '没有匹配项' : place.node ? '此文件夹为空，可把文件拖到这里上传' : '暂无已注册主机' }}
+              {{ filter || typeFilter !== 'all' ? '没有匹配项' : place.node ? '此文件夹为空，可把文件拖到这里上传' : '暂无已注册主机' }}
             </p>
           </div>
           <aside v-if="details" class="detail">
