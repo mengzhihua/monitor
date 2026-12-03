@@ -200,7 +200,7 @@ jobs:
           cp monitor.example.yaml README.md VERSION CHANGELOG.md "dist/$name/"
           mkdir -p "dist/$name/docs" "dist/$name/api"
           # Manual rebuilds can target tags predating these guides.
-          for doc in docs/08-release-2.0.md docs/23-release.md docs/30-product-quality.md docs/31-release-3.0.20.md; do
+          for doc in docs/08-release-2.0.md docs/23-release.md docs/27-plugin-platform.md docs/30-product-quality.md docs/31-release-3.0.20.md; do
             if [ -f "$doc" ]; then cp "$doc" "dist/$name/docs/"; fi
           done
           cp api/openapi.yaml "dist/$name/api/"
