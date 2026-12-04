@@ -11,7 +11,7 @@ web:
     - name: totp-admin
       token: fixture-totp-admin
       role: admin
-      totp: GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ   # base32; test vector secret
+      totp_secret: GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ   # base32; test vector secret
 ```
 
 Generate a current code:
