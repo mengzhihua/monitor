@@ -78,7 +78,8 @@ func TestDebugHeapRoutesDoNotServeFrontend(t *testing.T) {
 	}
 
 	status, ctype, _, body := heapRequest(t, client, ts.URL+"/", "")
-	if status != http.StatusOK || !strings.Contains(ctype, "text/html") || !strings.Contains(body, "monitord") {
+	// Unbuilt binaries use the placeholder page; CI embeds the real dashboard.
+	if status != http.StatusOK || !strings.Contains(ctype, "text/html") || (!strings.Contains(body, "monitord") && !strings.Contains(body, `id="app"`)) {
 		t.Fatalf("dashboard status=%d type=%s body=%s", status, ctype, body)
 	}
 	status, ctype, _, body = heapRequest(t, client, ts.URL+"/debug/pprof/goroutine", "admin-token")
