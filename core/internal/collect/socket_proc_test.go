@@ -278,6 +278,65 @@ func TestSocketInodeCacheTracksNewSocketsWithoutRepeatScans(t *testing.T) {
 	}
 }
 
+func TestSocketInodeCachePreservesOtherProtocols(t *testing.T) {
+	root := t.TempDir()
+	writeProcFile(t, root, "net/tcp", procTCPHeader+
+		"   1: 0100007F:0050 0100007F:C000 01 00000000:00000000 00:00000000 00000000     0        0 12346 1 0000000000000000 20 4 30 10 -1\n")
+	writeProcFile(t, root, "net/udp", procTCPHeader+
+		"   0: 00000000:0035 00000000:0000 07 00000000:00000000 00:00000000 00000000     0        0 555 2 0000000000000000\n")
+	writeProcFile(t, root, "net/unix", "Num RefCount Protocol Flags Type St Inode Path\n"+
+		"1 2 0 0 1 1 99999 /tmp/mon.sock\n")
+	linkSocket(t, root, "42", "3", "12346")
+	linkSocket(t, root, "9", "4", "555")
+	linkSocket(t, root, "3", "1", "99999")
+
+	at := time.Unix(1_700_000_000, 0)
+	n := &netstatCollector{
+		procFS: root,
+		top:    10,
+		now:    func() time.Time { return at },
+		readProcess: func(context.Context, int32) (string, string) {
+			return "proc", "proc"
+		},
+	}
+	n.inodes.ownerEvery = time.Hour
+
+	tcpTable, err := n.connections(context.Background(), map[string]string{"protocol": "tcp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row := connByInode(t, tcpTable, "12346"); row.PID != 42 || n.inodes.scans != 1 {
+		t.Fatalf("tcp=%+v scans=%d", row, n.inodes.scans)
+	}
+	udpTable, err := n.connections(context.Background(), map[string]string{"protocol": "udp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row := connByInode(t, udpTable, "555"); row.PID != 9 || n.inodes.scans != 2 {
+		t.Fatalf("udp=%+v scans=%d", row, n.inodes.scans)
+	}
+	unixTable, err := n.connections(context.Background(), map[string]string{"protocol": "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row := connByInode(t, unixTable, "99999"); row.PID != 3 || n.inodes.scans != 3 {
+		t.Fatalf("unix=%+v scans=%d", row, n.inodes.scans)
+	}
+	at = at.Add(time.Second)
+	if _, err := n.connections(context.Background(), map[string]string{"protocol": "tcp"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.connections(context.Background(), map[string]string{"protocol": "udp"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.connections(context.Background(), map[string]string{"protocol": "unix"}); err != nil {
+		t.Fatal(err)
+	}
+	if n.inodes.scans != 3 {
+		t.Fatalf("protocol switch walked again: %d", n.inodes.scans)
+	}
+}
+
 func TestProcSocketInitAndKindErrors(t *testing.T) {
 	n := &netstatCollector{procFS: t.TempDir(), top: 5}
 	reg := registry.New(&registry.Host{UpdateEvery: 1}, nil)

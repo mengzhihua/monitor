@@ -21,12 +21,12 @@ const defaultSocketOwnerEvery = 30 * time.Second
 // The fd walk runs when a new inode appears or the ownership refresh elapses,
 // and is skipped entirely by the chart path.
 type socketInodeCache struct {
-	mu         sync.Mutex
-	at         time.Time
-	ownerEvery time.Duration
-	m          map[uint64]int32
-	seen       map[uint64]struct{}
-	scans      int
+	mu          sync.Mutex
+	at          time.Time
+	ownerEvery  time.Duration
+	m           map[uint64]int32
+	seenByProto map[string]map[uint64]struct{}
+	scans       int
 }
 
 func (c *socketInodeCache) refreshEvery() time.Duration {
@@ -36,11 +36,12 @@ func (c *socketInodeCache) refreshEvery() time.Duration {
 	return defaultSocketOwnerEvery
 }
 
-// apply fills PID from the cache. Rows are the live /proc/net snapshot.
-// Inodes already seen keep their pid. A new inode, or an expired owner
-// refresh, walks process fds once. TIME_WAIT and CLOSE have no owner and
-// do not force a walk.
-func (c *socketInodeCache) apply(ctx context.Context, root string, rows []ConnRow, now time.Time, walk func(context.Context, string) (map[uint64]int32, error)) error {
+// apply fills PID from the cache. Rows are the live /proc/net snapshot for
+// the protocols in protos. Inodes already covered keep their pid. A new inode,
+// or an expired owner refresh, walks process fds once. Coverage is replaced
+// only for protos in this snapshot, so a tcp request does not forget udp.
+// TIME_WAIT and CLOSE have no owner and do not force a walk.
+func (c *socketInodeCache) apply(ctx context.Context, root string, rows []ConnRow, protos []string, now time.Time, walk func(context.Context, string) (map[uint64]int32, error)) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -57,12 +58,12 @@ func (c *socketInodeCache) apply(ctx context.Context, root string, rows []ConnRo
 			continue
 		}
 		needs = true
-		if _, ok := c.seen[ino]; !ok {
+		if !c.inodeSeen(ino) {
 			missing = true
 			break
 		}
 	}
-	// Unreadable owners stay in seen with no pid, so they do not schedule
+	// Unreadable owners stay covered with no pid, so they do not schedule
 	// another walk. A socket that appeared since the last walk does.
 	due := needs && (c.at.IsZero() || missing || now.Sub(c.at) >= c.refreshEvery())
 	if due && walk != nil {
@@ -75,16 +76,7 @@ func (c *socketInodeCache) apply(ctx context.Context, root string, rows []ConnRo
 			c.m = fresh
 			c.at = now
 			c.scans++
-			if c.seen == nil {
-				c.seen = make(map[uint64]struct{}, len(rows))
-			} else {
-				clear(c.seen)
-			}
-			for i := range rows {
-				if ino := parseInode(rows[i].Inode); ino != 0 {
-					c.seen[ino] = struct{}{}
-				}
-			}
+			c.noteCoverage(protos, rows)
 		}
 	}
 	for i := range rows {
@@ -97,6 +89,39 @@ func (c *socketInodeCache) apply(ctx context.Context, root string, rows []ConnRo
 		}
 	}
 	return nil
+}
+
+func (c *socketInodeCache) inodeSeen(ino uint64) bool {
+	for _, set := range c.seenByProto {
+		if _, ok := set[ino]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// noteCoverage replaces the inode set for protocols included in this snapshot.
+// Protocols that were not read keep their previous coverage.
+func (c *socketInodeCache) noteCoverage(protos []string, rows []ConnRow) {
+	if c.seenByProto == nil {
+		c.seenByProto = make(map[string]map[uint64]struct{}, len(protos))
+	}
+	grouped := make(map[string]map[uint64]struct{}, len(protos))
+	for _, proto := range protos {
+		grouped[proto] = map[uint64]struct{}{}
+	}
+	for i := range rows {
+		set, ok := grouped[rows[i].Protocol]
+		if !ok {
+			continue
+		}
+		if ino := parseInode(rows[i].Inode); ino != 0 {
+			set[ino] = struct{}{}
+		}
+	}
+	for proto, set := range grouped {
+		c.seenByProto[proto] = set
+	}
 }
 
 func inodeStateNeedsPID(state string) bool {
@@ -412,11 +437,11 @@ func (n *netstatCollector) loadProcConnRows(ctx context.Context, root string, ar
 		return nil, err
 	}
 	var buf []byte
-	rows, err := readProcConnRows(root, connectionKind(args), &buf)
+	rows, protos, err := readProcConnRows(root, connectionKind(args), &buf)
 	if err != nil {
 		return nil, err
 	}
-	if err := n.inodes.apply(ctx, root, rows, n.clock(), n.resolveWalk); err != nil {
+	if err := n.inodes.apply(ctx, root, rows, protos, n.clock(), n.resolveWalk); err != nil {
 		return nil, err
 	}
 	return filterConnRows(rows, args), nil
@@ -451,19 +476,25 @@ func filterConnRows(rows []ConnRow, args map[string]string) []ConnRow {
 	return out
 }
 
-func readProcConnRows(root, kind string, buf *[]byte) ([]ConnRow, error) {
+func readProcConnRows(root, kind string, buf *[]byte) ([]ConnRow, []string, error) {
 	files, err := procNetFiles(kind)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var rows []ConnRow
+	var protos []string
+	seenProto := map[string]struct{}{}
 	for _, f := range files {
 		b, err := readInto(filepath.Join(root, "net", f.name), buf)
 		if err != nil {
 			if os.IsNotExist(err) && f.optional {
 				continue
 			}
-			return nil, err
+			return nil, nil, err
+		}
+		if _, ok := seenProto[f.proto]; !ok {
+			seenProto[f.proto] = struct{}{}
+			protos = append(protos, f.proto)
 		}
 		if f.proto == "unix" {
 			rows = appendUnixRows(rows, b)
@@ -471,7 +502,7 @@ func readProcConnRows(root, kind string, buf *[]byte) ([]ConnRow, error) {
 			rows = appendInetRows(rows, b, f.proto)
 		}
 	}
-	return rows, nil
+	return rows, protos, nil
 }
 
 func appendInetRows(rows []ConnRow, b []byte, proto string) []ConnRow {
