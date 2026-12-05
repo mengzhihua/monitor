@@ -94,6 +94,8 @@ const dialog = ref<HTMLDialogElement>()
 const windowDialog = ref<HTMLDialogElement>()
 const mode = ref<'mkdir' | 'mkfile' | 'rename' | 'delete' | 'preview' | 'share'>('mkdir')
 const name = ref('')
+const nameError = ref('')
+const nameInput = ref<HTMLInputElement>()
 const preview = ref('')
 const imageURL = ref('')
 const sort = ref('name')
@@ -489,12 +491,15 @@ function open(f: Entry) {
   else if (f.kind === 'file') void read(f, true)
 }
 function ask(action: 'mkdir' | 'rename' | 'delete' | 'mkfile') {
+  if (busy.value) return
+  nameError.value = ''
   if (action === 'delete') deleteTargets.value = selection.value.map(item => item.name)
   mode.value = action
   name.value = action === 'rename' ? selected.value?.name || '' : ''
   dialog.value?.showModal()
 }
-async function act(action: string, args: Record<string, string>) {
+async function act(action: string, args: Record<string, string>, editingName = false) {
+  if (busy.value) return
   const current = epoch
   busy.value = true
   error.value = ''
@@ -502,29 +507,40 @@ async function act(action: string, args: Record<string, string>) {
     await call(action, args)
     if (current === epoch) await refresh()
   } catch (e) {
-    if (current === epoch) error.value = (e as Error).message
+    if (current === epoch) {
+      const message = (e as Error).message
+      if (editingName && dialog.value?.open) {
+        nameError.value = message
+        nameInput.value?.focus()
+      } else error.value = message
+    }
   } finally {
     if (current === epoch) busy.value = false
   }
 }
 function submit() {
-  if (mode.value === 'preview' || mode.value === 'share') return
-  const n = name.value.trim()
-  if (mode.value !== 'delete' && (!n || n === '.' || n === '..' || /[\\/:]/.test(n))) {
-    error.value = '请输入有效的单个名称'
-    dialog.value?.close()
-    return
-  }
-  dialog.value?.close()
+  if (busy.value || mode.value === 'preview' || mode.value === 'share') return
   if (mode.value === 'delete') {
+    dialog.value?.close()
     void runBatch('delete', deleteTargets.value.map(target => filePath(target)))
     return
   }
-  if (mode.value === 'mkfile') {
-    void act('upload', { path: filePath(n), data: '' })
+  const n = name.value.trim()
+  if (!n || n === '.' || n === '..' || /[\\/:]/.test(n)) {
+    nameError.value = '请输入有效的单个名称'
+    nameInput.value?.focus()
     return
   }
-  void act(mode.value, { path: filePath(mode.value === 'mkdir' ? n : selected.value!.name), name: n })
+  nameError.value = ''
+  if (mode.value === 'rename' && n === selected.value?.name) {
+    dialog.value?.close()
+    return
+  }
+  if (mode.value === 'mkfile') {
+    void act('upload', { path: filePath(n), data: '' }, true)
+    return
+  }
+  void act(mode.value, { path: filePath(mode.value === 'mkdir' ? n : selected.value!.name), name: n }, true)
 }
 async function upload(event: Event) {
   const input = event.target as HTMLInputElement
@@ -989,11 +1005,16 @@ onBeforeUnmount(() => {
               <li v-for="target in deleteTargets" :key="target">{{ target }}</li>
             </ul>
           </template>
-          <input v-else v-model="name" required autofocus aria-label="名称" maxlength="255" />
+          <template v-else>
+            <input ref="nameInput" v-model="name" required autofocus aria-label="名称" maxlength="255"
+              :readonly="busy" :aria-invalid="!!nameError" :aria-describedby="nameError ? 'file-name-error' : undefined"
+              @input="nameError = ''" />
+            <p v-if="nameError" id="file-name-error" role="alert">{{ nameError }}</p>
+          </template>
           <div>
-            <button type="button" @click="dialog?.close()">{{ mode === 'preview' ? '关闭' : '取消' }}</button
-            ><button v-if="mode !== 'preview' && mode !== 'share'" class="primary">
-              {{ mode === 'delete' ? '确认删除' : '确定' }}
+            <button type="button" @click="dialog?.close()">{{ mode === 'preview' || busy ? '关闭' : '取消' }}</button
+            ><button v-if="mode !== 'preview' && mode !== 'share'" class="primary" :disabled="busy">
+              {{ mode === 'delete' ? '确认删除' : busy ? '保存中…' : '确定' }}
             </button>
           </div>
         </form>
