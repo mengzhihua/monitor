@@ -17,10 +17,25 @@ import (
 
 // netstatCollector exposes the live `network-connections` function (Netdata's
 // apps.plugin equivalent) and a summary chart of TCP states.
+//
+// On Linux, gopsutil maps each socket inode by readlink of every process fd.
+// That walk runs once per protocol per sample. The strings are short-lived, so
+// RSS stays flat while cumulative allocations dominate. Charts only need counts
+// and TCP states, which /proc/net already has, so they never walk fds. The
+// function rereads /proc/net every call and caches inode ownership.
 type netstatCollector struct {
 	top             int
 	readConnections func(context.Context, string) ([]psnet.ConnectionStat, error)
 	readProcess     func(context.Context, int32) (string, string)
+	// procFS selects a proc filesystem. Empty uses HOST_PROC or /proc on Linux.
+	// An injected readConnections keeps the portable gopsutil reader.
+	procFS     string
+	now        func() time.Time
+	walkSocket func(context.Context, string) (map[uint64]int32, error)
+	scratch    []byte
+	tcpStates  map[string]float64
+	sockCounts map[string]float64
+	inodes     socketInodeCache
 }
 
 type netstatConfig struct {
@@ -54,7 +69,7 @@ func (n *netstatCollector) Init(reg *registry.Registry) error {
 			return err
 		}
 	}
-	if _, err := n.read(context.Background(), "tcp"); err != nil {
+	if err := n.probeSockets(context.Background()); err != nil {
 		return err
 	}
 	ch := &registry.Chart{ID: "ip.tcpsock", Family: "ip", Title: "TCP sockets by state", Units: "connections",
@@ -70,6 +85,9 @@ func (n *netstatCollector) Init(reg *registry.Registry) error {
 }
 
 func (n *netstatCollector) Collect(ctx context.Context, reg *registry.Registry, now time.Time) error {
+	if n.socketRoot() != "" {
+		return n.collectProcSockets(ctx, reg, now)
+	}
 	return n.collectSockets(ctx, reg, now, runtime.GOOS == "darwin" || runtime.GOOS == "freebsd")
 }
 
@@ -169,7 +187,10 @@ type ConnRow struct {
 	Inode    string `json:"inode"`
 }
 
-func (n *netstatCollector) connections(ctx context.Context, args map[string]string) (Table, error) {
+func connectionKind(args map[string]string) string {
+	if args == nil {
+		return "all"
+	}
 	kind := args["protocol"]
 	if kind == "" {
 		kind = args["kind"]
@@ -177,30 +198,13 @@ func (n *netstatCollector) connections(ctx context.Context, args map[string]stri
 	if kind == "" {
 		kind = "all"
 	}
-	conns, err := n.read(ctx, kind)
-	if err != nil && kind == "all" {
-		conns, err = n.read(ctx, "inet")
-	}
+	return kind
+}
+
+func (n *netstatCollector) connections(ctx context.Context, args map[string]string) (Table, error) {
+	rows, procRows, err := n.loadConnRows(ctx, args)
 	if err != nil {
 		return Table{}, err
-	}
-	wantState := strings.ToUpper(args["state"])
-	wantProto := strings.ToLower(args["protocol"])
-	rows := make([]ConnRow, 0, len(conns))
-	for _, c := range conns {
-		proto := connProto(c.Type)
-		if wantProto != "" && wantProto != "all" && wantProto != "inet" && proto != wantProto {
-			continue
-		}
-		if wantState != "" && !strings.EqualFold(c.Status, wantState) {
-			continue
-		}
-		local, remote := fmtAddr(c.Laddr), fmtAddr(c.Raddr)
-		rows = append(rows, ConnRow{
-			Protocol: proto, State: c.Status,
-			Local: local, Remote: remote,
-			PID: c.Pid,
-		})
 	}
 	sort.Slice(rows, func(i, j int) bool {
 		if rows[i].State != rows[j].State {
@@ -220,7 +224,7 @@ func (n *netstatCollector) connections(ctx context.Context, args map[string]stri
 	type processDetails struct{ name, cmd string }
 	details := map[int32]processDetails{}
 	var inodes map[string]string
-	if len(rows) > 0 {
+	if !procRows && len(rows) > 0 {
 		inodes = procNetInodes(nil)
 	}
 	for i := range rows {
@@ -241,7 +245,9 @@ func (n *netstatCollector) connections(ctx context.Context, args map[string]stri
 			}
 			r.Name, r.Cmdline = d.name, d.cmd
 		}
-		r.Inode = inodes[r.Local+"|"+r.Remote]
+		if inodes != nil {
+			r.Inode = inodes[r.Local+"|"+r.Remote]
+		}
 	}
 	out := Table{Columns: []string{"protocol", "state", "local", "remote", "pid", "name", "cmdline", "inode"}, Total: total}
 	out.Rows = make([]any, len(rows))
@@ -249,6 +255,44 @@ func (n *netstatCollector) connections(ctx context.Context, args map[string]stri
 		out.Rows[i] = r
 	}
 	return out, nil
+}
+
+func (n *netstatCollector) loadConnRows(ctx context.Context, args map[string]string) ([]ConnRow, bool, error) {
+	if root := n.socketRoot(); root != "" {
+		rows, err := n.loadProcConnRows(ctx, root, args)
+		return rows, true, err
+	}
+	rows, err := n.loadStatConnRows(ctx, args)
+	return rows, false, err
+}
+
+func (n *netstatCollector) loadStatConnRows(ctx context.Context, args map[string]string) ([]ConnRow, error) {
+	kind := connectionKind(args)
+	conns, err := n.read(ctx, kind)
+	if err != nil && kind == "all" {
+		conns, err = n.read(ctx, "inet")
+	}
+	if err != nil {
+		return nil, err
+	}
+	wantState := strings.ToUpper(args["state"])
+	wantProto := strings.ToLower(args["protocol"])
+	rows := make([]ConnRow, 0, len(conns))
+	for _, c := range conns {
+		proto := connProto(c.Type)
+		if wantProto != "" && wantProto != "all" && wantProto != "inet" && proto != wantProto {
+			continue
+		}
+		if wantState != "" && !strings.EqualFold(c.Status, wantState) {
+			continue
+		}
+		rows = append(rows, ConnRow{
+			Protocol: proto, State: c.Status,
+			Local: fmtAddr(c.Laddr), Remote: fmtAddr(c.Raddr),
+			PID: c.Pid,
+		})
+	}
+	return rows, nil
 }
 
 func connProto(t uint32) string {
