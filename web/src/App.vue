@@ -63,6 +63,10 @@ function writeURL(push = false) {
   const url = new URL(location.href)
   url.searchParams.set('view', workspace.value)
   url.searchParams.delete('token')
+  if (workspace.value !== 'files') {
+    url.searchParams.delete('file')
+    url.searchParams.delete('fileNode')
+  }
   if (push && url.href !== location.href) {
     historyEntry = { ...historyEntry, index: historyEntry.index + 1 }
     history.pushState(historyState(), '', url)

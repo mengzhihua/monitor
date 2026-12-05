@@ -17,6 +17,8 @@ type Place = { node: NodeInfo | null; path: string[] }
 const places = ref<Place[]>([{ node: null, path: [] }])
 const index = ref(0)
 const place = computed(() => places.value[index.value]!)
+// A failed request keeps its share target until it opens or the user navigates elsewhere.
+let pendingShare: { nodeID: string; path: string[]; pick: string } | undefined
 const nodes = ref<NodeInfo[]>([])
 const recent = ref<{ nodeID: string; path: string[] }[]>([])
 const recentHosts = computed(() => recent.value.flatMap(({ nodeID, path }) => {
@@ -36,7 +38,10 @@ async function loadNodes() {
   inventoryError.value = ''
   try {
     const result = await hubApi.nodes(request.signal)
-    if (!request.signal.aborted) nodes.value = result.nodes
+    if (!request.signal.aborted) {
+      nodes.value = result.nodes
+      return result.nodes
+    }
   } catch (reason) {
     if (!request.signal.aborted) inventoryError.value = (reason as Error).message
   } finally {
@@ -187,43 +192,67 @@ function reset() {
   files.value = []
   dialog.value?.close()
 }
-async function refresh(pick = '') {
+async function refresh() {
   reset()
   const current = epoch
   busy.value = true
   try {
-    if (place.value.node) {
-      const list = await call<Entry[]>('list', { path: filePath() })
-      if (current === epoch) {
-        files.value = list
-        if (pick) {
-          const position = entries.value.findIndex(entry => entry.name === pick)
-          if (position >= 0) {
-            selectOne(pick)
-            page.value = Math.floor(position / 100) + 1
-          } else error.value = '分享的项目已移动或删除'
-        }
-        rememberDirectory(place.value.node!.id, place.value.path)
+    if (!place.value.node) {
+      const inventory = await loadNodes()
+      if (current !== epoch || !pendingShare) return
+      if (!inventory) {
+        error.value = inventoryError.value
+        return
       }
-    } else {
-      await loadNodes()
+      const { nodeID, path } = pendingShare
+      const node = inventory.find(item => nodeID === 'local' ? item.local : item.id === nodeID)
+      if (!node || node.status === 'offline') {
+        error.value = '分享的主机离线或当前账号不可见'
+        return
+      }
+      pushLocation(node, path)
+      syncLocation()
     }
+    const list = await call<Entry[]>('list', { path: filePath() })
+    if (current !== epoch) return
+    files.value = list
+    rememberDirectory(place.value.node!.id, place.value.path)
+    const pick = pendingShare?.pick
+    if (pick) {
+      filter.value = ''
+      typeFilter.value = 'all'
+      const position = entries.value.findIndex(entry => entry.name === pick)
+      if (position < 0) {
+        error.value = '分享的项目已移动或删除'
+        return
+      }
+      selectOne(pick)
+      page.value = Math.floor(position / 100) + 1
+    }
+    pendingShare = undefined
   } catch (e) {
     if (current === epoch) error.value = String((e as Error).message)
   } finally {
     if (current === epoch) busy.value = false
   }
 }
-function go(node: NodeInfo | null, path: string[] = [], pick = '') {
+function pushLocation(node: NodeInfo | null, path: string[]) {
   places.value.splice(index.value + 1, Infinity, { node, path })
   index.value++
-  readLocation(pick)
 }
-function readLocation(pick = '') {
+function go(node: NodeInfo | null, path: string[] = []) {
+  pushLocation(node, path)
+  readLocation()
+}
+function syncLocation() {
   filter.value = ''
   typeFilter.value = 'all'
   address.value = place.value.node ? '/' + place.value.path.join('/') : ''
-  void refresh(pick)
+}
+function readLocation() {
+  pendingShare = undefined
+  syncLocation()
+  void refresh()
 }
 function up() {
   if (!place.value.node) return
@@ -631,26 +660,17 @@ async function read(f: Entry, show: boolean) {
     }
   }
 }
-async function openShared() {
-  const params = new URL(location.href).searchParams
-  const file = params.get('file')
-  const initialEpoch = epoch
-  if (file !== null) desktop.value?.showFiles()
-  await loadNodes()
-  if (file === null || initialEpoch !== epoch || inventoryRequest?.signal.aborted) return
-  const wanted = params.get('fileNode') ?? params.get('node')
-  const node = nodes.value.find(item => wanted && wanted !== 'local' ? item.id === wanted : item.local)
-  if (!node || node.status === 'offline') {
-    error.value = inventoryError.value || '分享的主机离线或当前账号不可见'
-    return
-  }
-  const parts = file.split('/').filter(Boolean)
-  const pick = file.endsWith('/') ? '' : parts.pop() ?? ''
-  go(node, parts, pick)
-}
 onMounted(() => {
   windowDialog.value?.showModal()
-  void openShared()
+  const params = new URL(location.href).searchParams
+  const file = params.get('file')
+  if (file !== null) {
+    const path = file.split('/').filter(Boolean)
+    const pick = file.endsWith('/') ? '' : path.pop() ?? ''
+    pendingShare = { nodeID: (params.get('fileNode') ?? params.get('node')) || 'local', path, pick }
+    desktop.value?.showFiles()
+  }
+  void refresh()
   inventoryTimer = window.setInterval(() => { if (!document.hidden && !loadingNodes.value) void loadNodes() }, 30000)
 })
 onBeforeUnmount(() => {
