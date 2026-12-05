@@ -14,9 +14,10 @@ import (
 
 // diagnoseFiles uses the same node routing and authorization as the file manager.
 func (s *Server) diagnoseFiles(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
 	var req struct{ Mode, Path string }
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10)).Decode(&req); err != nil {
-		http.Error(w, "无效诊断请求", 400)
+		s.writeFileDiagnostic(w, r, start, "request", http.StatusBadRequest, "无效诊断请求")
 		return
 	}
 	var size int
@@ -29,14 +30,13 @@ func (s *Server) diagnoseFiles(w http.ResponseWriter, r *http.Request) {
 		req.Path = "."
 	case "path":
 		if !fs.ValidPath(req.Path) || strings.ContainsAny(req.Path, "\\:\x00") {
-			http.Error(w, "请输入管理根目录内的相对路径", 400)
+			s.writeFileDiagnostic(w, r, start, "path", http.StatusBadRequest, "请输入管理根目录内的相对路径")
 			return
 		}
 	default:
-		http.Error(w, "未知诊断模式", 400)
+		s.writeFileDiagnostic(w, r, start, "request", http.StatusBadRequest, "未知诊断模式")
 		return
 	}
-	start := time.Now()
 	var note string
 	var status int
 	if req.Mode == "directory" || req.Mode == "path" {
@@ -69,17 +69,21 @@ func (s *Server) diagnoseFiles(w http.ResponseWriter, r *http.Request) {
 			note = fmt.Sprintf("往返校验通过，%d 字节", size)
 		}
 	}
+	s.writeFileDiagnostic(w, r, start, req.Mode, status, note)
+}
+
+func (s *Server) writeFileDiagnostic(w http.ResponseWriter, r *http.Request, start time.Time, mode string, status int, note string) {
 	ms := time.Since(start).Milliseconds()
 	node := r.URL.Query().Get("node")
 	if node == "" {
 		node = "local"
 	}
 	withAuditTarget(r, node)
-	withAuditNote(r, req.Mode+" · "+note)
+	withAuditNote(r, mode+" · "+note)
 	if slot, ok := r.Context().Value(auditTargetKey{}).(*auditTargetSlot); ok {
 		slot.durationMs = ms
 	}
-	s.log.Info("file diagnostic", "mode", req.Mode, "node", node, "status", status, "duration_ms", ms, "result", note)
+	s.log.Info("file diagnostic", "mode", mode, "node", node, "status", status, "duration_ms", ms, "result", note)
 	if status != http.StatusOK {
 		http.Error(w, note, status)
 		return

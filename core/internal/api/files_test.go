@@ -108,6 +108,18 @@ func TestFileDiagnosticHistory(t *testing.T) {
 	if entries := reader.QueryFiltered(0, 50, audit.Filter{User: "alice", Path: path}); len(entries) != 2 || entries[1].Target != "local" {
 		t.Fatalf("persisted history: %+v", entries)
 	}
+	for _, target := range []struct{ query, label string }{{"", "local"}, {"?node=sample-agent", "sample-agent"}} {
+		run(path+target.query, "alice-test", `{"mode":"path","path":"private-reports/"}`, 400)
+		body := run(history+"?failed=1&target="+target.label, "alice-test", "{}", 200)
+		var filtered struct{ Entries []audit.Entry }
+		if err := json.Unmarshal([]byte(body), &filtered); err != nil {
+			t.Fatal(err)
+		}
+		if len(filtered.Entries) != 1 || filtered.Entries[0].Target != target.label || filtered.Entries[0].Status != 400 ||
+			filtered.Entries[0].Note != "path · 请输入管理根目录内的相对路径" || strings.Contains(body, "private-reports") {
+			t.Errorf("invalid path diagnostic for %s: %s", target.label, body)
+		}
+	}
 }
 
 func TestFileHistoryFiltersBeforeLimit(t *testing.T) {
