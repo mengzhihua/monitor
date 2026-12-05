@@ -70,11 +70,14 @@ type FileClipboard = {
   hostname: string
   paths: string[]
   copiedByDestination: Map<string, number>
+  pasting: boolean
 }
 const clip = ref<FileClipboard | null>(null)
+const clipboardLifetime = new AbortController()
 const clipboardHint = computed(() => {
   const source = clip.value
   if (!source) return ''
+  if (source.pasting) return '正在等待主机确认粘贴结果'
   const copied = source.node === nodeKey() && source.copiedByDestination.get(filePath())
   if (copied) return `本目录已复制 ${copied}/${source.paths.length} 项，再次粘贴可继续`
   const label = source.op === 'cut' ? '已剪切' : '已复制'
@@ -360,14 +363,14 @@ function remember(op: 'copy' | 'cut') {
   if (!selection.value.length || !place.value.node) return
   clip.value = {
     op, node: nodeKey(), hostname: place.value.node.hostname,
-    paths: selection.value.map((item) => filePath(item.name)), copiedByDestination: new Map(),
+    paths: selection.value.map((item) => filePath(item.name)), copiedByDestination: new Map(), pasting: false,
   }
   notice.value = ''
   menu.value = null
 }
 function paste() {
   const saved = clip.value
-  if (!saved || saved.node !== nodeKey() || !place.value.node) return
+  if (!saved || saved.pasting || saved.node !== nodeKey() || !place.value.node) return
   return runBatch(saved.op === 'cut' ? 'move' : 'copy', saved.paths, saved)
 }
 function selectRemainingDeletes(paths: string[]) {
@@ -385,17 +388,22 @@ async function runBatch(action: 'move' | 'copy' | 'delete', paths: string[], sav
   const dest = filePath()
   let completed = saved?.copiedByDestination.get(dest) ?? 0
   let failure = ''
+  // Keep the in-flight paste acknowledgement across navigation. The epoch check
+  // still stops the queue before it can dispatch the next item to a new place.
+  const signal = saved ? clipboardLifetime.signal : controller.signal
+  if (saved) saved.pasting = true
   busy.value = true
   error.value = ''
   try {
     for (; completed < paths.length; completed++) {
       if (current !== epoch) return
       const path = paths[completed]!
-      await call(action, action === 'delete' ? { path } : { path, dest })
+      await call(action, action === 'delete' ? { path } : { path, dest }, signal)
     }
   } catch (e) {
     failure = `已完成 ${completed}/${paths.length} 项。「${paths[completed]}」：${(e as Error).message}`
   } finally {
+    if (saved) saved.pasting = false
     if (saved && clip.value === saved && completed > 0) {
       if (action === 'copy') {
         if (completed === paths.length) saved.copiedByDestination.delete(dest)
@@ -676,6 +684,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   clearInterval(inventoryTimer)
   inventoryRequest?.abort()
+  clipboardLifetime.abort()
   epoch++
   controller.abort()
   downloadRequest.value?.abort()
@@ -756,7 +765,7 @@ onBeforeUnmount(() => {
             <button v-if="picked.size" :disabled="busy" @click="clearSelection">清除选择</button>
             <button v-if="selection.length" :disabled="busy" @click="remember('copy')">复制</button>
             <button v-if="selection.length" :disabled="busy" @click="remember('cut')">剪切</button>
-            <button v-if="clip && clip.node === nodeKey()" :disabled="busy" @click="paste">粘贴</button>
+            <button v-if="clip && clip.node === nodeKey()" :disabled="busy || clip.pasting" @click="paste">粘贴</button>
             <button v-if="selection.length" :disabled="busy" @click="pack">压缩</button>
             <button v-if="selection.length === 1 && isZip(selected)" :disabled="busy" @click="act('unzip', { path: filePath(selection[0]!.name), dest: filePath() })">解压</button>
             <button :disabled="busy" @click="share">分享</button>
@@ -896,7 +905,7 @@ onBeforeUnmount(() => {
               <button :disabled="busy || !place.node" @click="menu = null; uploader?.click()">上传</button>
               <button v-if="selection.length" :disabled="busy" @click="remember('copy')">复制</button>
               <button v-if="selection.length" :disabled="busy" @click="remember('cut')">剪切</button>
-              <button v-if="clip && clip.node === nodeKey()" :disabled="busy" @click="menu = null; paste()">粘贴</button>
+              <button v-if="clip && clip.node === nodeKey()" :disabled="busy || clip.pasting" @click="menu = null; paste()">粘贴</button>
               <button v-if="selection.length" :disabled="busy" @click="menu = null; pack()">压缩</button>
               <button v-if="isZip(menuEntry)" :disabled="busy" @click="runMenuAction('unzip')">解压</button>
               <button v-if="place.node" @click="copyPath(menuEntry?.name)">复制路径</button>
