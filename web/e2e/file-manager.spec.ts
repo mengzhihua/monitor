@@ -77,6 +77,28 @@ test('registered host workspace opens from monitoring and handles real files', a
   await expect(page.locator('.metrics-workspace')).toBeVisible()
 })
 
+test('a double click or double tap opens a folder when selection reveals toolbar actions', async ({ page, request, baseURL, hasTouch }, info) => {
+  const folder = 'open-by-double-' + info.project.name
+  const headers = { Authorization: 'Bearer browser-admin-token', Origin: baseURL! }
+  for (const path of [folder, folder + '/target']) {
+    expect((await request.post('/api/v1/files/mkdir', { headers, data: { path } })).ok()).toBe(true)
+  }
+  await page.goto('/?view=files&fileNode=local&file=' + folder + '/&token=browser-admin-token')
+  await page.getByRole('button', { name: '列表视图' }).click()
+  const target = page.locator('.pane .item').filter({ hasText: 'target' })
+  await expect(target).toBeVisible()
+  if (hasTouch) {
+    const bounds = (await target.boundingBox())!
+    const x = bounds.x + bounds.width / 2
+    const y = bounds.y + bounds.height / 2
+    await page.touchscreen.tap(x, y)
+    await page.touchscreen.tap(x, y)
+  } else {
+    await target.dblclick()
+  }
+  await expect(page.getByRole('textbox', { name: '地址' })).toHaveValue('/' + folder + '/target')
+})
+
 test('batch operations and shared locations use the visible directory and selection', async ({ page }, info) => {
   await page.goto('/?view=files&fileNode=local&file=/&token=browser-admin-token')
   const pane = page.locator('.pane')

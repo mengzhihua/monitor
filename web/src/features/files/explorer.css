@@ -490,6 +490,15 @@ pre {
   header {
     padding: 6px;
   }
+  /* Keep the file rows in place when selection reveals additional actions. */
+  .toolbar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+  .toolbar > * {
+    flex-shrink: 0;
+  }
   .pane {
     padding: 12px;
   }
