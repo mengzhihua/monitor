@@ -15,11 +15,16 @@ for (const scenario of ['copy', 'move', 'replace'] as const) {
     await page.goto('/?view=files&fileNode=local&file=' + folder + '/&token=browser-admin-token')
     const item = (name: string) => page.locator('.pane .item').filter({ hasText: name })
     const tool = (name: string) => page.locator('.toolbar').getByRole('button', { name, exact: true })
+    async function openDestination() {
+      await item('dest').click()
+      await page.getByRole('button', { name: '打开 dest', exact: true }).click()
+      await expect(page.getByRole('textbox', { name: '地址' })).toHaveValue('/' + folder + '/dest')
+    }
     await page.getByRole('button', { name: '列表视图' }).click()
     for (const name of ['a.txt', 'b.txt']) await item(name).getByRole('checkbox').click()
     const move = scenario === 'move'
     await tool(move ? '剪切' : '复制').click()
-    await item('dest').dblclick()
+    await openDestination()
 
     let release!: () => void
     const hold = new Promise<void>(resolve => { release = resolve })
@@ -43,7 +48,7 @@ for (const scenario of ['copy', 'move', 'replace'] as const) {
         await item('c.txt').click()
         await tool('复制').click()
       }
-      await item('dest').dblclick()
+      await openDestination()
       await expect(item('a.txt')).toBeVisible()
       if (scenario === 'replace') {
         await tool('粘贴').click()
