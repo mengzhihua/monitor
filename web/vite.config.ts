@@ -12,6 +12,9 @@ export default defineConfig({
     proxy: {
       '/api': { target: 'http://127.0.0.1:19999', ws: true, changeOrigin: true },
       '/metrics': 'http://127.0.0.1:19999',
+      // The dev server's SPA fallback would otherwise return index.html for
+      // /debug/pprof/heap instead of the heap profile.
+      '/debug/pprof': { target: 'http://127.0.0.1:19999', changeOrigin: true },
     },
   },
 })

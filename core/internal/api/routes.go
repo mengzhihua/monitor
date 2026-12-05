@@ -28,7 +28,12 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
 		s.writePrometheus(w, userOf(r))
 	})
+	// Exact paths, including the trailing-slash form. The dashboard is mounted at
+	// "/" and would otherwise answer these URLs with index.html.
 	m.HandleFunc("GET /api/v1/debug/pprof/heap", s.handleDebugHeap)
+	m.HandleFunc("GET /api/v1/debug/pprof/heap/{$}", s.handleDebugHeap)
+	m.HandleFunc("GET /debug/pprof/heap", s.handleDebugHeap)
+	m.HandleFunc("GET /debug/pprof/heap/{$}", s.handleDebugHeap)
 	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok\n")) })
 	m.Handle("/", s.uiHandler())
 }
