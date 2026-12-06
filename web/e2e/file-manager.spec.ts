@@ -584,6 +584,49 @@ test('desktop diagnostics run all modes and reload the personal log', async ({ p
   await expect(panel).toContainText('没有符合筛选条件的诊断记录')
 })
 
+test('a pending log read allows diagnostics and a newer history filter to finish', async ({ page }) => {
+  const logURL = '**/api/v1/files/diagnostic-history*'
+  let release!: () => void
+  const hold = new Promise<void>(resolve => { release = resolve })
+  let delayNext = true
+  let held = 0
+  await page.route(logURL, async route => {
+    if (!delayNext) return route.continue()
+    delayNext = false
+    // Capture the real snapshot now and delay only its delivery.
+    const snapshot = await route.fetch()
+    held++
+    await hold
+    await route.fulfill({ response: snapshot })
+  })
+  const panel = page.getByRole('region', { name: '文件诊断' })
+  try {
+    await page.goto('/?view=files&token=browser-admin-token')
+    await page.getByRole('region', { name: '桌面快捷方式' }).getByRole('button', { name: '文件诊断' }).click()
+    await expect.poll(() => held).toBe(1)
+    const run = panel.getByRole('button', { name: '运行诊断' })
+    await expect(run).toBeEnabled()
+    await run.click()
+    await expect(panel.getByRole('status')).toContainText('24 字节')
+    await expect(panel.getByRole('listitem').first()).toContainText('连接检查')
+
+    delayNext = true
+    await panel.getByRole('button', { name: '刷新日志' }).click()
+    await expect.poll(() => held).toBe(2)
+    const filtered = page.waitForResponse(response =>
+      response.url().includes('/diagnostic-history?failed=1') && response.ok())
+    await panel.getByLabel('仅看失败').check()
+    await filtered
+  } finally {
+    release()
+    await page.unrouteAll({ behavior: 'wait' })
+  }
+  await expect(panel.getByLabel('仅看失败')).toBeChecked()
+  await expect(panel.getByRole('button', { name: '刷新日志' })).toBeEnabled()
+  await expect(panel.getByRole('listitem').filter({ hasText: '通过 ·' })).toHaveCount(0)
+  await expect(panel.getByRole('alert')).toHaveCount(0)
+})
+
 test('a failed folder opens diagnostics at the same host and path', async ({ page }, info) => {
   const path = 'private-missing-' + info.project.name
   await page.goto('/?view=files&fileNode=local&file=/' + path + '/&token=browser-admin-token')

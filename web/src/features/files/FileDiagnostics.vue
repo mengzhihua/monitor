@@ -24,7 +24,11 @@ const historyError = ref('')
 const enabled = ref(true)
 const entries = ref<Entry[]>([])
 const controller = new AbortController()
-onBeforeUnmount(() => controller.abort())
+let historyRequest: AbortController | undefined
+onBeforeUnmount(() => {
+  controller.abort()
+  historyRequest?.abort()
+})
 function label(id?: string) {
   return props.nodes.find(n => id === 'local' ? n.local : n.id === id)?.hostname || id || '本机'
 }
@@ -33,6 +37,9 @@ function detail(entry: Entry) {
   return key && key in modes ? modes[key as keyof typeof modes] + ' · ' + note : '诊断请求'
 }
 async function history() {
+  historyRequest?.abort()
+  const request = new AbortController()
+  historyRequest = request
   historyBusy.value = true
   historyError.value = ''
   entries.value = []
@@ -41,14 +48,15 @@ async function history() {
   if (failuresOnly.value) query.set('failed', '1')
   const url = '/api/v1/files/diagnostic-history' + (query.size ? '?' + query : '')
   try {
-    const data = await send<{ enabled: boolean; entries: Entry[] | null }>('POST', url, {}, controller.signal)
+    const data = await send<{ enabled: boolean; entries: Entry[] | null }>('POST', url, {}, request.signal)
+    if (request.signal.aborted) return
     entries.value = data.entries ?? []
     enabled.value = data.enabled
-  } catch (e) { if (!controller.signal.aborted) historyError.value = (e as Error).message }
-  finally { historyBusy.value = false }
+  } catch (e) { if (!request.signal.aborted) historyError.value = (e as Error).message }
+  finally { if (!request.signal.aborted) historyBusy.value = false }
 }
 async function run() {
-  if (!selected.value || busy.value || historyBusy.value) return
+  if (!selected.value || busy.value) return
   busy.value = true
   const title = selected.value.hostname + ' · ' + modes[mode.value]
   result.value = ''
@@ -59,8 +67,8 @@ async function run() {
     result.value = title + ' · ' + data.result + '（' + data.duration_ms + ' ms）'
   } catch (e) { if (!controller.signal.aborted) result.value = title + ' · ' + (e as Error).message }
   finally {
-    if (!controller.signal.aborted) await history()
     busy.value = false
+    if (!controller.signal.aborted) void history()
   }
 }
 onMounted(history)
@@ -76,16 +84,16 @@ onMounted(history)
         <option v-for="(text, key) in modes" :key="key" :value="key">{{ text }}</option>
       </select></label>
       <label v-if="mode === 'path'">相对路径<input v-model="path" required :disabled="busy" placeholder="例如 reports/本周，根目录填 ." /></label>
-      <button :disabled="!selected || busy || historyBusy">{{ busy ? '诊断中…' : '运行诊断' }}</button>
+      <button :disabled="!selected || busy">{{ busy ? '诊断中…' : '运行诊断' }}</button>
     </form>
     <p v-if="result" role="status">{{ result }}</p>
-    <header><h3>我的诊断日志</h3><button :disabled="busy || historyBusy" @click="history">刷新日志</button></header>
+    <header><h3>我的诊断日志</h3><button :disabled="historyBusy" @click="history">刷新日志</button></header>
     <div v-if="enabled" class="log-filters" role="group" aria-label="筛选诊断日志">
-      <label>日志主机<select v-model="historyHost" :disabled="busy || historyBusy" @change="history">
+      <label>日志主机<select v-model="historyHost" @change="history">
         <option value="">全部主机</option>
         <option v-for="host in nodes" :key="host.id" :value="host.local ? 'local' : host.id">{{ host.hostname }}</option>
       </select></label>
-      <label class="failure-filter"><input v-model="failuresOnly" type="checkbox" :disabled="busy || historyBusy" @change="history" />仅看失败</label>
+      <label class="failure-filter"><input v-model="failuresOnly" type="checkbox" @change="history" />仅看失败</label>
     </div>
     <p v-if="historyError" role="alert">{{ historyError }}</p>
     <p v-else-if="!enabled">审计日志未启用，可在 Hub 运行日志中查看诊断结果。</p>
