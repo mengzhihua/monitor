@@ -627,6 +627,45 @@ test('a pending log read allows diagnostics and a newer history filter to finish
   await expect(panel.getByRole('alert')).toHaveCount(0)
 })
 
+test('diagnostic history keeps the current list through temporary errors and replaces it on retry', async ({ page }) => {
+  await page.goto('/?view=files&token=browser-admin-token')
+  await page.getByRole('region', { name: '桌面快捷方式' }).getByRole('button', { name: '文件诊断' }).click()
+  const panel = page.getByRole('region', { name: '文件诊断' })
+  const refresh = panel.getByRole('button', { name: '刷新日志' })
+  const first = panel.getByRole('listitem').first()
+  const alert = panel.getByRole('alert')
+  await panel.getByRole('button', { name: '运行诊断' }).click()
+  await expect(panel.getByRole('status')).toContainText('24 字节')
+  await expect(refresh).toBeEnabled()
+  await expect(first).toContainText('连接检查')
+
+  let status = 503
+  await page.route('**/api/v1/files/diagnostic-history*', route => status
+    ? route.fulfill({ status, body: '日志读取失败' })
+    : route.continue())
+  await panel.getByLabel('诊断模式').selectOption('directory')
+  await panel.getByRole('button', { name: '运行诊断' }).click()
+  await expect(alert).toContainText('503')
+  await expect(first).toContainText('连接检查')
+  await expect(alert).toContainText('上次读取')
+  status = 0
+  await refresh.click()
+  await expect(first).toContainText('根目录读取')
+  await expect(alert).toHaveCount(0)
+
+  status = 403
+  await refresh.click()
+  await expect(alert).toContainText('403')
+  await expect(first).toHaveCount(0)
+  status = 0
+  await refresh.click()
+  await expect(first).toContainText('根目录读取')
+  status = 503
+  await panel.getByLabel('仅看失败').check()
+  await expect(alert).toContainText('503')
+  await expect(first).toHaveCount(0)
+})
+
 test('a failed folder opens diagnostics at the same host and path', async ({ page }, info) => {
   const path = 'private-missing-' + info.project.name
   await page.goto('/?view=files&fileNode=local&file=/' + path + '/&token=browser-admin-token')

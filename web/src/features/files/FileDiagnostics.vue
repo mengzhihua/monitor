@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { send } from '../../api/transport'
+import { auth } from '../../api/auth'
+import { ApiError, send } from '../../api/transport'
 import type { NodeInfo } from '../../api/hub/types'
 
 const props = defineProps<{ nodes: NodeInfo[]; location?: { nodeID: string; path: string } }>()
@@ -25,7 +26,16 @@ const enabled = ref(true)
 const entries = ref<Entry[]>([])
 const controller = new AbortController()
 let historyRequest: AbortController | undefined
+let historyURL = ''
+const unsubscribe = auth.onChange(() => {
+  historyRequest?.abort()
+  historyBusy.value = false
+  historyError.value = ''
+  entries.value = []
+  enabled.value = true
+})
 onBeforeUnmount(() => {
+  unsubscribe()
   controller.abort()
   historyRequest?.abort()
 })
@@ -37,22 +47,28 @@ function detail(entry: Entry) {
   return key && key in modes ? modes[key as keyof typeof modes] + ' · ' + note : '诊断请求'
 }
 async function history() {
+  const token = auth.token
   historyRequest?.abort()
   const request = new AbortController()
   historyRequest = request
   historyBusy.value = true
   historyError.value = ''
-  entries.value = []
   const query = new URLSearchParams()
   if (historyHost.value) query.set('target', historyHost.value)
   if (failuresOnly.value) query.set('failed', '1')
   const url = '/api/v1/files/diagnostic-history' + (query.size ? '?' + query : '')
+  if (historyURL !== url) entries.value = []
+  historyURL = url
   try {
     const data = await send<{ enabled: boolean; entries: Entry[] | null }>('POST', url, {}, request.signal)
-    if (request.signal.aborted) return
-    entries.value = data.entries ?? []
+    if (request.signal.aborted || token !== auth.token) return
+    entries.value = data.enabled ? data.entries ?? [] : []
     enabled.value = data.enabled
-  } catch (e) { if (!request.signal.aborted) historyError.value = (e as Error).message }
+  } catch (e) {
+    if (request.signal.aborted || token !== auth.token) return
+    if (!(e instanceof ApiError) || (e.status !== 0 && e.status < 500)) entries.value = []
+    historyError.value = (e as Error).message
+  }
   finally { if (!request.signal.aborted) historyBusy.value = false }
 }
 async function run() {
@@ -95,10 +111,10 @@ onMounted(history)
       </select></label>
       <label class="failure-filter"><input v-model="failuresOnly" type="checkbox" @change="history" />仅看失败</label>
     </div>
-    <p v-if="historyError" role="alert">{{ historyError }}</p>
+    <p v-if="historyError" role="alert">日志刷新失败。{{ entries.length ? '下方显示上次读取的记录。' : '' }}{{ historyError }}</p>
     <p v-else-if="!enabled">审计日志未启用，可在 Hub 运行日志中查看诊断结果。</p>
     <p v-else-if="!entries.length">{{ historyBusy ? '读取中…' : historyHost || failuresOnly ? '没有符合筛选条件的诊断记录' : '暂无诊断记录' }}</p>
-    <ol v-else>
+    <ol v-if="entries.length" :aria-busy="historyBusy">
       <li v-for="(entry, i) in entries" :key="i">
         <strong>{{ entry.status === 200 ? '通过' : '失败' }} · {{ label(entry.target) }}</strong>
         <span>{{ detail(entry) }}</span>
