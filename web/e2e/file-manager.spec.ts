@@ -666,6 +666,49 @@ test('diagnostic history keeps the current list through temporary errors and rep
   await expect(first).toHaveCount(0)
 })
 
+test('changing accounts clears diagnostic history and ignores an earlier account response', async ({ page }) => {
+  await page.goto('/?view=files&token=browser-admin-token')
+  await page.getByRole('region', { name: '桌面快捷方式' }).getByRole('button', { name: '文件诊断' }).click()
+  const panel = page.getByRole('region', { name: '文件诊断' })
+  const run = panel.getByRole('button', { name: '运行诊断' })
+  await run.click()
+  await expect(panel.getByRole('listitem').first()).toContainText('连接检查')
+  await expect(panel.getByRole('status')).toContainText('24 字节')
+
+  let release!: () => void
+  const hold = new Promise<void>(resolve => { release = resolve })
+  const endpoint = '**/api/v1/files/diagnose?*'
+  let pending = false
+  await page.route(endpoint, async route => {
+    if (pending) return route.continue()
+    const response = await route.fetch()
+    pending = true
+    await hold
+    await route.fulfill({ response })
+  })
+  try {
+    await run.click()
+    await expect.poll(() => pending).toBe(true)
+    await page.evaluate(() => {
+      const frame = document.createElement('iframe')
+      frame.hidden = true
+      document.body.appendChild(frame)
+      frame.contentWindow!.sessionStorage.setItem('monitor.token', 'browser-admin-b-token')
+    })
+    await expect(panel.getByRole('listitem')).toHaveCount(0)
+    await expect(run).toBeEnabled()
+    const read = page.waitForRequest(req => req.url().includes('/files/diagnostic-history') &&
+      req.headers().authorization === 'Bearer browser-admin-b-token')
+    await panel.getByRole('button', { name: '刷新日志' }).click()
+    await read
+  } finally {
+    release()
+    await page.unrouteAll({ behavior: 'wait' })
+  }
+  await expect(panel.getByRole('status')).toHaveCount(0)
+  await expect(run).toBeEnabled()
+})
+
 test('a failed folder opens diagnostics at the same host and path', async ({ page }, info) => {
   const path = 'private-missing-' + info.project.name
   await page.goto('/?view=files&fileNode=local&file=/' + path + '/&token=browser-admin-token')

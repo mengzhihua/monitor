@@ -24,10 +24,13 @@ const failuresOnly = ref(false)
 const historyError = ref('')
 const enabled = ref(true)
 const entries = ref<Entry[]>([])
-const controller = new AbortController()
+let diagnosticRequest: AbortController | undefined
 let historyRequest: AbortController | undefined
 let historyURL = ''
 const unsubscribe = auth.onChange(() => {
+  diagnosticRequest?.abort()
+  busy.value = false
+  result.value = ''
   historyRequest?.abort()
   historyBusy.value = false
   historyError.value = ''
@@ -36,7 +39,7 @@ const unsubscribe = auth.onChange(() => {
 })
 onBeforeUnmount(() => {
   unsubscribe()
-  controller.abort()
+  diagnosticRequest?.abort()
   historyRequest?.abort()
 })
 function label(id?: string) {
@@ -72,19 +75,25 @@ async function history() {
   finally { if (!request.signal.aborted) historyBusy.value = false }
 }
 async function run() {
+  const token = auth.token
   if (!selected.value || busy.value) return
+  const request = new AbortController()
+  diagnosticRequest = request
   busy.value = true
   const title = selected.value.hostname + ' · ' + modes[mode.value]
   result.value = ''
   try {
     const data = await send<{ result: string; duration_ms: number }>('POST',
       '/api/v1/files/diagnose?node=' + encodeURIComponent(selected.value.local ? '' : node.value),
-      mode.value === 'path' ? { mode: 'path', path: path.value } : { mode: mode.value }, controller.signal)
+      mode.value === 'path' ? { mode: 'path', path: path.value } : { mode: mode.value }, request.signal)
+    if (request.signal.aborted || token !== auth.token) return
     result.value = title + ' · ' + data.result + '（' + data.duration_ms + ' ms）'
-  } catch (e) { if (!controller.signal.aborted) result.value = title + ' · ' + (e as Error).message }
+  } catch (e) { if (!request.signal.aborted && token === auth.token) result.value = title + ' · ' + (e as Error).message }
   finally {
-    busy.value = false
-    if (!controller.signal.aborted) void history()
+    if (!request.signal.aborted) {
+      busy.value = false
+      void history()
+    }
   }
 }
 onMounted(history)
