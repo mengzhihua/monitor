@@ -19,6 +19,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   navigate: [node: NodeInfo | null, path: string[]]
+  closeFiles: []
   unpin: [item: DesktopShortcut]
   refresh: []
   exit: []
@@ -76,7 +77,7 @@ function openLocation(node: NodeInfo | null, path: string[] = []) {
   activate('files')
 }
 function closeWindow() {
-  if (active.value === 'files') emit('navigate', null, [])
+  if (active.value === 'files') emit('closeFiles')
   if (active.value === 'diagnostics') diagnosticLocation.value = undefined
   running.value = running.value.filter((id) => id !== active.value)
   activate('desktop')

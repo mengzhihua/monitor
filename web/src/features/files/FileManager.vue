@@ -273,7 +273,17 @@ function pushLocation(next: Place) {
   index.value++
 }
 function go(node: NodeInfo | null, path: string[] = []) {
+  if (node?.id === place.value.node?.id && path.join('/') === place.value.path.join('/')) {
+    // Choosing My Computer explicitly cancels a share that's still resolving its host.
+    if (!node && pendingShare) readLocation()
+    else syncLocation()
+    return
+  }
   pushLocation(newPlace(node, path))
+  readLocation()
+}
+function closeFiles() {
+  pushLocation(newPlace(null, []))
   readLocation()
 }
 function syncLocation() {
@@ -747,7 +757,7 @@ onBeforeUnmount(() => {
   <Teleport to="body"
     ><dialog ref="windowDialog" class="explorer" @cancel.prevent="$emit('close')" aria-label="文件管理">
       <FileDesktop ref="desktop" :nodes="nodes" :recent="recentHosts" :shortcuts="shortcuts" :shortcut-error="shortcutError" @unpin="setPinned($event, false)" :busy="busy" :inventory-error="inventoryError" :loading="loadingNodes"
-        @refresh="loadNodes" @navigate="go" @exit="$emit('close')">
+        @refresh="loadNodes" @navigate="go" @close-files="closeFiles" @exit="$emit('close')">
       <aside class="rail">
         <h1><AppIcon name="files" :size="23" /> 文件管理</h1>
         <p class="group">位置</p>

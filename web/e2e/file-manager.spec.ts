@@ -34,7 +34,14 @@ test('registered host workspace opens from monitoring and handles real files', a
   await page.getByRole('button', {name:'最小化窗口'}).click()
   await shortcuts.getByRole('button', {name:'我的电脑'}).click()
   await expect(page.getByRole('heading', { name: '我的电脑' })).toBeVisible()
-  await page.locator('.item.host').filter({ hasText: 'browser-test' }).click()
+  const host = page.locator('.item.host').filter({ hasText: 'browser-test' })
+  const search = page.getByRole('textbox', { name: '搜索' })
+  await search.fill('没有这台主机')
+  await expect(host).toHaveCount(0)
+  await page.getByRole('button', { name: '关闭窗口' }).click()
+  await shortcuts.getByRole('button', { name: '我的电脑' }).click()
+  await expect(search).toHaveValue('')
+  await host.click()
   await page.getByRole('button', { name: '新建文件夹' }).click()
   const directory = info.project.name + '-files'
   await page.getByRole('textbox', { name: '名称' }).fill(directory)
@@ -421,15 +428,19 @@ test('directory history restores filters and clamps the page against the latest 
   const folders = Array.from({ length: 102 }, (_, i) => ({
     name: '目录-' + (i + 1), kind: 'folder', size: 0, modified: 0,
   }))
+  const parent = '父目录'
+  const reads: string[] = []
   let failNext = false
   await page.route('**/api/v1/files/list?*', route => {
+    const path = route.request().postDataJSON().path
+    reads.push(path)
     if (failNext) {
       failNext = false
       return route.fulfill({ status: 503, body: '暂时无法读取' })
     }
-    return route.fulfill({ json: route.request().postDataJSON().path === '.' ? folders : [] })
+    return route.fulfill({ json: path === parent ? folders : [] })
   })
-  await page.goto('/?view=files&fileNode=local&file=/&token=browser-admin-token')
+  await page.goto('/?' + new URLSearchParams({ view: 'files', fileNode: 'local', file: parent + '/', token: 'browser-admin-token' }))
   const button = (name: string) => page.getByRole('button', { name, exact: true })
   const search = page.getByRole('textbox', { name: '搜索' })
   const last = page.locator('.pane .item').filter({ hasText: '目录-102' })
@@ -446,8 +457,18 @@ test('directory history restores filters and clamps the page against the latest 
   await expect(button('文件夹')).toHaveAttribute('aria-pressed', 'true')
   await expect(last).toBeVisible()
   await expect(last).toHaveAttribute('aria-pressed', 'false')
+  await last.click()
+  const before = reads.length
+  const crumbs = page.getByRole('navigation', { name: '文件路径' })
+  await crumbs.getByRole('button', { name: parent, exact: true }).click()
+  await expect(search).toHaveValue('目录')
+  await expect(button('文件夹')).toHaveAttribute('aria-pressed', 'true')
+  await expect(last).toHaveAttribute('aria-pressed', 'true')
+  await expect(button('前进')).toBeEnabled()
   await button('前进').click()
   await expect(search).toHaveValue('子目录')
+  await expect(button('上传')).toBeEnabled()
+  expect(reads.slice(before)).toEqual([parent + '/目录-102'])
   await button('上级').click()
   await expect(last).toBeVisible()
   failNext = true
@@ -458,6 +479,10 @@ test('directory history restores filters and clamps the page against the latest 
   await button('刷新').click()
   await expect(page.locator('.pane .item')).toHaveText(/目录-1/)
   await expect(button('上一页')).toHaveCount(0)
+  await crumbs.getByRole('button', { name: 'browser-test', exact: true }).click()
+  await expect(page.getByRole('textbox', { name: '地址' })).toHaveValue('/')
+  await expect(page.locator('.pane .empty')).toContainText('此文件夹为空')
+  expect(reads.at(-1)).toBe('.')
 })
 
 test('paginated file selection keeps its range anchor and deletes only confirmed matches', async ({ page, request, baseURL }, info) => {
