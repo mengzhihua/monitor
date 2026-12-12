@@ -13,8 +13,17 @@ const props = defineProps<{ account: string }>()
 const { shortcuts, save } = useDesktopShortcuts(() => props.account)
 defineEmits<{ close: [] }>()
 type Entry = { name: string; kind: 'folder' | 'file' | 'other'; size: number; modified: number }
-type Place = { node: NodeInfo | null; path: string[] }
-const places = ref<Place[]>([{ node: null, path: [] }])
+type Place = {
+  node: NodeInfo | null
+  path: string[]
+  filter: string
+  typeFilter: 'all' | 'folder' | 'image' | 'doc' | 'archive'
+  page: number
+}
+function newPlace(node: NodeInfo | null, path: string[]): Place {
+  return { node, path, filter: '', typeFilter: 'all', page: 1 }
+}
+const places = ref<Place[]>([newPlace(null, [])])
 const index = ref(0)
 const place = computed(() => places.value[index.value]!)
 // A failed request keeps its share target until it opens or the user navigates elsewhere.
@@ -57,8 +66,6 @@ const files = ref<Entry[]>([])
 const picked = ref(new Set<string>())
 let rangeAnchor = ''
 const deleteTargets = ref<string[]>([])
-const filter = ref('')
-const typeFilter = ref<'all' | 'folder' | 'image' | 'doc' | 'archive'>('all')
 const layout = ref<'grid' | 'list'>(
   sessionStorage.getItem('monitor.files.layout') === 'list' ? 'list' : 'grid',
 )
@@ -103,7 +110,6 @@ const sortDesc = ref(false)
 const address = ref('')
 const menu = ref<{ x: number; y: number; name: string } | null>(null)
 const dropping = ref(false)
-const page = ref(1)
 const progress = ref('')
 const uploading = ref(false)
 const downloadRequest = shallowRef<AbortController>()
@@ -111,7 +117,7 @@ const stopping = ref(false)
 let controller = new AbortController()
 let epoch = 0
 const status = (n: NodeInfo) => (n.status === 'live' ? '在线' : n.status === 'stale' ? '数据过期' : '离线')
-const matches = (name: string) => name.toLocaleLowerCase().includes(filter.value.toLocaleLowerCase())
+const matches = (name: string) => name.toLocaleLowerCase().includes(place.value.filter.toLocaleLowerCase())
 const hosts = computed(() => nodes.value.filter((n) => matches(n.hostname)))
 const extensions = {
   image: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp'],
@@ -119,7 +125,7 @@ const extensions = {
   archive: ['zip', 'tar', 'gz', 'tgz', '7z', 'rar'],
 }
 function matchesType(entry: Entry) {
-  const type = typeFilter.value
+  const type = place.value.typeFilter
   if (type === 'all') return true
   if (type === 'folder') return entry.kind === 'folder'
   const dot = entry.name.lastIndexOf('.')
@@ -150,7 +156,7 @@ const selectedBytes = computed(() => selection.value.reduce((sum, f) => sum + (f
 const kindLabel = (f: Entry) =>
   f.kind === 'folder' ? '文件夹' : f.kind === 'other' ? '其他' : f.name.includes('.') ? f.name.split('.').pop()!.toUpperCase() : '文件'
 const when = (f: Entry) => (f.modified ? new Date(f.modified * 1000).toLocaleString() : '')
-const pageItems = computed(() => entries.value.slice((page.value - 1) * 100, page.value * 100))
+const pageItems = computed(() => entries.value.slice((place.value.page - 1) * 100, place.value.page * 100))
 const percent = computed(() => {
   const match = progress.value.match(/(\d+)%$/)
   return match ? Number(match[1]) : busy.value ? 100 : 0
@@ -189,7 +195,6 @@ function reset() {
   stopping.value = false
   progress.value = ''
   notice.value = ''
-  page.value = 1
   clearSelection()
   menu.value = null
   error.value = ''
@@ -215,24 +220,25 @@ async function refresh() {
         error.value = '分享的主机离线或当前账号不可见'
         return
       }
-      pushLocation(node, path)
+      pushLocation(newPlace(node, path))
       syncLocation()
     }
     const list = await call<Entry[]>('list', { path: filePath() })
     if (current !== epoch) return
     files.value = list
+    place.value.page = Math.min(place.value.page, Math.max(1, Math.ceil(entries.value.length / 100)))
     rememberDirectory(place.value.node!.id, place.value.path)
     const pick = pendingShare?.pick
     if (pick) {
-      filter.value = ''
-      typeFilter.value = 'all'
+      place.value.filter = ''
+      place.value.typeFilter = 'all'
       const position = entries.value.findIndex(entry => entry.name === pick)
       if (position < 0) {
         error.value = '分享的项目已移动或删除'
         return
       }
       selectOne(pick)
-      page.value = Math.floor(position / 100) + 1
+      place.value.page = Math.floor(position / 100) + 1
     }
     pendingShare = undefined
   } catch (e) {
@@ -241,17 +247,15 @@ async function refresh() {
     if (current === epoch) busy.value = false
   }
 }
-function pushLocation(node: NodeInfo | null, path: string[]) {
-  places.value.splice(index.value + 1, Infinity, { node, path })
+function pushLocation(next: Place) {
+  places.value.splice(index.value + 1, Infinity, next)
   index.value++
 }
 function go(node: NodeInfo | null, path: string[] = []) {
-  pushLocation(node, path)
+  pushLocation(newPlace(node, path))
   readLocation()
 }
 function syncLocation() {
-  filter.value = ''
-  typeFilter.value = 'all'
   address.value = place.value.node ? '/' + place.value.path.join('/') : ''
 }
 function readLocation() {
@@ -261,8 +265,14 @@ function readLocation() {
 }
 function up() {
   if (!place.value.node) return
-  if (place.value.path.length) go(place.value.node, place.value.path.slice(0, -1))
-  else go(null)
+  const parentPath = place.value.path.slice(0, -1)
+  const parentNode = place.value.path.length ? place.value.node : null
+  const previous = places.value[index.value - 1]
+  if (previous && previous.node?.id === parentNode?.id && previous.path.join('/') === parentPath.join('/')) {
+    // Up is a new visit: Back still returns to the child.
+    pushLocation({ ...previous })
+    readLocation()
+  } else go(parentNode, parentPath)
 }
 function jump() {
   if (!place.value.node) return
@@ -382,7 +392,7 @@ function selectRemainingDeletes(paths: string[]) {
   if (!first) return
   picked.value = new Set(remaining.map(entry => entry.name))
   rangeAnchor = first.name
-  page.value = Math.floor(entries.value.indexOf(first) / 100) + 1
+  place.value.page = Math.floor(entries.value.indexOf(first) / 100) + 1
 }
 async function runBatch(action: 'move' | 'copy' | 'delete', paths: string[], saved?: FileClipboard) {
   if (busy.value || !paths.length) return
@@ -763,8 +773,8 @@ onBeforeUnmount(() => {
           <button aria-label="刷新" @click="refresh()"><AppIcon name="refresh" /></button>
           <label
             ><AppIcon name="search" :size="16" /><input
-              v-model="filter"
-              @input="page = 1"
+              v-model="place.filter"
+              @input="place.page = 1"
               :placeholder="place.node ? '搜索当前目录' : '搜索主机'"
               aria-label="搜索"
           /></label>
@@ -809,8 +819,8 @@ onBeforeUnmount(() => {
                 ['archive', '压缩包'],
               ] as const"
               :key="item[0]"
-              :aria-pressed="typeFilter === item[0]"
-              @click="typeFilter = item[0]; page = 1"
+              :aria-pressed="place.typeFilter === item[0]"
+              @click="place.typeFilter = item[0]; place.page = 1"
             >
               {{ item[1] }}
             </button>
@@ -932,7 +942,7 @@ onBeforeUnmount(() => {
               <button v-if="selection.length" :disabled="busy" @click="menu = null; ask('delete')">删除</button>
             </div>
             <p v-if="!busy && !error && !(place.node ? entries : hosts).length" class="empty">
-              {{ filter || typeFilter !== 'all' ? '没有匹配项' : place.node ? '此文件夹为空，可把文件拖到这里上传' : '暂无已注册主机' }}
+              {{ place.filter || place.typeFilter !== 'all' ? '没有匹配项' : place.node ? '此文件夹为空，可把文件拖到这里上传' : '暂无已注册主机' }}
             </p>
           </div>
           <aside v-if="details" class="detail">
@@ -960,9 +970,9 @@ onBeforeUnmount(() => {
             }}<template v-if="selection.length"> · 已选 {{ selection.length }} 项<template v-if="selectedBytes">，{{ bytes(selectedBytes) }}</template></template></span
           >
           <div v-if="place.node && entries.length > 100">
-            <button :disabled="page === 1" @click="page--">上一页</button> {{ page }} /
+            <button :disabled="place.page === 1" @click="place.page--">上一页</button> {{ place.page }} /
             {{ Math.ceil(entries.length / 100) }}
-            <button :disabled="page * 100 >= entries.length" @click="page++">下一页</button>
+            <button :disabled="place.page * 100 >= entries.length" @click="place.page++">下一页</button>
           </div>
           <span v-if="progress" class="meter" role="progressbar" :aria-valuenow="percent" aria-valuemin="0" aria-valuemax="100"
             ><i :style="{ width: percent + '%' }"

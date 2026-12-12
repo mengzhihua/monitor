@@ -375,6 +375,49 @@ test('type filters distinguish directories from files and survive a refresh', as
   await expect(page.locator('.pane .empty')).toContainText('此文件夹为空')
 })
 
+test('directory history restores filters and clamps the page against the latest listing', async ({ page }) => {
+  const folders = Array.from({ length: 102 }, (_, i) => ({
+    name: '目录-' + (i + 1), kind: 'folder', size: 0, modified: 0,
+  }))
+  let failNext = false
+  await page.route('**/api/v1/files/list?*', route => {
+    if (failNext) {
+      failNext = false
+      return route.fulfill({ status: 503, body: '暂时无法读取' })
+    }
+    return route.fulfill({ json: route.request().postDataJSON().path === '.' ? folders : [] })
+  })
+  await page.goto('/?view=files&fileNode=local&file=/&token=browser-admin-token')
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const search = page.getByRole('textbox', { name: '搜索' })
+  const last = page.locator('.pane .item').filter({ hasText: '目录-102' })
+  await expect(page.locator('.pane .item')).toHaveCount(100)
+  await search.fill('目录')
+  await button('文件夹').click()
+  await button('下一页').click()
+  await last.click()
+  await button('打开 目录-102').click()
+  await expect(search).toHaveValue('')
+  await search.fill('子目录')
+  await button('后退').click()
+  await expect(search).toHaveValue('目录')
+  await expect(button('文件夹')).toHaveAttribute('aria-pressed', 'true')
+  await expect(last).toBeVisible()
+  await expect(last).toHaveAttribute('aria-pressed', 'false')
+  await button('前进').click()
+  await expect(search).toHaveValue('子目录')
+  await button('上级').click()
+  await expect(last).toBeVisible()
+  failNext = true
+  await button('刷新').click()
+  await button('重新读取').click()
+  await expect(last).toBeVisible()
+  folders.splice(1)
+  await button('刷新').click()
+  await expect(page.locator('.pane .item')).toHaveText(/目录-1/)
+  await expect(button('上一页')).toHaveCount(0)
+})
+
 test('paginated file selection keeps its range anchor and deletes only confirmed matches', async ({ page, request, baseURL }, info) => {
   const folder = 'pages-' + info.project.name
   const headers = { Authorization: 'Bearer browser-admin-token', Origin: baseURL! }
