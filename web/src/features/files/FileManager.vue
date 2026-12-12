@@ -28,6 +28,7 @@ const index = ref(0)
 const place = computed(() => places.value[index.value]!)
 // A failed request keeps its share target until it opens or the user navigates elsewhere.
 let pendingShare: { nodeID: string; path: string[]; pick: string } | undefined
+let pendingSavedName: string | undefined
 const nodes = ref<NodeInfo[]>([])
 const recent = ref<{ nodeID: string; path: string[] }[]>([])
 const recentHosts = computed(() => recent.value.flatMap(({ nodeID, path }) => {
@@ -234,21 +235,35 @@ async function refresh() {
     files.value = list
     place.value.page = Math.min(place.value.page, Math.max(1, Math.ceil(entries.value.length / 100)))
     rememberDirectory(place.value.node!.id, place.value.path)
-    const pick = pendingShare?.pick
+    const pick = pendingSavedName ?? pendingShare?.pick
     if (pick) {
-      place.value.filter = ''
-      place.value.typeFilter = 'all'
+      if (pendingShare) {
+        place.value.filter = ''
+        place.value.typeFilter = 'all'
+      }
       const position = entries.value.findIndex(entry => entry.name === pick)
-      if (position < 0) {
+      if (position >= 0) {
+        selectOne(pick)
+        place.value.page = Math.floor(position / 100) + 1
+        await nextTick()
+        if (current !== epoch) return
+        windowDialog.value?.querySelector('.pane .item.chosen')?.scrollIntoView({ block: 'nearest' })
+      } else if (pendingSavedName) {
+        notice.value = list.some(entry => entry.name === pick)
+          ? `已保存「${pick}」，当前筛选未显示此项`
+          : `已保存「${pick}」，重新读取的目录中未找到此项`
+      } else {
         error.value = '分享的项目已移动或删除'
         return
       }
-      selectOne(pick)
-      place.value.page = Math.floor(position / 100) + 1
     }
+    pendingSavedName = undefined
     pendingShare = undefined
   } catch (e) {
-    if (current === epoch) error.value = String((e as Error).message)
+    if (current === epoch) {
+      const message = (e as Error).message
+      error.value = pendingSavedName ? `已保存「${pendingSavedName}」，读取目录失败：${message}` : message
+    }
   } finally {
     if (current === epoch) busy.value = false
   }
@@ -265,6 +280,7 @@ function syncLocation() {
   address.value = place.value.node ? '/' + place.value.path.join('/') : ''
 }
 function readLocation() {
+  pendingSavedName = undefined
   pendingShare = undefined
   syncLocation()
   void refresh()
@@ -512,18 +528,23 @@ function ask(action: 'mkdir' | 'rename' | 'delete' | 'mkfile') {
   name.value = action === 'rename' ? selected.value?.name || '' : ''
   dialog.value?.showModal()
 }
-async function act(action: string, args: Record<string, string>, editingName = false) {
+async function act(action: string, args: Record<string, string>, savedName?: string) {
   if (busy.value) return
   const current = epoch
   busy.value = true
   error.value = ''
   try {
     await call(action, args)
-    if (current === epoch) await refresh()
+    if (current !== epoch) return
+    if (savedName) {
+      pendingSavedName = savedName
+      pendingShare = undefined
+    }
+    await refresh()
   } catch (e) {
     if (current === epoch) {
       const message = (e as Error).message
-      if (editingName && dialog.value?.open) {
+      if (savedName && dialog.value?.open) {
         nameError.value = message
         nameInput.value?.focus()
       } else error.value = message
@@ -551,10 +572,10 @@ function submit() {
     return
   }
   if (mode.value === 'mkfile') {
-    void act('upload', { path: filePath(n), data: '' }, true)
+    void act('upload', { path: filePath(n), data: '' }, n)
     return
   }
-  void act(mode.value, { path: filePath(mode.value === 'mkdir' ? n : selected.value!.name), name: n }, true)
+  void act(mode.value, { path: filePath(mode.value === 'mkdir' ? n : selected.value!.name), name: n }, n)
 }
 async function upload(event: Event) {
   const input = event.target as HTMLInputElement
