@@ -105,7 +105,12 @@ const nameError = ref('')
 const nameInput = ref<HTMLInputElement>()
 const preview = ref('')
 const imageURL = ref('')
-const sort = ref('name')
+const sortColumns = [
+  { key: 'name', label: '名称' }, { key: 'size', label: '大小' },
+  { key: 'kind', label: '类型' }, { key: 'time', label: '修改时间' },
+] as const
+type SortKey = typeof sortColumns[number]['key']
+const sort = ref<SortKey>('name')
 const sortDesc = ref(false)
 const address = ref('')
 const menu = ref<{ x: number; y: number; name: string } | null>(null)
@@ -133,28 +138,29 @@ function matchesType(entry: Entry) {
 }
 const isZip = (entry?: Entry | null) => entry?.kind === 'file' && entry.name.toLowerCase().endsWith('.zip')
 const nameOrder = new Intl.Collator('zh-CN', { numeric: true })
+function kindLabel(entry: Entry) {
+  if (entry.kind === 'folder') return '文件夹'
+  if (entry.kind === 'other') return '其他'
+  const dot = entry.name.lastIndexOf('.')
+  return dot >= 0 && dot < entry.name.length - 1 ? entry.name.slice(dot + 1).toUpperCase() : '文件'
+}
 const entries = computed(() =>
-  files.value
-    .filter((f) => matches(f.name) && matchesType(f))
-    .sort(
-      (a, b) =>
-        Number(b.kind === 'folder') - Number(a.kind === 'folder') ||
-        (sort.value === 'size'
-          ? (sortDesc.value ? a.size - b.size : b.size - a.size)
-          : sort.value === 'time'
-            ? (sortDesc.value ? a.modified - b.modified : b.modified - a.modified)
-            : sort.value === 'kind'
-              ? (sortDesc.value ? b.kind.localeCompare(a.kind) : a.kind.localeCompare(b.kind))
-              : 0) ||
-        (sortDesc.value ? nameOrder.compare(b.name, a.name) : nameOrder.compare(a.name, b.name)),
-    ),
+  files.value.filter((f) => matches(f.name) && matchesType(f)).sort((a, b) => {
+    if ((a.kind === 'folder') !== (b.kind === 'folder')) return a.kind === 'folder' ? -1 : 1
+    let difference = 0
+    if (sort.value === 'size') difference = a.size - b.size
+    if (sort.value === 'time') difference = a.modified - b.modified
+    if (sort.value === 'kind') difference = nameOrder.compare(kindLabel(a), kindLabel(b))
+    if (difference) return sortDesc.value ? -difference : difference
+    const byName = nameOrder.compare(a.name, b.name)
+    const numericSort = sort.value === 'size' || sort.value === 'time'
+    return sortDesc.value !== numericSort ? -byName : byName
+  }),
 )
 const selection = computed(() => entries.value.filter((f) => picked.value.has(f.name)))
 const menuEntry = computed(() => entries.value.find((f) => f.name === menu.value?.name) ?? null)
 const selected = computed(() => selection.value[0] ?? null)
 const selectedBytes = computed(() => selection.value.reduce((sum, f) => sum + (f.kind === 'file' ? f.size : 0), 0))
-const kindLabel = (f: Entry) =>
-  f.kind === 'folder' ? '文件夹' : f.kind === 'other' ? '其他' : f.name.includes('.') ? f.name.split('.').pop()!.toUpperCase() : '文件'
 const when = (f: Entry) => (f.modified ? new Date(f.modified * 1000).toLocaleString() : '')
 const pageItems = computed(() => entries.value.slice((place.value.page - 1) * 100, place.value.page * 100))
 const percent = computed(() => {
@@ -356,12 +362,10 @@ function onPaneKey(event: KeyboardEvent) {
     selectPage()
   }
 }
-function order(key: string) {
-  if (sort.value === key) sortDesc.value = !sortDesc.value
-  else {
-    sort.value = key
-    sortDesc.value = false
-  }
+function order(key: SortKey) {
+  sortDesc.value = sort.value === key ? !sortDesc.value : key === 'size' || key === 'time'
+  sort.value = key
+  place.value.page = 1
 }
 function selectPage() {
   for (const item of pageItems.value) picked.value.add(item.name)
@@ -828,11 +832,12 @@ onBeforeUnmount(() => {
           <button v-if="place.node && layout === 'grid'" :aria-pressed="icons === 'large'" @click="iconSize(icons === 'large' ? 'small' : 'large')">
             {{ icons === 'large' ? '大图标' : '小图标' }}
           </button>
-          <select v-if="place.node" v-model="sort" aria-label="排序">
-            <option value="name">按名称</option>
-            <option value="time">按修改时间</option>
-            <option value="size">按大小</option>
+          <select v-if="place.node" :value="sort" aria-label="排序" @change="order(($event.target as HTMLSelectElement).value as SortKey)">
+            <option v-for="column in sortColumns" :key="column.key" :value="column.key">按{{ column.label }}</option>
           </select>
+          <button v-if="place.node" @click="order(sort)" :aria-label="sortDesc ? '切换排序方向，当前降序' : '切换排序方向，当前升序'">
+            {{ sortDesc ? '降序 ↓' : '升序 ↑' }}
+          </button>
           <button
             v-for="v in ['grid', 'list'] as const"
             :key="v"
@@ -870,10 +875,10 @@ onBeforeUnmount(() => {
             </p>
             <div v-if="place.node && layout === 'list'" class="cols" role="row">
               <span />
-              <button type="button" :aria-pressed="sort === 'name'" @click="order('name')">名称</button>
-              <button type="button" :aria-pressed="sort === 'size'" @click="order('size')">大小</button>
-              <button type="button" :aria-pressed="sort === 'kind'" @click="order('kind')">类型</button>
-              <button type="button" :aria-pressed="sort === 'time'" @click="order('time')">修改时间</button>
+              <button v-for="column in sortColumns" :key="column.key" type="button"
+                :aria-pressed="sort === column.key" @click="order(column.key)">
+                {{ column.label }}<span v-if="sort === column.key" :aria-label="sortDesc ? '降序' : '升序'">{{ sortDesc ? ' ↓' : ' ↑' }}</span>
+              </button>
             </div>
             <div :class="['items', layout, icons, { sheet: place.node && layout === 'list' }]">
               <button

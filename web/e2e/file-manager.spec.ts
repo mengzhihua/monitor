@@ -375,6 +375,48 @@ test('type filters distinguish directories from files and survive a refresh', as
   await expect(page.locator('.pane .empty')).toContainText('此文件夹为空')
 })
 
+test('type sorting agrees across views and changing sort starts on the first page', async ({ page, isMobile }) => {
+  const files = [
+    { name: 'Z-folder', kind: 'folder', size: 0, modified: 0 },
+    { name: 'A10.txt', kind: 'file', size: 30, modified: 4 },
+    { name: 'A2.TXT', kind: 'file', size: 10, modified: 6 },
+    { name: 'B.pdf', kind: 'file', size: 20, modified: 5 },
+    ...Array.from({ length: 98 }, (_, i) => ({ name: 'Z' + i + '.zip', kind: 'file', size: 1, modified: 1 })),
+  ]
+  await page.route('**/api/v1/files/list?*', route => route.fulfill({ json: files }))
+  await page.goto('/?view=files&fileNode=local&file=/&token=browser-admin-token')
+  const sort = page.getByRole('combobox', { name: '排序' })
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const names = page.locator('.pane .item .namecell > span:last-child')
+  await button('下一页').click()
+  await button('列表视图').click()
+  const typeHeader = page.locator('.cols').getByRole('button', { name: /^类型/ })
+  if (isMobile) await sort.selectOption('kind')
+  else await typeHeader.click()
+  await expect(sort).toHaveValue('kind')
+  await expect(button('上一页')).toBeDisabled()
+  await expect(names.nth(0)).toHaveText('Z-folder')
+  await expect(names.nth(1)).toHaveText('B.pdf')
+  await expect(names.nth(2)).toHaveText('A2.TXT')
+  await expect(names.nth(3)).toHaveText('A10.txt')
+  const direction = page.getByRole('button', { name: /^切换排序方向/ })
+  await direction.click()
+  await button('图标视图').click()
+  await expect(direction).toContainText('降序')
+  await expect(names.nth(0)).toHaveText('Z-folder')
+  await expect(names.nth(1)).toHaveText('Z97.zip')
+  await sort.selectOption('size')
+  await expect(names.nth(1)).toHaveText('A10.txt')
+  await direction.click()
+  await expect(names.nth(1)).toHaveText('Z97.zip')
+  await sort.selectOption('time')
+  await expect(direction).toContainText('降序')
+  await expect(names.nth(1)).toHaveText('A2.TXT')
+  await sort.selectOption('kind')
+  await expect(direction).toContainText('升序')
+  await expect(names.nth(1)).toHaveText('B.pdf')
+})
+
 test('directory history restores filters and clamps the page against the latest listing', async ({ page }) => {
   const folders = Array.from({ length: 102 }, (_, i) => ({
     name: '目录-' + (i + 1), kind: 'folder', size: 0, modified: 0,
