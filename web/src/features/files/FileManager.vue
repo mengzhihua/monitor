@@ -5,7 +5,8 @@ import { chunkSize, maxTransfer, uploadHostFile } from './upload'
 import AppIcon from '../../components/AppIcon.vue'
 import { hubApi } from '../../api/hub/client'
 import type { NodeInfo } from '../../api/hub/types'
-import { send } from '../../api/transport'
+import { auth } from '../../api/auth'
+import { ApiError, send } from '../../api/transport'
 
 import { shortcutKey, useDesktopShortcuts, type DesktopShortcut } from './desktopShortcuts'
 
@@ -81,7 +82,7 @@ type FileClipboard = {
   pasting: boolean
 }
 const clip = ref<FileClipboard | null>(null)
-const clipboardLifetime = new AbortController()
+let clipboardLifetime = new AbortController()
 const clipboardHint = computed(() => {
   const source = clip.value
   if (!source) return ''
@@ -100,7 +101,11 @@ const busy = ref(false)
 const uploader = ref<HTMLInputElement>()
 const dialog = ref<HTMLDialogElement>()
 const windowDialog = ref<HTMLDialogElement>()
-const mode = ref<'mkdir' | 'mkfile' | 'rename' | 'delete' | 'preview' | 'share'>('mkdir')
+const dialogTitles = {
+  mkdir: '新建文件夹', mkfile: '新建文件', rename: '重命名', uploadAs: '换名上传',
+  delete: '删除项目', share: '分享',
+}
+const mode = ref<keyof typeof dialogTitles | 'preview'>('mkdir')
 const name = ref('')
 const nameError = ref('')
 const nameInput = ref<HTMLInputElement>()
@@ -118,6 +123,17 @@ const menu = ref<{ x: number; y: number; name: string } | null>(null)
 const dropping = ref(false)
 const progress = ref('')
 const uploading = ref(false)
+type PausedUpload = {
+  remaining: File[]
+  total: number
+  skipped: number
+  reason: string
+}
+const pausedUpload = shallowRef<PausedUpload>()
+const uploadConflict = computed(() => {
+  const current = pausedUpload.value?.remaining[0]
+  return current && files.value.some(entry => entry.name === current.name)
+})
 const downloadRequest = shallowRef<AbortController>()
 const stopping = ref(false)
 let controller = new AbortController()
@@ -183,14 +199,36 @@ function setPinned(item: DesktopShortcut, pin: boolean) {
 function filePath(child?: string) {
   return [...place.value.path, ...(child ? [child] : [])].join('/') || '.'
 }
-function call<T>(action: string, args: Record<string, string>, signal = controller.signal) {
+function disconnected(reason: unknown) {
+  return reason instanceof ApiError && (reason.detail === 'node is offline' || reason.detail === 'agent disconnected')
+}
+function fileMessage(reason: unknown) {
+  if (disconnected(reason)) return '操作时主机离线，请在连接恢复后重试。'
+  if (reason instanceof ApiError && reason.status) {
+    if (reason.detail === 'context deadline exceeded') return '等待主机响应超时，请检查主机连接。'
+    return `${reason.detail || '文件操作失败'}（HTTP ${reason.status}）`
+  }
+  return reason instanceof Error ? reason.message : '文件操作失败'
+}
+async function call<T>(action: string, args: Record<string, string>, signal = controller.signal) {
   const node = place.value.node!
-  return send<T>(
-    'POST',
-    '/api/v1/files/' + action + '?node=' + encodeURIComponent(node.local ? '' : node.id),
-    args,
-    signal,
-  )
+  try {
+    const result = await send<T>(
+      'POST',
+      '/api/v1/files/' + action + '?node=' + encodeURIComponent(node.local ? '' : node.id),
+      args,
+      signal,
+    )
+    // A retry can reach a reconnected Agent before the next inventory poll.
+    if (action === 'list' && !node.local && !signal.aborted &&
+      (loadingNodes.value || inventoryError.value || nodes.value.find(n => n.id === node.id)?.status === 'offline')) {
+      void loadNodes()
+    }
+    return result
+  } catch (reason) {
+    if (!node.local && !signal.aborted && disconnected(reason)) void loadNodes()
+    throw reason
+  }
 }
 function reset() {
   epoch++
@@ -261,7 +299,7 @@ async function refresh() {
     pendingShare = undefined
   } catch (e) {
     if (current === epoch) {
-      const message = (e as Error).message
+      const message = fileMessage(e)
       error.value = pendingSavedName ? `已保存「${pendingSavedName}」，读取目录失败：${message}` : message
     }
   } finally {
@@ -290,6 +328,7 @@ function syncLocation() {
   address.value = place.value.node ? '/' + place.value.path.join('/') : ''
 }
 function readLocation() {
+  pausedUpload.value = undefined
   pendingSavedName = undefined
   pendingShare = undefined
   syncLocation()
@@ -443,7 +482,7 @@ async function runBatch(action: 'move' | 'copy' | 'delete', paths: string[], sav
       await call(action, action === 'delete' ? { path } : { path, dest }, signal)
     }
   } catch (e) {
-    failure = `已完成 ${completed}/${paths.length} 项。「${paths[completed]}」：${(e as Error).message}`
+    failure = `已完成 ${completed}/${paths.length} 项。「${paths[completed]}」：${fileMessage(e)}`
   } finally {
     if (saved) saved.pasting = false
     if (saved && clip.value === saved && completed > 0) {
@@ -504,16 +543,18 @@ function iconSize(value: 'large' | 'small') {
 }
 async function copyPath(name?: string) {
   menu.value = null
+  const current = epoch
   const text = name ? '/' + filePath(name).replace(/^\.\//, '') : '/' + place.value.path.join('/')
   const shown = text === '/' ? '/' : text.replace(/\/+$/, '') || '/'
   try {
     await navigator.clipboard.writeText(shown)
-    notice.value = '已复制路径'
+    if (current === epoch) notice.value = '已复制路径'
   } catch {
-    notice.value = shown
+    if (current === epoch) notice.value = shown
   }
+  const message = notice.value
   window.setTimeout(() => {
-    notice.value = ''
+    if (current === epoch && notice.value === message) notice.value = ''
   }, 2000)
 }
 function step(delta: number) {
@@ -530,13 +571,21 @@ function open(f: Entry) {
   if (f.kind === 'folder') go(place.value.node, [...place.value.path, f.name])
   else if (f.kind === 'file') void read(f, true)
 }
-function ask(action: 'mkdir' | 'rename' | 'delete' | 'mkfile') {
+function ask(action: 'mkdir' | 'rename' | 'delete' | 'mkfile' | 'uploadAs') {
   if (busy.value) return
   nameError.value = ''
   if (action === 'delete') deleteTargets.value = selection.value.map(item => item.name)
   mode.value = action
-  name.value = action === 'rename' ? selected.value?.name || '' : ''
+  name.value = ''
+  if (action === 'rename') name.value = selected.value?.name || ''
+  if (action === 'uploadAs') name.value = pausedUpload.value?.remaining[0]?.name || ''
   dialog.value?.showModal()
+  if (action === 'uploadAs') {
+    void nextTick(() => {
+      const dot = name.value.lastIndexOf('.')
+      nameInput.value?.setSelectionRange(0, dot > 0 ? dot : name.value.length)
+    })
+  }
 }
 async function act(action: string, args: Record<string, string>, savedName?: string) {
   if (busy.value) return
@@ -553,7 +602,7 @@ async function act(action: string, args: Record<string, string>, savedName?: str
     await refresh()
   } catch (e) {
     if (current === epoch) {
-      const message = (e as Error).message
+      const message = fileMessage(e)
       if (savedName && dialog.value?.open) {
         nameError.value = message
         nameInput.value?.focus()
@@ -577,6 +626,16 @@ function submit() {
     return
   }
   nameError.value = ''
+  if (mode.value === 'uploadAs') {
+    if (files.value.some(entry => entry.name === n)) {
+      nameError.value = '当前目录已有同名项目，请换一个名称'
+      nameInput.value?.focus()
+      return
+    }
+    dialog.value?.close()
+    continueUpload('rename', n)
+    return
+  }
   if (mode.value === 'rename' && n === selected.value?.name) {
     dialog.value?.close()
     return
@@ -602,7 +661,24 @@ function stopUpload() {
   progress.value = '正在停止上传…'
   controller.abort()
 }
-async function uploadFiles(list: File[]) {
+function continueUpload(action: 'retry' | 'skip' | 'rename', targetName?: string) {
+  // Read session storage before using a queue that belongs to the previous login.
+  void auth.token
+  const batch = pausedUpload.value
+  if (!batch || busy.value) return
+  const remaining = batch.remaining.slice()
+  if (action === 'skip') remaining.shift()
+  if (action === 'rename' && targetName) {
+    const original = remaining[0]!
+    remaining[0] = new File([original], targetName, { type: original.type, lastModified: original.lastModified })
+  }
+  void uploadFiles(remaining, batch.total, batch.skipped + Number(action === 'skip'))
+}
+function uploadSummary(total: number, remaining: number, skipped: number) {
+  const completed = total - remaining - skipped
+  return `已上传 ${completed}/${total}` + (skipped ? `，已跳过 ${skipped}` : '')
+}
+async function uploadFiles(list: File[], total = list.length, skipped = 0) {
   if (!place.value.node || !list.length) return
   if (busy.value) {
     error.value = '请等待当前操作完成后再上传'
@@ -611,30 +687,40 @@ async function uploadFiles(list: File[]) {
   const current = epoch
   const { signal } = controller
   const node = place.value.node.local ? '' : place.value.node.id
-  let failure = ''
+  pausedUpload.value = undefined
   busy.value = true
   uploading.value = true
   error.value = ''
+  notice.value = ''
+  let completed = 0
+  let reason = ''
   try {
-    for (const f of list) {
+    for (const file of list) {
       if (signal.aborted) break
-      progress.value = '准备上传 ' + f.name
-      try {
-        await uploadHostFile(node, filePath(f.name), f, signal, percent => {
-          progress.value = '正在上传 ' + f.name + ' ' + percent + '%'
-        })
-      } catch (reason) {
-        if (reason !== signal.reason) failure = f.name + '：' + (reason as Error).message
-        break
-      }
+      const ordinal = total - list.length + completed + 1
+      const label = `正在上传 ${ordinal}/${total} · ${file.name} `
+      progress.value = label + '0%'
+      await uploadHostFile(node, filePath(file.name), file, signal, percent => {
+        progress.value = label + percent + '%'
+      })
+      // A stop may arrive while the host is acknowledging an already saved file.
+      completed++
     }
-  } finally {
-    if (epoch === current) {
-      const refreshRequest = refresh()
-      const refreshEpoch = epoch
-      await refreshRequest
-      if (failure && epoch === refreshEpoch) error.value = failure
-    }
+  } catch (e) {
+    if (e !== signal.reason) reason = fileMessage(e)
+  }
+  if (current !== epoch) return
+  if (completed < list.length) {
+    pausedUpload.value = { remaining: list.slice(completed), total, skipped, reason }
+  } else if (total === 1) {
+    pendingSavedName = list[0]!.name
+    pendingShare = undefined
+  }
+  const listing = refresh()
+  const refreshEpoch = epoch
+  await listing
+  if (epoch === refreshEpoch && total > 1 && completed === list.length) {
+    notice.value = uploadSummary(total, 0, skipped)
   }
 }
 function stopDownload() {
@@ -720,7 +806,7 @@ async function read(f: Entry, show: boolean) {
     mode.value = 'preview'
     dialog.value?.showModal()
   } catch (e) {
-    if (current === epoch && !signal.aborted) error.value = (e as Error).message
+    if (current === epoch && !signal.aborted) error.value = fileMessage(e)
   } finally {
     if (current === epoch) {
       downloadRequest.value = undefined
@@ -729,6 +815,16 @@ async function read(f: Entry, show: boolean) {
     }
   }
 }
+const unsubscribe = auth.onChange(() => {
+  clipboardLifetime.abort()
+  clipboardLifetime = new AbortController()
+  clip.value = null
+  recent.value = []
+  nodes.value = []
+  places.value = [newPlace(null, [])]
+  index.value = 0
+  readLocation()
+})
 onMounted(() => {
   windowDialog.value?.showModal()
   const params = new URL(location.href).searchParams
@@ -743,6 +839,7 @@ onMounted(() => {
   inventoryTimer = window.setInterval(() => { if (!document.hidden && !loadingNodes.value) void loadNodes() }, 30000)
 })
 onBeforeUnmount(() => {
+  unsubscribe()
   clearInterval(inventoryTimer)
   inventoryRequest?.abort()
   clipboardLifetime.abort()
@@ -805,7 +902,7 @@ onBeforeUnmount(() => {
               @keydown.enter.prevent="jump"
             />
           </nav>
-          <button aria-label="刷新" @click="refresh()"><AppIcon name="refresh" /></button>
+          <button aria-label="刷新" :disabled="uploading || !!downloadRequest" @click="refresh()"><AppIcon name="refresh" /></button>
           <label
             ><AppIcon name="search" :size="16" /><input
               v-model="place.filter"
@@ -882,6 +979,25 @@ onBeforeUnmount(() => {
             <AppIcon name="info" />
           </button>
         </div>
+        <div v-if="progress" class="transfer-progress" role="status">
+          <span :title="progress">{{ progress }}</span>
+          <button v-if="uploading" :disabled="stopping" @click="stopUpload">停止上传</button>
+          <button v-if="downloadRequest" @click="stopDownload">停止下载</button>
+        </div>
+        <section v-if="pausedUpload && !busy" class="upload-queue" aria-label="上传队列">
+          <div role="status">
+            <strong>{{ pausedUpload.reason ? '上传中断' : '上传已停止' }} · {{ uploadSummary(pausedUpload.total, pausedUpload.remaining.length, pausedUpload.skipped) }}</strong>
+            <p>待上传「{{ pausedUpload.remaining[0]!.name }}」</p>
+            <p v-if="uploadConflict">当前目录已有同名项目，请核对内容。</p>
+            <p v-else-if="pausedUpload.reason && pausedUpload.reason !== error">{{ pausedUpload.reason }}</p>
+          </div>
+          <div class="queue-actions">
+            <button v-if="!uploadConflict" class="primary" @click="continueUpload('retry')">{{ pausedUpload.reason ? '重试上传' : '继续上传' }}</button>
+            <button v-if="uploadConflict || pausedUpload.reason" :class="{ primary: uploadConflict }" @click="ask('uploadAs')">换名上传</button>
+            <button v-if="pausedUpload.remaining.length > 1" @click="continueUpload('skip')">跳过并继续</button>
+            <button @click="pausedUpload = undefined">清空队列</button>
+          </div>
+        </section>
         <div class="body">
           <div
             class="pane"
@@ -896,14 +1012,10 @@ onBeforeUnmount(() => {
           >
             <h2>{{ title }}</h2>
             <p v-if="shortcutError" role="alert">{{ shortcutError }}</p>
-            <p v-if="error || (!place.node && inventoryError)" role="alert">{{ error || inventoryError }} <button @click="refresh()">重新读取</button>
+            <p v-if="error || (!place.node && inventoryError)" role="alert">{{ error || inventoryError }} <button :disabled="busy" @click="refresh()">重新读取</button>
               <button v-if="place.node" @click="desktop?.diagnoseLocation(place.node, place.path)">诊断此目录</button>
             </p>
-            <p v-if="busy" role="status">
-              {{ progress || '正在处理…' }}
-              <button v-if="uploading" :disabled="stopping" @click="stopUpload">停止上传</button>
-              <button v-if="downloadRequest" @click="stopDownload">停止下载</button>
-            </p>
+            <p v-if="busy && !progress" role="status">正在处理…</p>
             <div v-if="place.node && layout === 'list'" class="cols" role="row">
               <span />
               <button v-for="column in sortColumns" :key="column.key" type="button"
@@ -1010,7 +1122,7 @@ onBeforeUnmount(() => {
             {{ Math.ceil(entries.length / 100) }}
             <button :disabled="place.page * 100 >= entries.length" @click="place.page++">下一页</button>
           </div>
-          <span v-if="progress" class="meter" role="progressbar" :aria-valuenow="percent" aria-valuemin="0" aria-valuemax="100"
+          <span v-if="progress" class="meter" role="progressbar" :aria-label="progress" :aria-valuenow="percent" aria-valuemin="0" aria-valuemax="100"
             ><i :style="{ width: percent + '%' }"
           /></span>
           <span v-else-if="notice || clipboardHint">{{ notice || clipboardHint }}</span>
@@ -1022,21 +1134,7 @@ onBeforeUnmount(() => {
       </FileDesktop>
       <dialog ref="dialog" class="prompt" @cancel.stop @close="clearPreview">
         <form @submit.prevent="submit">
-          <h3>
-            {{
-              mode === 'preview'
-                ? selected?.name
-                : mode === 'mkdir'
-                  ? '新建文件夹'
-                  : mode === 'mkfile'
-                    ? '新建文件'
-                  : mode === 'share'
-                    ? '分享'
-                  : mode === 'rename'
-                    ? '重命名'
-                    : '删除项目'
-            }}
-          </h3>
+          <h3>{{ mode === 'preview' ? selected?.name : dialogTitles[mode] }}</h3>
           <template v-if="mode === 'preview'"
             ><img v-if="imageURL" :src="imageURL" :alt="selected?.name" />
             <pre v-else>{{ preview }}</pre>

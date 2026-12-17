@@ -1,3 +1,4 @@
+import { auth } from '../../api/auth'
 import { send } from '../../api/transport'
 
 export const chunkSize = 512 * 1024
@@ -15,6 +16,8 @@ function encodeChunk(data: Uint8Array) {
 
 export async function uploadHostFile(node: string, path: string, file: File, signal: AbortSignal, progress: (percent: number) => void) {
   if (file.size > maxTransfer) throw new Error('单个文件上限为 128 MiB')
+  const token = auth.token
+  const endpoint = (action: string) => '/api/v1/files/' + action + '?node=' + encodeURIComponent(node)
   const previous = pending.get(node)
   const task = transfer()
   pending.set(node, task)
@@ -25,7 +28,8 @@ export async function uploadHostFile(node: string, path: string, file: File, sig
   }
 
   function call<T>(action: string, args: Record<string, string> = {}) {
-    return send<T>('POST', '/api/v1/files/' + action + '?node=' + encodeURIComponent(node), { ...args, path })
+    if (auth.token !== token) throw new Error('账号已切换，上传已停止')
+    return send<T>('POST', endpoint(action), { ...args, path })
   }
 
   async function transfer() {
@@ -59,7 +63,9 @@ export async function uploadHostFile(node: string, path: string, file: File, sig
     } catch (error) {
       if (id) {
         try {
-          await call('upload-cancel', { id, receipt })
+          // The staging receipt belongs to the account that started the transfer.
+          // A late start acknowledgement may arrive after a different account signs in.
+          await send('POST', endpoint('upload-cancel'), { path, id, receipt }, undefined, 60_000, token)
         } catch (cleanupError) {
           // A failed finish can already have released the slot. Preserve the
           // original write error unless cleanup itself prevented a requested stop.

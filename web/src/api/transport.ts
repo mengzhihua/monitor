@@ -4,13 +4,17 @@ import { RequestTimeoutError, withDeadline } from './deadline'
 const base = ''
 export class ApiError extends Error {
   status: number
-  constructor(status: number, message: string) { super(message); this.status = status }
+  readonly detail: string
+  constructor(status: number, message: string, detail = message) {
+    super(message)
+    this.status = status
+    this.detail = detail
+  }
 }
 
 /** The deadline encloses fetch, error bodies and success decoding. Never retries writes. */
-async function request<T>(path: string, init: RequestInit, decode: (response: Response) => Promise<T>, timeoutMs: number, includePathInError = true): Promise<T> {
+async function request<T>(path: string, init: RequestInit, decode: (response: Response) => Promise<T>, timeoutMs: number, includePathInError = true, token = auth.token): Promise<T> {
   const headers = new Headers(init.headers)
-  const token = auth.token
   if (token) headers.set('Authorization', `Bearer ${token}`)
   const mutation = !['GET', 'HEAD'].includes(init.method || 'GET')
   try {
@@ -18,7 +22,8 @@ async function request<T>(path: string, init: RequestInit, decode: (response: Re
       const response = await fetch(base + path, { ...init, headers, signal })
       if (!response.ok) {
         const prefix = includePathInError ? `${path}: ` : ''
-        throw new ApiError(response.status, `${prefix}${response.status} ${await response.text()}`)
+        const detail = await response.text()
+        throw new ApiError(response.status, `${prefix}${response.status} ${detail}`, detail.trim())
       }
       return decode(response)
     }, init.signal, timeoutMs)
@@ -37,7 +42,9 @@ export function get<T>(path: string, signal?: AbortSignal, timeoutMs = 30_000): 
   return request(path, { signal }, response => response.json() as Promise<T>, timeoutMs)
 }
 
-export function send<T>(method: string, path: string, body?: unknown, signal?: AbortSignal, timeoutMs = 60_000): Promise<T> {
+export function send<T>(
+  method: string, path: string, body?: unknown, signal?: AbortSignal, timeoutMs = 60_000, token?: string,
+): Promise<T> {
   const headers: Record<string, string> = {}
   const init: RequestInit = { method, headers, signal }
   if (body !== undefined) { headers['Content-Type'] = 'application/json'; init.body = JSON.stringify(body) }
@@ -45,7 +52,7 @@ export function send<T>(method: string, path: string, body?: unknown, signal?: A
     if (response.status === 204) return undefined as T
     const text = await response.text()
     return (text ? JSON.parse(text) : undefined) as T
-  }, timeoutMs)
+  }, timeoutMs, true, token)
 }
 export function post<T>(path: string, body: unknown): Promise<T> { return send<T>('POST', path, body) }
 
