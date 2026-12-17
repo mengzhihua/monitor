@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import FileDesktop from './FileDesktop.vue'
-import { compareHostFile, downloadHostFile, type HostChunk, type HostRead } from './download'
+import { compareHostFile, HostDownload, type HostChunk, type HostRead } from './download'
 import { chunkSize, maxTransfer, uploadHostFile } from './upload'
 import AppIcon from '../../components/AppIcon.vue'
 import { hubApi } from '../../api/hub/client'
 import type { NodeInfo } from '../../api/hub/types'
 import { auth } from '../../api/auth'
 import { send } from '../../api/transport'
-import { disconnected, fileMessage } from './fileErrors'
+import { disconnected, downloadInterruption, fileMessage } from './fileErrors'
 
 import { shortcutKey, useDesktopShortcuts, type DesktopShortcut } from './desktopShortcuts'
 
@@ -98,7 +98,7 @@ const clipboardHint = computed(() => {
 const shareURL = ref('')
 const desktop = ref<InstanceType<typeof FileDesktop>>()
 const details = ref(false)
-const error = ref('')
+const error = shallowRef<string | { file: Entry; reason: string }>('')
 const busy = ref(false)
 const uploader = ref<HTMLInputElement>()
 const dialog = ref<HTMLDialogElement>()
@@ -123,7 +123,7 @@ const sortDesc = ref(false)
 const address = ref('')
 const menu = ref<{ x: number; y: number; name: string } | null>(null)
 const dropping = ref(false)
-const progress = ref('')
+const progress = ref<{ label: string; percent: number }>()
 const uploading = ref(false)
 type PausedUpload = {
   remaining: File[]
@@ -144,6 +144,13 @@ const canCompare = computed(() => {
 })
 type ActiveRead = { controller: AbortController; label: '下载' | '核对' }
 const readRequest = shallowRef<ActiveRead>()
+const pauseReason = new DOMException('Paused', 'AbortError')
+const pausedDownload = shallowRef<{ file: Entry; download: HostDownload; reason: string }>()
+const transferStatus = computed(() => {
+  if (progress.value) return progress.value.percent + '%'
+  if (pausedUpload.value || pausedDownload.value?.reason || typeof error.value !== 'string') return '待处理'
+  return pausedDownload.value ? '已暂停' : ''
+})
 const stopping = ref(false)
 let controller = new AbortController()
 let epoch = 0
@@ -189,10 +196,6 @@ const selected = computed(() => selection.value[0] ?? null)
 const selectedBytes = computed(() => selection.value.reduce((sum, f) => sum + (f.kind === 'file' ? f.size : 0), 0))
 const when = (f: Entry) => (f.modified ? new Date(f.modified * 1000).toLocaleString() : '')
 const pageItems = computed(() => entries.value.slice((place.value.page - 1) * 100, place.value.page * 100))
-const percent = computed(() => {
-  const match = progress.value.match(/(\d+)%$/)
-  return match ? Number(match[1]) : busy.value ? 100 : 0
-})
 const bytes = (n: number) =>
   n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KiB' : (n / 1048576).toFixed(1) + ' MiB'
 const conflictDescription = computed(() => {
@@ -217,6 +220,11 @@ function setPinned(item: DesktopShortcut, pin: boolean) {
 function filePath(child?: string) {
   return [...place.value.path, ...(child ? [child] : [])].join('/') || '.'
 }
+// A retry can reach a reconnected Agent before the next inventory poll.
+function reconcileConnection(node: NodeInfo) {
+  if (!node.local && (loadingNodes.value || inventoryError.value ||
+    nodes.value.find(n => n.id === node.id)?.status === 'offline')) void loadNodes()
+}
 async function call<T>(action: string, args: Record<string, string>, signal = controller.signal) {
   const node = place.value.node!
   try {
@@ -226,11 +234,7 @@ async function call<T>(action: string, args: Record<string, string>, signal = co
       args,
       signal,
     )
-    // A retry can reach a reconnected Agent before the next inventory poll.
-    if (action === 'list' && !node.local && !signal.aborted &&
-      (loadingNodes.value || inventoryError.value || nodes.value.find(n => n.id === node.id)?.status === 'offline')) {
-      void loadNodes()
-    }
+    if (action === 'list' && !signal.aborted) reconcileConnection(node)
     return result
   } catch (reason) {
     if (!node.local && !signal.aborted && disconnected(reason)) void loadNodes()
@@ -246,7 +250,7 @@ function reset() {
   readRequest.value = undefined
   comparison.value = undefined
   stopping.value = false
-  progress.value = ''
+  progress.value = undefined
   notice.value = ''
   clearSelection()
   menu.value = null
@@ -337,6 +341,7 @@ function syncLocation() {
 }
 function readLocation() {
   pausedUpload.value = undefined
+  pausedDownload.value = undefined
   pendingSavedName = undefined
   pendingShare = undefined
   syncLocation()
@@ -666,7 +671,7 @@ async function dropFiles(list: FileList | undefined) {
 }
 function stopUpload() {
   stopping.value = true
-  progress.value = '正在停止上传…'
+  if (progress.value) progress.value.label = '正在停止上传…'
   controller.abort()
 }
 function continueUpload(action: 'retry' | 'skip' | 'rename', targetName?: string) {
@@ -706,10 +711,10 @@ async function uploadFiles(list: File[], total = list.length, skipped = 0) {
     for (const file of list) {
       if (signal.aborted) break
       const ordinal = total - list.length + completed + 1
-      const label = `正在上传 ${ordinal}/${total} · ${file.name} `
-      progress.value = label + '0%'
+      const label = `正在上传 ${ordinal}/${total} · ${file.name}`
+      progress.value = { label, percent: 0 }
       await uploadHostFile(node, filePath(file.name), file, signal, percent => {
-        progress.value = label + percent + '%'
+        if (progress.value) progress.value.percent = percent
       })
       // A stop may arrive while the host is acknowledging an already saved file.
       completed++
@@ -742,8 +747,11 @@ function clearPreview() {
   imageURL.value = ''
   preview.value = ''
 }
-async function read(f: Entry, action: 'preview' | 'download' | 'compare') {
-  if (busy.value) return
+async function read(f: Entry, action: 'preview' | 'download' | 'compare', restart = false) {
+  // A session change invalidates the current location and its retained bytes.
+  void auth.token
+  const node = place.value.node
+  if (!node || busy.value) return
   if (action === 'preview' && f.size > chunkSize) {
     error.value = '预览上限为 512 KiB，可选择下载'
     return
@@ -753,6 +761,12 @@ async function read(f: Entry, action: 'preview' | 'download' | 'compare') {
     return
   }
   const current = epoch
+  let download: HostDownload | undefined
+  if (action === 'download') {
+    const paused = pausedDownload.value
+    download = !restart && paused?.file.name === f.name ? paused.download : new HostDownload()
+    pausedDownload.value = undefined
+  }
   const transfer: ActiveRead | undefined = action === 'preview' ? undefined : {
     controller: new AbortController(), label: action === 'compare' ? '核对' : '下载',
   }
@@ -764,20 +778,29 @@ async function read(f: Entry, action: 'preview' | 'download' | 'compare') {
   try {
     if (transfer) {
       const path = filePath(f.name)
-      const label = '正在' + transfer.label + ' ' + f.name + ' '
-      progress.value = label + '0%'
+      const label = '正在' + transfer.label + ' ' + f.name
+      const startOffset = download?.received ?? 0
+      progress.value = { label, percent: download?.progress ?? 0 }
       const request: HostRead = {
         signal,
-        readChunk: (offset, revision) => call<HostChunk>('read-chunk', { path, offset: String(offset), revision }, signal),
-        progress: percent => { progress.value = label + percent + '%' },
+        readChunk: async (offset, revision) => {
+          const result = await call<HostChunk>('read-chunk', { path, offset: String(offset), revision }, signal)
+          // Also catch a same-window login change while the final response was in flight.
+          void auth.token
+          if (!signal.aborted && offset === startOffset) reconcileConnection(node)
+          return result
+        },
+        progress: percent => { if (progress.value) progress.value.percent = percent },
       }
-      if (action === 'compare') {
+      if (download) {
+        await download.save(f.name, request)
+      } else {
         const local = pausedUpload.value?.remaining[0]
         if (!local || uploadConflict.value !== f || !canCompare.value) return
         comparison.value = undefined
         const same = await compareHostFile(local, request)
         if (current === epoch && !signal.aborted) comparison.value = same ? 'same' : 'different'
-      } else await downloadHostFile(f.name, request)
+      }
       return
     }
     const encoded = await call<string>('read', { path: filePath(f.name) })
@@ -806,12 +829,19 @@ async function read(f: Entry, action: 'preview' | 'download' | 'compare') {
     mode.value = 'preview'
     dialog.value?.showModal()
   } catch (e) {
-    if (current === epoch && !signal.aborted) error.value = fileMessage(e)
+    if (current !== epoch) return
+    const reason = signal.aborted ? undefined : downloadInterruption(e)
+    if (download && (signal.reason === pauseReason || reason)) {
+      pausedDownload.value = { file: f, download, reason: reason ?? '' }
+    } else if (!signal.aborted) {
+      const message = fileMessage(e)
+      error.value = download ? { file: f, reason: message } : message
+    }
   } finally {
     if (current === epoch) {
       readRequest.value = undefined
       busy.value = false
-      progress.value = ''
+      progress.value = undefined
     }
   }
 }
@@ -846,6 +876,7 @@ onBeforeUnmount(() => {
   epoch++
   controller.abort()
   readRequest.value?.controller.abort()
+  pausedDownload.value = undefined
   clearPreview()
 })
 </script>
@@ -854,7 +885,7 @@ onBeforeUnmount(() => {
   <Teleport to="body"
     ><dialog ref="windowDialog" class="explorer" @cancel.prevent="$emit('close')" aria-label="文件管理">
       <FileDesktop ref="desktop" :nodes="nodes" :recent="recentHosts" :shortcuts="shortcuts" :shortcut-error="shortcutError" @unpin="setPinned($event, false)" :busy="busy" :inventory-error="inventoryError" :loading="loadingNodes"
-        @refresh="loadNodes" @navigate="go" @close-files="closeFiles" @exit="$emit('close')">
+        :transfer-status="transferStatus" @refresh="loadNodes" @navigate="go" @close-files="closeFiles" @exit="$emit('close')">
       <aside class="rail">
         <h1><AppIcon name="files" :size="23" /> 文件管理</h1>
         <p class="group">位置</p>
@@ -980,33 +1011,53 @@ onBeforeUnmount(() => {
           </button>
         </div>
         <div v-if="progress" class="transfer-progress" role="status">
-          <span :title="progress">{{ progress }}</span>
+          <strong>{{ progress.percent }}%</strong>
+          <span :title="progress.label">{{ progress.label }}</span>
           <button v-if="uploading" :disabled="stopping" @click="stopUpload">停止上传</button>
+          <button v-if="readRequest?.label === '下载'" @click="readRequest.controller.abort(pauseReason)">暂停下载</button>
           <button v-if="readRequest" @click="stopRead">停止{{ readRequest.label }}</button>
         </div>
-        <section v-if="pausedUpload && !busy" class="upload-queue" :class="{ verified: comparison === 'same' }" aria-label="上传队列">
-          <div role="status">
-            <template v-if="comparison === 'same'">
-              <strong>核对完成 · 内容一致</strong>
-              <p>主机上的「{{ pausedUpload.remaining[0]!.name }}」无需重复上传。</p>
-              <p v-if="pausedUpload.remaining.length > 1">跳过后将继续上传剩余 {{ pausedUpload.remaining.length - 1 }} 个文件。</p>
-            </template>
-            <template v-else>
-              <strong>{{ pausedUpload.reason ? '上传中断' : '上传已停止' }} · {{ uploadSummary(pausedUpload.total, pausedUpload.remaining.length, pausedUpload.skipped) }}</strong>
-              <p>待上传「{{ pausedUpload.remaining[0]!.name }}」</p>
-              <p v-if="uploadConflict">当前目录已有同名项目。{{ conflictDescription }}</p>
-              <p v-else-if="pausedUpload.reason && pausedUpload.reason !== error">{{ pausedUpload.reason }}</p>
-            </template>
-          </div>
-          <div class="queue-actions">
-            <button v-if="!uploadConflict" class="primary" @click="continueUpload('retry')">{{ pausedUpload.reason ? '重试上传' : '继续上传' }}</button>
-            <button v-if="uploadConflict && canCompare" :class="{ primary: !comparison }" @click="read(uploadConflict, 'compare')">{{ comparison ? '重新核对' : '核对内容' }}</button>
-            <button v-if="uploadConflict || pausedUpload.reason" :class="{ primary: uploadConflict && (!canCompare || comparison === 'different') }" @click="ask('uploadAs')">换名上传</button>
-            <button v-if="pausedUpload.remaining.length > 1" :class="{ primary: comparison === 'same' }" @click="continueUpload('skip')">跳过并继续</button>
-            <button v-else-if="comparison === 'same'" class="primary" @click="pausedUpload = undefined">保留主机文件</button>
-            <button v-if="comparison !== 'same' || pausedUpload.remaining.length > 1" @click="pausedUpload = undefined">清空队列</button>
-          </div>
-        </section>
+        <div v-if="!busy && (pausedDownload || pausedUpload)" class="transfer-queues">
+          <section v-if="pausedDownload" class="transfer-queue" :class="{ paused: !pausedDownload.reason }" aria-label="下载任务">
+            <div role="status">
+              <strong>{{ pausedDownload.reason ? '下载中断' : '下载已暂停' }} · {{ pausedDownload.download.progress }}%</strong>
+              <p class="download-file">
+                <span :title="pausedDownload.file.name">{{ pausedDownload.file.name }}</span>
+                <span>{{ bytes(pausedDownload.download.received) }} / {{ bytes(pausedDownload.download.size || pausedDownload.file.size) }}</span>
+              </p>
+              <p v-if="pausedDownload.reason">{{ pausedDownload.reason }}</p>
+            </div>
+            <div class="queue-actions">
+              <button class="primary" @click="read(pausedDownload.file, 'download')">继续下载</button>
+              <button v-if="pausedDownload.download.received" @click="read(pausedDownload.file, 'download', true)">从头下载</button>
+              <button v-if="place.node && pausedDownload.reason && !error" @click="desktop?.diagnoseLocation(place.node, place.path)">诊断此目录</button>
+              <button @click="pausedDownload = undefined">取消下载</button>
+            </div>
+          </section>
+          <section v-if="pausedUpload" class="transfer-queue" :class="{ verified: comparison === 'same' }" aria-label="上传队列">
+            <div role="status">
+              <template v-if="comparison === 'same'">
+                <strong>核对完成 · 内容一致</strong>
+                <p>主机上的「{{ pausedUpload.remaining[0]!.name }}」无需重复上传。</p>
+                <p v-if="pausedUpload.remaining.length > 1">跳过后将继续上传剩余 {{ pausedUpload.remaining.length - 1 }} 个文件。</p>
+              </template>
+              <template v-else>
+                <strong>{{ pausedUpload.reason ? '上传中断' : '上传已停止' }} · {{ uploadSummary(pausedUpload.total, pausedUpload.remaining.length, pausedUpload.skipped) }}</strong>
+                <p>待上传「{{ pausedUpload.remaining[0]!.name }}」</p>
+                <p v-if="uploadConflict">当前目录已有同名项目。{{ conflictDescription }}</p>
+                <p v-else-if="pausedUpload.reason && pausedUpload.reason !== error">{{ pausedUpload.reason }}</p>
+              </template>
+            </div>
+            <div class="queue-actions">
+              <button v-if="!uploadConflict" class="primary" @click="continueUpload('retry')">{{ pausedUpload.reason ? '重试上传' : '继续上传' }}</button>
+              <button v-if="uploadConflict && canCompare" :class="{ primary: !comparison }" @click="read(uploadConflict, 'compare')">{{ comparison ? '重新核对' : '核对内容' }}</button>
+              <button v-if="uploadConflict || pausedUpload.reason" :class="{ primary: uploadConflict && (!canCompare || comparison === 'different') }" @click="ask('uploadAs')">换名上传</button>
+              <button v-if="pausedUpload.remaining.length > 1" :class="{ primary: comparison === 'same' }" @click="continueUpload('skip')">跳过并继续</button>
+              <button v-else-if="comparison === 'same'" class="primary" @click="pausedUpload = undefined">保留主机文件</button>
+              <button v-if="comparison !== 'same' || pausedUpload.remaining.length > 1" @click="pausedUpload = undefined">清空队列</button>
+            </div>
+          </section>
+        </div>
         <div class="body">
           <div
             class="pane"
@@ -1021,7 +1072,13 @@ onBeforeUnmount(() => {
           >
             <h2>{{ title }}</h2>
             <p v-if="shortcutError" role="alert">{{ shortcutError }}</p>
-            <p v-if="error || (!place.node && inventoryError)" role="alert">{{ error || inventoryError }} <button :disabled="busy" @click="refresh()">重新读取</button>
+            <p v-if="error || (!place.node && inventoryError)" role="alert">
+              <template v-if="typeof error === 'string'">{{ error || inventoryError }}</template>
+              <template v-else>
+                「{{ error.file.name }}」{{ error.reason }}
+                <button :disabled="busy" @click="read(error.file, 'download', true)">重新下载</button>
+              </template>
+              <button :disabled="busy" @click="refresh()">重新读取</button>
               <button v-if="place.node" @click="desktop?.diagnoseLocation(place.node, place.path)">诊断此目录</button>
             </p>
             <p v-if="busy && !progress" role="status">正在处理…</p>
@@ -1131,12 +1188,12 @@ onBeforeUnmount(() => {
             {{ Math.ceil(entries.length / 100) }}
             <button :disabled="place.page * 100 >= entries.length" @click="place.page++">下一页</button>
           </div>
-          <span v-if="progress" class="meter" role="progressbar" :aria-label="progress" :aria-valuenow="percent" aria-valuemin="0" aria-valuemax="100"
-            ><i :style="{ width: percent + '%' }"
+          <span v-if="progress" class="meter" role="progressbar" :aria-label="progress.label" :aria-valuenow="progress.percent" aria-valuemin="0" aria-valuemax="100"
+            ><i :style="{ width: progress.percent + '%' }"
           /></span>
           <span v-else-if="notice || clipboardHint">{{ notice || clipboardHint }}</span>
-          <button v-if="selected && selected.kind !== 'other'" :disabled="busy" @click="open(selected)">
-            打开 {{ selected.name }}
+          <button v-if="selected && selected.kind !== 'other'" class="open-entry" :disabled="busy" @click="open(selected)">
+            <span :title="selected.name">打开 {{ selected.name }}</span>
           </button>
         </footer>
       </div>

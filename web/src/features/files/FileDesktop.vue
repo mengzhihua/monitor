@@ -16,6 +16,7 @@ const props = defineProps<{
   inventoryError: string
   loading: boolean
   busy: boolean
+  transferStatus: string
 }>()
 const emit = defineEmits<{
   navigate: [node: NodeInfo | null, path: string[]]
@@ -234,15 +235,14 @@ defineExpose({ showFiles: () => activate('files'), diagnoseLocation })
           <p>点击桌面的「我的电脑」，选择在线主机。可以双击文件夹进入，也可以选中项目后点「打开」。</p>
           <h4>在应用间切换</h4>
           <p>
-            左侧应用栏可切换到桌面、文件管理或主机信息。最小化后，点任务栏中的文件管理，可继续浏览原来的目录。
+            左侧应用栏可切换到桌面、文件管理或主机信息。最小化后，任务栏会显示传输进度或待处理提示。点「文件管理」可回到原来的目录。
           </p>
           <h4>上传和下载</h4>
           <p>
             进入目录后点「上传」，或把多个文件拖入文件区。上传中断时可从当前文件重试，遇到重名可换名上传，或跳过并继续。大小相同的文件可点击「核对内容」，逐块比对主机文件与本地文件。核对不会改动主机文件。切换目录或选择新文件会清空待上传队列。
           </p>
           <p>
-            选中文件后可下载，单文件上限为 128 MiB。小于等于 512
-            KiB 的文本和常用图片可直接预览。
+            单个文件最多下载 128 MiB。暂停或断线后，在原目录点「继续下载」，已收完的分块会保留。文件有变化时请从头下载。停止下载、切换目录或关闭窗口会清除进度。512 KiB 以内的文本和常用图片可直接预览。
           </p>
         </div>
       </section>
@@ -259,6 +259,7 @@ defineExpose({ showFiles: () => activate('files'), diagnoseLocation })
           >
             <AppIcon :name="apps[id].icon" :size="15" />
             {{ apps[id].title }}
+            <span v-if="id === 'files' && active !== id && transferStatus" class="transfer-status">{{ transferStatus }}</span>
           </button>
         </div>
         <button class="connections" aria-label="查看主机连接状态" @click="activate('hosts')">

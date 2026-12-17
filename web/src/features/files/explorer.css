@@ -183,14 +183,22 @@ select {
 }
 .transfer-progress span {
   flex: 1;
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.transfer-progress strong,
 .transfer-progress button {
   color: #1b54b0;
+  flex: none;
+  font-variant-numeric: tabular-nums;
 }
-.upload-queue {
+.transfer-queues {
+  max-height: 42%;
+  overflow: auto;
+}
+.transfer-queue {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -201,11 +209,17 @@ select {
   border-bottom: 1px solid #efd7aa;
   color: #704710;
   font-size: 13px;
-  max-height: 42%;
-  overflow: auto;
   overflow-wrap: anywhere;
 }
-.upload-queue.verified {
+.transfer-queue.paused {
+  color: #1b54a2;
+  background: #eff6ff;
+  border-color: #d8e7fb;
+}
+.paused .queue-actions button:not(.primary) {
+  border-color: #c5d8ef;
+}
+.transfer-queue.verified {
   color: #165844;
   background: #edf9f3;
   border-color: #bde2ce;
@@ -213,8 +227,24 @@ select {
 .verified .queue-actions button:not(.primary) {
   border-color: #b2d7c7;
 }
-.upload-queue p {
+.transfer-queue p {
   margin: 3px 0 0;
+}
+.transfer-queue > [role='status'],
+.open-entry {
+  min-width: 0;
+  max-width: 100%;
+}
+.download-file {
+  display: flex;
+  gap: 8px;
+  white-space: nowrap;
+}
+.download-file span:first-child,
+.open-entry span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .queue-actions {
   display: flex;
@@ -556,7 +586,14 @@ pre {
   .toolbar > * {
     flex-shrink: 0;
   }
-  .upload-queue {
+  .transfer-progress {
+    gap: 6px;
+    padding: 4px 8px;
+  }
+  .transfer-progress button {
+    padding-inline: 5px;
+  }
+  .transfer-queue {
     padding: 10px 12px;
   }
   .queue-actions button {

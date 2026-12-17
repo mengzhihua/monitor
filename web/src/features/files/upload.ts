@@ -54,11 +54,13 @@ export async function uploadHostFile(node: string, path: string, file: File, sig
         const data = encodeChunk(new Uint8Array(chunk))
         if (id) await call('upload-chunk', { id, offset: String(offset), data })
         else await call('upload', { data })
-        if (!signal.aborted) progress(file.size ? Math.round(100 * (offset + chunk.byteLength) / file.size) : 100)
+        // A staged upload is not complete until upload-finish acknowledges it.
+        if (!signal.aborted) progress(id ? Math.min(99, Math.round(100 * (offset + chunk.byteLength) / file.size)) : 100)
       }
       if (id) {
         signal.throwIfAborted()
         await call('upload-finish', { id })
+        if (!signal.aborted) progress(100)
       }
     } catch (error) {
       if (id) {
