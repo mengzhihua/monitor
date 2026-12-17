@@ -48,5 +48,27 @@ if [[ "$VERSION" =~ ^v?([0-9]+)\.([0-9]+)\.([0-9]+) ]]; then
   code=$(( ${BASH_REMATCH[1]} * 1000000 + ${BASH_REMATCH[2]} * 10000 + ${BASH_REMATCH[3]} ))
 fi
 
-(cd android && ./gradlew --no-daemon -q "$TASK" -PmonitorVersion="${VERSION#v}" -PmonitorVersionCode="$code")
+(
+  cd android
+  args=(--no-daemon -q "$TASK" -PmonitorVersion="${VERSION#v}" -PmonitorVersionCode="$code")
+  if [[ "${GITHUB_ACTIONS:-}" != true || ( "$TASK" != assembleDebug && "$TASK" != assembleRelease ) ]]; then
+    exec ./gradlew "${args[@]}"
+  fi
+
+  # A cold runner can be rate-limited while resolving Maven dependencies.
+  # Retry the Gradle assembly once, never the Go build, signing or publication.
+  log=$(mktemp "${TMPDIR:-/tmp}/monitor-gradle.XXXXXX")
+  trap 'rm -f "$log"' EXIT
+  if ./gradlew "${args[@]}" 2>&1 | tee "$log"; then
+    exit 0
+  else
+    result=$?
+  fi
+  if ! grep -Eq 'Could not (GET|HEAD) .*Received status code 429 from server' "$log"; then
+    exit "$result"
+  fi
+  echo "::warning::Gradle dependency request rate limited (HTTP 429). Retrying assembly once in 30 seconds."
+  sleep 30
+  ./gradlew "${args[@]}"
+)
 ls -1 android/app/build/outputs/apk/*/*.apk

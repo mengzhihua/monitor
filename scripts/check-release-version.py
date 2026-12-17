@@ -2,6 +2,7 @@
 """Check source versions and reject release regressions; allow an untagged version bump."""
 from __future__ import annotations
 
+import argparse
 import json
 import os
 from pathlib import Path
@@ -94,12 +95,35 @@ def check(root: Path, require_tag: bool = False) -> None:
     print(f"Server and Dashboard source versions match git tag v{tag_version}: {version}")
 
 
+def release_preflight(root: Path, output: Path) -> None:
+    """Skip only a main development commit following a matching stable tag."""
+    check(root)
+    tag = "v" + (root / "VERSION").read_text().rstrip("\n")
+    # Leave new tags, tag conflicts and incomplete history to full validation.
+    if not STABLE_TAG.fullmatch(tag):
+        return
+    if (run_git(root, "tag", "-l", tag, "--merged", "HEAD") or "").strip() != tag:
+        return
+    exact = run_git(root, "tag", "--points-at", "HEAD")
+    if exact is None or any(STABLE_TAG.fullmatch(name) for name in exact.splitlines()):
+        return
+    if (run_git(root, "show", f"refs/tags/{tag}:VERSION") or "").rstrip("\n") != tag[1:]:
+        return
+    print(f"VERSION already released as {tag} on an earlier commit. The main CI workflow validates this push.")
+    with output.open("a", encoding="utf-8") as file:
+        file.write("skip=true\n")
+
+
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--release-preflight", type=Path, metavar="OUTPUT", help="append skip=true for an already released main version")
+    args = parser.parse_args()
+    root = Path(__file__).resolve().parents[1]
     try:
-        check(
-            Path(__file__).resolve().parents[1],
-            os.environ.get("REQUIRE_GIT_TAG_VERSION", "").lower() in {"1", "true", "yes"},
-        )
+        if args.release_preflight:
+            release_preflight(root, args.release_preflight)
+        else:
+            check(root, os.environ.get("REQUIRE_GIT_TAG_VERSION", "").lower() in {"1", "true", "yes"})
     except (OSError, ValueError) as error:
         print(f"version check failed: {error}", file=sys.stderr)
         sys.exit(1)

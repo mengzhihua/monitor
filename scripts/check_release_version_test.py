@@ -45,6 +45,47 @@ class ReleaseVersionTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             mod.check(self.root, strict)
 
+    def preflight(self):
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "outputs"
+            output.write_text("other=kept\n")
+            with contextlib.redirect_stdout(io.StringIO()):
+                mod.release_preflight(self.root, output)
+            lines = output.read_text().splitlines()
+            self.assertEqual(lines[0], "other=kept")
+            return lines[1:]
+
+    def test_release_preflight_skips_only_development_after_a_release(self):
+        self.assertEqual(self.preflight(), [])
+        self.git("tag", "-a", "v3.0.17", "-m", "release")
+        self.assertEqual(self.preflight(), [])
+        (self.root / "README.md").write_text("development")
+        self.commit()
+        self.assertEqual(self.preflight(), ["skip=true"])
+        self.stamp("3.0.18")
+        self.commit()
+        self.assertEqual(self.preflight(), [])
+
+    def test_preflight_never_hides_conflicts_or_source_mismatches(self):
+        self.git("tag", "v3.0.17")
+        (self.root / "README.md").write_text("development")
+        self.commit()
+        self.git("tag", "v3.0.16")
+        self.assertEqual(self.preflight(), [])
+        (self.root / "web/package.json").write_text('{"version":"3.0.18"}')
+        with self.assertRaisesRegex(ValueError, "differs from VERSION"):
+            self.preflight()
+
+    def test_preflight_keeps_an_unmerged_matching_tag_for_full_validation(self):
+        base = self.git("rev-parse", "HEAD")
+        (self.root / "other").touch()
+        self.commit()
+        self.git("tag", "v3.0.17")
+        self.git("checkout", "-q", "--detach", base)
+        (self.root / "main").touch()
+        self.commit()
+        self.assertEqual(self.preflight(), [])
+
     def test_source_archive_and_strict_missing_tag(self):
         self.check()
         with self.assertRaisesRegex(ValueError, "no stable git tag"):
