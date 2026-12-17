@@ -276,6 +276,8 @@ test('a lost finish response can be checked byte for byte before continuing with
   expect(reads).toEqual([])
   await button('核对内容').click()
   await expect(panel).toContainText('内容一致')
+  await expect(panel).not.toContainText('上传中断')
+  await expect(panel).toContainText('剩余 1 个文件')
   expect(reads).toEqual(['0', '524288'])
   expect(writes).toEqual([name])
   await button('跳过并继续').click()

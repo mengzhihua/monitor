@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { auth } from '../../api/auth'
 import { ApiError, send } from '../../api/transport'
+import { fileMessage } from './fileErrors'
 import type { NodeInfo } from '../../api/hub/types'
 
 const props = defineProps<{ nodes: NodeInfo[]; location?: { nodeID: string; path: string } }>()
@@ -70,7 +71,7 @@ async function history() {
   } catch (e) {
     if (request.signal.aborted || token !== auth.token) return
     if (!(e instanceof ApiError) || (e.status !== 0 && e.status < 500)) entries.value = []
-    historyError.value = (e as Error).message
+    historyError.value = fileMessage(e)
   }
   finally { if (!request.signal.aborted) historyBusy.value = false }
 }
@@ -88,7 +89,7 @@ async function run() {
       mode.value === 'path' ? { mode: 'path', path: path.value } : { mode: mode.value }, request.signal)
     if (request.signal.aborted || token !== auth.token) return
     result.value = title + ' · ' + data.result + '（' + data.duration_ms + ' ms）'
-  } catch (e) { if (!request.signal.aborted && token === auth.token) result.value = title + ' · ' + (e as Error).message }
+  } catch (e) { if (!request.signal.aborted && token === auth.token) result.value = title + ' · ' + fileMessage(e) }
   finally {
     if (!request.signal.aborted) {
       busy.value = false

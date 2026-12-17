@@ -205,6 +205,14 @@ select {
   overflow: auto;
   overflow-wrap: anywhere;
 }
+.upload-queue.verified {
+  color: #165844;
+  background: #edf9f3;
+  border-color: #bde2ce;
+}
+.verified .queue-actions button:not(.primary) {
+  border-color: #b2d7c7;
+}
 .upload-queue p {
   margin: 3px 0 0;
 }

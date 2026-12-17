@@ -758,6 +758,7 @@ test('diagnostic history keeps the current list through temporary errors and rep
   await expect(alert).toContainText('503')
   await expect(first).toContainText('连接检查')
   await expect(alert).toContainText('上次读取')
+  await expect(alert).not.toContainText('/api/v1/')
   status = 0
   await refresh.click()
   await expect(first).toContainText('根目录读取')
@@ -841,6 +842,8 @@ test('a failed folder opens diagnostics at the same host and path', async ({ pag
     await expect(panel.getByLabel('相对路径')).toHaveValue(path)
   } finally { release() }
   await expect(panel.getByRole('status')).toContainText('目录不存在')
+  await expect(panel.getByRole('status')).toContainText('HTTP 400')
+  await expect(panel.getByRole('status')).not.toContainText('/api/v1/')
   const latest = panel.getByRole('listitem').first()
   await expect(latest).toContainText('指定目录读取 · 目录不存在')
   await expect(latest).not.toContainText(path)

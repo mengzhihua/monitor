@@ -7,7 +7,8 @@ import AppIcon from '../../components/AppIcon.vue'
 import { hubApi } from '../../api/hub/client'
 import type { NodeInfo } from '../../api/hub/types'
 import { auth } from '../../api/auth'
-import { ApiError, send } from '../../api/transport'
+import { send } from '../../api/transport'
+import { disconnected, fileMessage } from './fileErrors'
 
 import { shortcutKey, useDesktopShortcuts, type DesktopShortcut } from './desktopShortcuts'
 
@@ -55,7 +56,7 @@ async function loadNodes() {
       return result.nodes
     }
   } catch (reason) {
-    if (!request.signal.aborted) inventoryError.value = (reason as Error).message
+    if (!request.signal.aborted) inventoryError.value = fileMessage(reason)
   } finally {
     if (!request.signal.aborted) loadingNodes.value = false
   }
@@ -198,7 +199,6 @@ const conflictDescription = computed(() => {
   const remote = uploadConflict.value
   const local = pausedUpload.value?.remaining[0]
   if (!remote || !local) return ''
-  if (comparison.value === 'same') return '内容一致，无需重复上传。'
   if (comparison.value === 'different') return '内容不同，换名可保留两份文件。'
   if (remote.kind !== 'file') return '请换一个名称。'
   if (remote.size !== local.size) return '文件大小不同。'
@@ -216,17 +216,6 @@ function setPinned(item: DesktopShortcut, pin: boolean) {
 }
 function filePath(child?: string) {
   return [...place.value.path, ...(child ? [child] : [])].join('/') || '.'
-}
-function disconnected(reason: unknown) {
-  return reason instanceof ApiError && (reason.detail === 'node is offline' || reason.detail === 'agent disconnected')
-}
-function fileMessage(reason: unknown) {
-  if (disconnected(reason)) return '操作时主机离线，请在连接恢复后重试。'
-  if (reason instanceof ApiError && reason.status) {
-    if (reason.detail === 'context deadline exceeded') return '等待主机响应超时，请检查主机连接。'
-    return `${reason.detail || '文件操作失败'}（HTTP ${reason.status}）`
-  }
-  return reason instanceof Error ? reason.message : '文件操作失败'
 }
 async function call<T>(action: string, args: Record<string, string>, signal = controller.signal) {
   const node = place.value.node!
@@ -995,12 +984,19 @@ onBeforeUnmount(() => {
           <button v-if="uploading" :disabled="stopping" @click="stopUpload">停止上传</button>
           <button v-if="readRequest" @click="stopRead">停止{{ readRequest.label }}</button>
         </div>
-        <section v-if="pausedUpload && !busy" class="upload-queue" aria-label="上传队列">
+        <section v-if="pausedUpload && !busy" class="upload-queue" :class="{ verified: comparison === 'same' }" aria-label="上传队列">
           <div role="status">
-            <strong>{{ pausedUpload.reason ? '上传中断' : '上传已停止' }} · {{ uploadSummary(pausedUpload.total, pausedUpload.remaining.length, pausedUpload.skipped) }}</strong>
-            <p>待上传「{{ pausedUpload.remaining[0]!.name }}」</p>
-            <p v-if="uploadConflict">当前目录已有同名项目。{{ conflictDescription }}</p>
-            <p v-else-if="pausedUpload.reason && pausedUpload.reason !== error">{{ pausedUpload.reason }}</p>
+            <template v-if="comparison === 'same'">
+              <strong>核对完成 · 内容一致</strong>
+              <p>主机上的「{{ pausedUpload.remaining[0]!.name }}」无需重复上传。</p>
+              <p v-if="pausedUpload.remaining.length > 1">跳过后将继续上传剩余 {{ pausedUpload.remaining.length - 1 }} 个文件。</p>
+            </template>
+            <template v-else>
+              <strong>{{ pausedUpload.reason ? '上传中断' : '上传已停止' }} · {{ uploadSummary(pausedUpload.total, pausedUpload.remaining.length, pausedUpload.skipped) }}</strong>
+              <p>待上传「{{ pausedUpload.remaining[0]!.name }}」</p>
+              <p v-if="uploadConflict">当前目录已有同名项目。{{ conflictDescription }}</p>
+              <p v-else-if="pausedUpload.reason && pausedUpload.reason !== error">{{ pausedUpload.reason }}</p>
+            </template>
           </div>
           <div class="queue-actions">
             <button v-if="!uploadConflict" class="primary" @click="continueUpload('retry')">{{ pausedUpload.reason ? '重试上传' : '继续上传' }}</button>
