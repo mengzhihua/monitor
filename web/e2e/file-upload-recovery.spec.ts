@@ -245,3 +245,70 @@ test('an offline host updates the taskbar and shows one recovery message without
   await expect(explorer.getByRole('alert')).toHaveCount(0)
   expect(writes).toBe(2)
 })
+
+test('a lost finish response can be checked byte for byte before continuing without duplicate writes', async ({ page }, info) => {
+  await page.goto('/?view=files&fileNode=local&file=/&token=' + token)
+  const input = page.locator('input[type=file]')
+  const panel = page.getByRole('region', { name: '上传队列' })
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await expect(input).toBeEnabled()
+  const name = 'unconfirmed-' + info.project.name + '.bin'
+  const next = file('after-check-' + info.project.name + '.txt')
+  const bytes = Buffer.alloc(700000, 93)
+  const original = { name, mimeType: 'application/octet-stream', buffer: bytes }
+  const writes: string[] = []
+  const reads: string[] = []
+  const downloads: string[] = []
+  page.on('download', download => downloads.push(download.suggestedFilename()))
+  page.on('request', req => {
+    const path = new URL(req.url()).pathname
+    if (path.endsWith('/upload-start') || path.endsWith('/upload')) writes.push(req.postDataJSON().path)
+    if (path.endsWith('/read-chunk')) reads.push(req.postDataJSON().offset)
+  })
+  await page.route('**/api/v1/files/upload-finish?*', async route => {
+    expect((await route.fetch()).ok()).toBe(true)
+    await route.abort('failed')
+  }, { times: 1 })
+  await input.setInputFiles([original, next])
+  await expect(panel).toContainText('已有同名项目')
+  await expect(button('重试上传')).toHaveCount(0)
+  await expect(button('核对内容')).toBeInViewport()
+  expect(reads).toEqual([])
+  await button('核对内容').click()
+  await expect(panel).toContainText('内容一致')
+  expect(reads).toEqual(['0', '524288'])
+  expect(writes).toEqual([name])
+  await button('跳过并继续').click()
+  await expect(page.locator('.pane .item').filter({ hasText: next.name })).toBeVisible()
+  await expect(panel).toHaveCount(0)
+  expect(writes).toEqual([name, next.name])
+
+  // Only the last byte differs. Length and first-chunk comparisons aren't sufficient.
+  const changed = Buffer.from(bytes)
+  changed[changed.length - 1] = 1
+  await input.setInputFiles({ ...original, buffer: changed })
+  await expect(panel).toContainText('已有同名项目')
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  let held = false
+  await page.route('**/api/v1/files/read-chunk?*', async route => {
+    held = true
+    await gate
+    await route.continue()
+  }, { times: 1 })
+  try {
+    await button('核对内容').click()
+    await expect.poll(() => held).toBe(true)
+    await button('停止核对').click()
+    await expect(page.locator('.browser footer')).toContainText('已停止核对')
+    await expect(panel).not.toContainText('内容一致')
+  } finally { release() }
+  await button('核对内容').click()
+  await expect(panel).toContainText('内容不同')
+  await expect(button('换名上传')).toBeEnabled()
+  expect(reads).toEqual(['0', '524288', '0', '0', '524288'])
+  expect(writes).toEqual([name, next.name, name])
+  expect(downloads).toEqual([])
+  await button('清空队列').click()
+  await expect(panel).toHaveCount(0)
+})

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import FileDesktop from './FileDesktop.vue'
+import { compareHostFile, downloadHostFile, type HostChunk, type HostRead } from './download'
 import { chunkSize, maxTransfer, uploadHostFile } from './upload'
 import AppIcon from '../../components/AppIcon.vue'
 import { hubApi } from '../../api/hub/client'
@@ -132,9 +133,16 @@ type PausedUpload = {
 const pausedUpload = shallowRef<PausedUpload>()
 const uploadConflict = computed(() => {
   const current = pausedUpload.value?.remaining[0]
-  return current && files.value.some(entry => entry.name === current.name)
+  return current && files.value.find(entry => entry.name === current.name)
 })
-const downloadRequest = shallowRef<AbortController>()
+const comparison = ref<'same' | 'different'>()
+const canCompare = computed(() => {
+  const remote = uploadConflict.value
+  const local = pausedUpload.value?.remaining[0]
+  return remote?.kind === 'file' && remote.size === local?.size && remote.size <= maxTransfer
+})
+type ActiveRead = { controller: AbortController; label: '下载' | '核对' }
+const readRequest = shallowRef<ActiveRead>()
 const stopping = ref(false)
 let controller = new AbortController()
 let epoch = 0
@@ -186,6 +194,16 @@ const percent = computed(() => {
 })
 const bytes = (n: number) =>
   n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KiB' : (n / 1048576).toFixed(1) + ' MiB'
+const conflictDescription = computed(() => {
+  const remote = uploadConflict.value
+  const local = pausedUpload.value?.remaining[0]
+  if (!remote || !local) return ''
+  if (comparison.value === 'same') return '内容一致，无需重复上传。'
+  if (comparison.value === 'different') return '内容不同，换名可保留两份文件。'
+  if (remote.kind !== 'file') return '请换一个名称。'
+  if (remote.size !== local.size) return '文件大小不同。'
+  return canCompare.value ? `大小均为 ${bytes(remote.size)}，可核对内容。` : ''
+})
 const title = computed(() => place.value.path.at(-1) || place.value.node?.hostname || '我的电脑')
 const currentShortcut = computed(() => {
   const { node, path } = place.value
@@ -235,8 +253,9 @@ function reset() {
   controller.abort()
   controller = new AbortController()
   uploading.value = false
-  downloadRequest.value?.abort()
-  downloadRequest.value = undefined
+  readRequest.value?.controller.abort()
+  readRequest.value = undefined
+  comparison.value = undefined
   stopping.value = false
   progress.value = ''
   notice.value = ''
@@ -396,7 +415,7 @@ function runMenuAction(action: 'rename' | 'download' | 'unzip') {
   if (!entry) return
   selectOne(entry.name)
   if (action === 'rename') ask('rename')
-  else if (action === 'download') void read(entry, false)
+  else if (action === 'download') void read(entry, 'download')
   else void act('unzip', { path: filePath(entry.name), dest: filePath() })
 }
 const menuPanel = ref<HTMLDivElement>()
@@ -569,7 +588,7 @@ function open(f: Entry) {
   selectOne(f.name)
   menu.value = null
   if (f.kind === 'folder') go(place.value.node, [...place.value.path, f.name])
-  else if (f.kind === 'file') void read(f, true)
+  else if (f.kind === 'file') void read(f, 'preview')
 }
 function ask(action: 'mkdir' | 'rename' | 'delete' | 'mkfile' | 'uploadAs') {
   if (busy.value) return
@@ -723,61 +742,53 @@ async function uploadFiles(list: File[], total = list.length, skipped = 0) {
     notice.value = uploadSummary(total, 0, skipped)
   }
 }
-function stopDownload() {
-  downloadRequest.value?.abort()
-  notice.value = '已停止下载'
-}
-async function downloadFile(f: Entry, signal: AbortSignal) {
-  if (f.size > maxTransfer) throw Error('单个文件上限为 128 MiB')
-  const parts: ArrayBuffer[] = []
-  let offset = 0
-  let revision = ''
-  let size = 0
-  progress.value = '正在下载 ' + f.name + ' 0%'
-  do {
-    const part = await call<{ data: string; revision: string; size: number }>('read-chunk', {
-      path: filePath(f.name), offset: String(offset), revision,
-    }, signal)
-    signal.throwIfAborted()
-    if (!Number.isSafeInteger(part.size) || part.size < 0 || part.size > maxTransfer || typeof part.revision !== 'string' || !part.revision) {
-      throw Error('下载数据无效，请重新下载')
-    }
-    if (revision && (revision !== part.revision || size !== part.size)) throw Error('文件已变化，请重新下载')
-    size = part.size
-    revision = part.revision
-    const chunk = Uint8Array.from(atob(part.data), c => c.charCodeAt(0))
-    if (chunk.length !== Math.min(chunkSize, size - offset)) throw Error('文件块长度异常，请重新下载')
-    parts.push(chunk.buffer)
-    offset += chunk.length
-    progress.value = '正在下载 ' + f.name + ' ' + (size ? Math.round(100 * offset / size) : 100) + '%'
-  } while (offset < size)
-  const url = URL.createObjectURL(new Blob(parts)),
-    a = document.createElement('a')
-  a.href = url
-  a.download = f.name
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
+function stopRead() {
+  const request = readRequest.value
+  if (!request) return
+  request.controller.abort()
+  notice.value = '已停止' + request.label
 }
 function clearPreview() {
   if (imageURL.value) URL.revokeObjectURL(imageURL.value)
   imageURL.value = ''
   preview.value = ''
 }
-async function read(f: Entry, show: boolean) {
+async function read(f: Entry, action: 'preview' | 'download' | 'compare') {
   if (busy.value) return
-  if (show && f.size > chunkSize) {
+  if (action === 'preview' && f.size > chunkSize) {
     error.value = '预览上限为 512 KiB，可选择下载'
     return
   }
+  if (f.size > maxTransfer) {
+    error.value = '单个文件上限为 128 MiB'
+    return
+  }
   const current = epoch
-  downloadRequest.value = show ? undefined : new AbortController()
-  const signal = downloadRequest.value?.signal ?? controller.signal
+  const transfer: ActiveRead | undefined = action === 'preview' ? undefined : {
+    controller: new AbortController(), label: action === 'compare' ? '核对' : '下载',
+  }
+  readRequest.value = transfer
+  const signal = transfer?.controller.signal ?? controller.signal
   notice.value = ''
   busy.value = true
   error.value = ''
   try {
-    if (!show) {
-      await downloadFile(f, signal)
+    if (transfer) {
+      const path = filePath(f.name)
+      const label = '正在' + transfer.label + ' ' + f.name + ' '
+      progress.value = label + '0%'
+      const request: HostRead = {
+        signal,
+        readChunk: (offset, revision) => call<HostChunk>('read-chunk', { path, offset: String(offset), revision }, signal),
+        progress: percent => { progress.value = label + percent + '%' },
+      }
+      if (action === 'compare') {
+        const local = pausedUpload.value?.remaining[0]
+        if (!local || uploadConflict.value !== f || !canCompare.value) return
+        comparison.value = undefined
+        const same = await compareHostFile(local, request)
+        if (current === epoch && !signal.aborted) comparison.value = same ? 'same' : 'different'
+      } else await downloadHostFile(f.name, request)
       return
     }
     const encoded = await call<string>('read', { path: filePath(f.name) })
@@ -809,7 +820,7 @@ async function read(f: Entry, show: boolean) {
     if (current === epoch && !signal.aborted) error.value = fileMessage(e)
   } finally {
     if (current === epoch) {
-      downloadRequest.value = undefined
+      readRequest.value = undefined
       busy.value = false
       progress.value = ''
     }
@@ -845,7 +856,7 @@ onBeforeUnmount(() => {
   clipboardLifetime.abort()
   epoch++
   controller.abort()
-  downloadRequest.value?.abort()
+  readRequest.value?.controller.abort()
   clearPreview()
 })
 </script>
@@ -902,7 +913,7 @@ onBeforeUnmount(() => {
               @keydown.enter.prevent="jump"
             />
           </nav>
-          <button aria-label="刷新" :disabled="uploading || !!downloadRequest" @click="refresh()"><AppIcon name="refresh" /></button>
+          <button aria-label="刷新" :disabled="uploading || !!readRequest" @click="refresh()"><AppIcon name="refresh" /></button>
           <label
             ><AppIcon name="search" :size="16" /><input
               v-model="place.filter"
@@ -933,7 +944,7 @@ onBeforeUnmount(() => {
               ><button
                 v-if="selection.length === 1 && selection[0]!.kind === 'file'"
                 :disabled="busy"
-                @click="read(selection[0]!, false)"
+                @click="read(selection[0]!, 'download')"
               >
                 下载
               </button></template
@@ -982,20 +993,22 @@ onBeforeUnmount(() => {
         <div v-if="progress" class="transfer-progress" role="status">
           <span :title="progress">{{ progress }}</span>
           <button v-if="uploading" :disabled="stopping" @click="stopUpload">停止上传</button>
-          <button v-if="downloadRequest" @click="stopDownload">停止下载</button>
+          <button v-if="readRequest" @click="stopRead">停止{{ readRequest.label }}</button>
         </div>
         <section v-if="pausedUpload && !busy" class="upload-queue" aria-label="上传队列">
           <div role="status">
             <strong>{{ pausedUpload.reason ? '上传中断' : '上传已停止' }} · {{ uploadSummary(pausedUpload.total, pausedUpload.remaining.length, pausedUpload.skipped) }}</strong>
             <p>待上传「{{ pausedUpload.remaining[0]!.name }}」</p>
-            <p v-if="uploadConflict">当前目录已有同名项目，请核对内容。</p>
+            <p v-if="uploadConflict">当前目录已有同名项目。{{ conflictDescription }}</p>
             <p v-else-if="pausedUpload.reason && pausedUpload.reason !== error">{{ pausedUpload.reason }}</p>
           </div>
           <div class="queue-actions">
             <button v-if="!uploadConflict" class="primary" @click="continueUpload('retry')">{{ pausedUpload.reason ? '重试上传' : '继续上传' }}</button>
-            <button v-if="uploadConflict || pausedUpload.reason" :class="{ primary: uploadConflict }" @click="ask('uploadAs')">换名上传</button>
-            <button v-if="pausedUpload.remaining.length > 1" @click="continueUpload('skip')">跳过并继续</button>
-            <button @click="pausedUpload = undefined">清空队列</button>
+            <button v-if="uploadConflict && canCompare" :class="{ primary: !comparison }" @click="read(uploadConflict, 'compare')">{{ comparison ? '重新核对' : '核对内容' }}</button>
+            <button v-if="uploadConflict || pausedUpload.reason" :class="{ primary: uploadConflict && (!canCompare || comparison === 'different') }" @click="ask('uploadAs')">换名上传</button>
+            <button v-if="pausedUpload.remaining.length > 1" :class="{ primary: comparison === 'same' }" @click="continueUpload('skip')">跳过并继续</button>
+            <button v-else-if="comparison === 'same'" class="primary" @click="pausedUpload = undefined">保留主机文件</button>
+            <button v-if="comparison !== 'same' || pausedUpload.remaining.length > 1" @click="pausedUpload = undefined">清空队列</button>
           </div>
         </section>
         <div class="body">
