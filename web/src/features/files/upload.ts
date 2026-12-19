@@ -1,8 +1,6 @@
 import { auth } from '../../api/auth'
 import { send } from '../../api/transport'
-
-export const chunkSize = 512 * 1024
-export const maxTransfer = 128 * 1024 * 1024
+import { chunkSize, maxTransfer } from './transferLimits'
 
 // Each host has a single staging slot. Keep it reserved through cancellation,
 // including when the user reopens the file manager while a reply is in flight.

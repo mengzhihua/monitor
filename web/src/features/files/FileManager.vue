@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import FileDesktop from './FileDesktop.vue'
-import { compareHostFile, HostDownload, type HostChunk, type HostRead } from './download'
-import { chunkSize, maxTransfer, uploadHostFile } from './upload'
+import DownloadManifest from './DownloadManifest.vue'
+import { compareHostFile, downloadSize, type HostChunk } from './download'
+import { useFileDownload, type DownloadSource } from './useFileDownload'
+import { chunkSize, maxTransfer } from './transferLimits'
+import { uploadHostFile } from './upload'
 import AppIcon from '../../components/AppIcon.vue'
 import { hubApi } from '../../api/hub/client'
 import type { NodeInfo } from '../../api/hub/types'
 import { auth } from '../../api/auth'
-import { send } from '../../api/transport'
-import { disconnected, downloadInterruption, fileMessage } from './fileErrors'
+import { ApiError, send } from '../../api/transport'
+import { disconnected, fileMessage } from './fileErrors'
 
 import { shortcutKey, useDesktopShortcuts, type DesktopShortcut } from './desktopShortcuts'
 
@@ -98,14 +101,14 @@ const clipboardHint = computed(() => {
 const shareURL = ref('')
 const desktop = ref<InstanceType<typeof FileDesktop>>()
 const details = ref(false)
-const error = shallowRef<string | { file: Entry; reason: string }>('')
+const error = ref('')
 const busy = ref(false)
 const uploader = ref<HTMLInputElement>()
 const dialog = ref<HTMLDialogElement>()
 const windowDialog = ref<HTMLDialogElement>()
 const dialogTitles = {
   mkdir: '新建文件夹', mkfile: '新建文件', rename: '重命名', uploadAs: '换名上传',
-  delete: '删除项目', share: '分享',
+  delete: '删除项目', share: '分享', replaceDownload: '替换下载任务',
 }
 const mode = ref<keyof typeof dialogTitles | 'preview'>('mkdir')
 const name = ref('')
@@ -142,14 +145,41 @@ const canCompare = computed(() => {
   const local = pausedUpload.value?.remaining[0]
   return remote?.kind === 'file' && remote.size === local?.size && remote.size <= maxTransfer
 })
-type ActiveRead = { controller: AbortController; label: '下载' | '核对' }
-const readRequest = shallowRef<ActiveRead>()
-const pauseReason = new DOMException('Paused', 'AbortError')
-const pausedDownload = shallowRef<{ file: Entry; download: HostDownload; reason: string }>()
+const readRequest = shallowRef<AbortController>()
+const downloads = useFileDownload({
+  read: (node, args, signal) => callOn<HostChunk>(node, 'read-chunk', args, signal),
+  connected: reconcileConnection,
+  foreground: node => busy.value && place.value.node?.id === node.id,
+  sent: count => {
+    if (busy.value || clip.value) return
+    notice.value = count > 1 ? count + ' 个文件已打包，已交给浏览器下载' : '已交给浏览器下载'
+  },
+})
+const { status: download, running: downloading } = downloads
+const manifest = ref<InstanceType<typeof DownloadManifest>>()
+const replacement = shallowRef<DownloadSource>()
+const sourceLabel = computed(() => {
+  const source = download.value?.source
+  return source ? [source.node.hostname, ...source.path].join(' / ') : ''
+})
+const atSource = computed(() => {
+  const source = download.value?.source
+  return source && source.node.id === place.value.node?.id && source.path.join('/') === place.value.path.join('/')
+})
+const downloadPosition = computed(() => {
+  const task = download.value
+  return task && task.source.files.length > 1 ? task.ordinal + '/' + task.source.files.length + ' · ' : ''
+})
+const downloadProgress = computed(() => {
+  const task = download.value
+  if (task?.state !== 'running') return
+  return { label: '正在下载 ' + downloadPosition.value + task.name, percent: task.percent }
+})
+const meter = computed(() => progress.value ?? downloadProgress.value)
 const transferStatus = computed(() => {
-  if (progress.value) return progress.value.percent + '%'
-  if (pausedUpload.value || pausedDownload.value?.reason || typeof error.value !== 'string') return '待处理'
-  return pausedDownload.value ? '已暂停' : ''
+  if (meter.value) return meter.value.percent + '%'
+  if (pausedUpload.value || download.value?.reason) return '待处理'
+  return download.value ? '已暂停' : ''
 })
 const stopping = ref(false)
 let controller = new AbortController()
@@ -198,6 +228,12 @@ const when = (f: Entry) => (f.modified ? new Date(f.modified * 1000).toLocaleStr
 const pageItems = computed(() => entries.value.slice((place.value.page - 1) * 100, place.value.page * 100))
 const bytes = (n: number) =>
   n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KiB' : (n / 1048576).toFixed(1) + ' MiB'
+const downloadAmount = computed(() => {
+  if (!download.value) return ''
+  const { received, size } = download.value
+  if (received < size && bytes(received) === bytes(size)) return '还剩 ' + bytes(size - received)
+  return bytes(received) + ' / ' + bytes(size)
+})
 const conflictDescription = computed(() => {
   const remote = uploadConflict.value
   const local = pausedUpload.value?.remaining[0]
@@ -225,8 +261,7 @@ function reconcileConnection(node: NodeInfo) {
   if (!node.local && (loadingNodes.value || inventoryError.value ||
     nodes.value.find(n => n.id === node.id)?.status === 'offline')) void loadNodes()
 }
-async function call<T>(action: string, args: Record<string, string>, signal = controller.signal) {
-  const node = place.value.node!
+async function callOn<T>(node: NodeInfo, action: string, args: Record<string, string>, signal: AbortSignal) {
   try {
     const result = await send<T>(
       'POST',
@@ -241,12 +276,31 @@ async function call<T>(action: string, args: Record<string, string>, signal = co
     throw reason
   }
 }
+async function call<T>(action: string, args: Record<string, string>, signal = controller.signal) {
+  const node = place.value.node!
+  const pending = downloads.pendingRead(node)
+  if (pending) {
+    const current = epoch
+    // Don't block navigation on a slow download. Only a listing that actually
+    // hit the host's file lock needs another read. Never replay writes.
+    if (action === 'list') {
+      try { return await callOn<T>(node, action, args, signal) }
+      catch (e) {
+        if (!(e instanceof ApiError && e.status === 400 && e.detail === '文件操作进行中，请重试')) throw e
+      }
+    }
+    await pending.catch(() => {})
+    void auth.token
+    if (current !== epoch) throw new DOMException('Canceled', 'AbortError')
+  }
+  return callOn<T>(node, action, args, signal)
+}
 function reset() {
   epoch++
   controller.abort()
   controller = new AbortController()
   uploading.value = false
-  readRequest.value?.controller.abort()
+  readRequest.value?.abort()
   readRequest.value = undefined
   comparison.value = undefined
   stopping.value = false
@@ -333,6 +387,7 @@ function go(node: NodeInfo | null, path: string[] = []) {
   readLocation()
 }
 function closeFiles() {
+  downloads.cancel()
   pushLocation(newPlace(null, []))
   readLocation()
 }
@@ -341,7 +396,6 @@ function syncLocation() {
 }
 function readLocation() {
   pausedUpload.value = undefined
-  pausedDownload.value = undefined
   pendingSavedName = undefined
   pendingShare = undefined
   syncLocation()
@@ -407,9 +461,9 @@ function runMenuAction(action: 'rename' | 'download' | 'unzip') {
   const entry = menuEntry.value
   menu.value = null
   if (!entry) return
-  selectOne(entry.name)
+  if (action !== 'download') selectOne(entry.name)
   if (action === 'rename') ask('rename')
-  else if (action === 'download') void read(entry, 'download')
+  else if (action === 'download') requestDownload()
   else void act('unzip', { path: filePath(entry.name), dest: filePath() })
 }
 const menuPanel = ref<HTMLDivElement>()
@@ -584,7 +638,7 @@ function open(f: Entry) {
   if (f.kind === 'folder') go(place.value.node, [...place.value.path, f.name])
   else if (f.kind === 'file') void read(f, 'preview')
 }
-function ask(action: 'mkdir' | 'rename' | 'delete' | 'mkfile' | 'uploadAs') {
+function ask(action: Exclude<keyof typeof dialogTitles, 'share'>) {
   if (busy.value) return
   nameError.value = ''
   if (action === 'delete') deleteTargets.value = selection.value.map(item => item.name)
@@ -627,6 +681,12 @@ async function act(action: string, args: Record<string, string>, savedName?: str
 }
 function submit() {
   if (busy.value || mode.value === 'preview' || mode.value === 'share') return
+  if (mode.value === 'replaceDownload') {
+    void auth.token
+    if (replacement.value && download.value?.state === 'paused') downloads.start(replacement.value)
+    dialog.value?.close()
+    return
+  }
   if (mode.value === 'delete') {
     dialog.value?.close()
     void runBatch('delete', deleteTargets.value.map(target => filePath(target)))
@@ -708,6 +768,11 @@ async function uploadFiles(list: File[], total = list.length, skipped = 0) {
   let completed = 0
   let reason = ''
   try {
+    const pending = downloads.pendingRead(place.value.node)
+    if (pending) {
+      await pending.catch(() => {})
+      void auth.token
+    }
     for (const file of list) {
       if (signal.aborted) break
       const ordinal = total - list.length + completed + 1
@@ -736,19 +801,62 @@ async function uploadFiles(list: File[], total = list.length, skipped = 0) {
     notice.value = uploadSummary(total, 0, skipped)
   }
 }
+function requestDownload() {
+  void auth.token
+  const { node, path } = place.value
+  const items = selection.value
+  if (!node || !items.length || busy.value || downloading.value) return
+  if (items.some(item => item.kind !== 'file')) {
+    error.value = '打包下载只支持普通文件。如需下载文件夹，请先用「压缩」在主机中生成 ZIP。'
+    return
+  }
+  const files = items.map(({ name, size, modified }) => ({ name, size, modified }))
+  try { downloadSize(files) }
+  catch (e) { error.value = fileMessage(e); return }
+  const source = { node, path: [...path], files }
+  notice.value = ''
+  error.value = ''
+  if (download.value?.state === 'paused') {
+    const previous = download.value.source.files
+    const names = new Set(previous.map(file => file.name))
+    if (atSource.value && files.length === previous.length && files.every(file => names.has(file.name))) {
+      downloads.resume()
+    } else {
+      replacement.value = source
+      ask('replaceDownload')
+    }
+    return
+  }
+  downloads.start(source)
+}
+function locateDownload() {
+  void auth.token
+  const source = download.value?.source
+  if (source) go(source.node, source.path)
+}
+function showManifest() {
+  void auth.token
+  if (download.value) void manifest.value?.open()
+}
+function diagnoseDownload() {
+  void auth.token
+  const source = download.value?.source
+  if (source) desktop.value?.diagnoseLocation(source.node, source.path)
+}
+function stopDownload() {
+  downloads.cancel()
+  notice.value = '已停止下载'
+}
 function stopRead() {
-  const request = readRequest.value
-  if (!request) return
-  request.controller.abort()
-  notice.value = '已停止' + request.label
+  readRequest.value?.abort()
+  notice.value = '已停止核对'
 }
 function clearPreview() {
   if (imageURL.value) URL.revokeObjectURL(imageURL.value)
   imageURL.value = ''
   preview.value = ''
 }
-async function read(f: Entry, action: 'preview' | 'download' | 'compare', restart = false) {
-  // A session change invalidates the current location and its retained bytes.
+async function read(f: Entry, action: 'preview' | 'compare') {
   void auth.token
   const node = place.value.node
   if (!node || busy.value) return
@@ -756,54 +864,35 @@ async function read(f: Entry, action: 'preview' | 'download' | 'compare', restar
     error.value = '预览上限为 512 KiB，可选择下载'
     return
   }
-  if (f.size > maxTransfer) {
-    error.value = '单个文件上限为 128 MiB'
-    return
-  }
   const current = epoch
-  let download: HostDownload | undefined
-  if (action === 'download') {
-    const paused = pausedDownload.value
-    download = !restart && paused?.file.name === f.name ? paused.download : new HostDownload()
-    pausedDownload.value = undefined
-  }
-  const transfer: ActiveRead | undefined = action === 'preview' ? undefined : {
-    controller: new AbortController(), label: action === 'compare' ? '核对' : '下载',
-  }
-  readRequest.value = transfer
-  const signal = transfer?.controller.signal ?? controller.signal
+  const compare = action === 'compare' ? new AbortController() : undefined
+  readRequest.value = compare
   notice.value = ''
   busy.value = true
   error.value = ''
   try {
-    if (transfer) {
+    if (compare) {
+      const local = pausedUpload.value?.remaining[0]
+      if (!local || uploadConflict.value !== f || !canCompare.value) return
+      comparison.value = undefined
+      const { signal } = compare
       const path = filePath(f.name)
-      const label = '正在' + transfer.label + ' ' + f.name
-      const startOffset = download?.received ?? 0
-      progress.value = { label, percent: download?.progress ?? 0 }
-      const request: HostRead = {
+      progress.value = { label: '正在核对 ' + f.name, percent: 0 }
+      const same = await compareHostFile(local, {
         signal,
         readChunk: async (offset, revision) => {
           const result = await call<HostChunk>('read-chunk', { path, offset: String(offset), revision }, signal)
-          // Also catch a same-window login change while the final response was in flight.
           void auth.token
-          if (!signal.aborted && offset === startOffset) reconcileConnection(node)
+          if (!signal.aborted && offset === 0) reconcileConnection(node)
           return result
         },
         progress: percent => { if (progress.value) progress.value.percent = percent },
-      }
-      if (download) {
-        await download.save(f.name, request)
-      } else {
-        const local = pausedUpload.value?.remaining[0]
-        if (!local || uploadConflict.value !== f || !canCompare.value) return
-        comparison.value = undefined
-        const same = await compareHostFile(local, request)
-        if (current === epoch && !signal.aborted) comparison.value = same ? 'same' : 'different'
-      }
+      })
+      if (current === epoch && !signal.aborted) comparison.value = same ? 'same' : 'different'
       return
     }
     const encoded = await call<string>('read', { path: filePath(f.name) })
+    void auth.token
     if (current !== epoch || selected.value?.name !== f.name) return
     const data = Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0))
     const mime = (
@@ -830,13 +919,7 @@ async function read(f: Entry, action: 'preview' | 'download' | 'compare', restar
     dialog.value?.showModal()
   } catch (e) {
     if (current !== epoch) return
-    const reason = signal.aborted ? undefined : downloadInterruption(e)
-    if (download && (signal.reason === pauseReason || reason)) {
-      pausedDownload.value = { file: f, download, reason: reason ?? '' }
-    } else if (!signal.aborted) {
-      const message = fileMessage(e)
-      error.value = download ? { file: f, reason: message } : message
-    }
+    if (!compare?.signal.aborted) error.value = fileMessage(e)
   } finally {
     if (current === epoch) {
       readRequest.value = undefined
@@ -846,6 +929,8 @@ async function read(f: Entry, action: 'preview' | 'download' | 'compare', restar
   }
 }
 const unsubscribe = auth.onChange(() => {
+  downloads.cancel()
+  replacement.value = undefined
   clipboardLifetime.abort()
   clipboardLifetime = new AbortController()
   clip.value = null
@@ -870,13 +955,13 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   unsubscribe()
+  downloads.cancel()
   clearInterval(inventoryTimer)
   inventoryRequest?.abort()
   clipboardLifetime.abort()
   epoch++
   controller.abort()
-  readRequest.value?.controller.abort()
-  pausedDownload.value = undefined
+  readRequest.value?.abort()
   clearPreview()
 })
 </script>
@@ -884,7 +969,7 @@ onBeforeUnmount(() => {
 <template>
   <Teleport to="body"
     ><dialog ref="windowDialog" class="explorer" @cancel.prevent="$emit('close')" aria-label="文件管理">
-      <FileDesktop ref="desktop" :nodes="nodes" :recent="recentHosts" :shortcuts="shortcuts" :shortcut-error="shortcutError" @unpin="setPinned($event, false)" :busy="busy" :inventory-error="inventoryError" :loading="loadingNodes"
+      <FileDesktop ref="desktop" :nodes="nodes" :recent="recentHosts" :shortcuts="shortcuts" :shortcut-error="shortcutError" @unpin="setPinned($event, false)" :busy="busy || downloading" :inventory-error="inventoryError" :loading="loadingNodes"
         :transfer-status="transferStatus" @refresh="loadNodes" @navigate="go" @close-files="closeFiles" @exit="$emit('close')">
       <aside class="rail">
         <h1><AppIcon name="files" :size="23" /> 文件管理</h1>
@@ -945,6 +1030,13 @@ onBeforeUnmount(() => {
         <div class="toolbar">
           <template v-if="place.node"
             ><button :disabled="busy" @click="up">上级</button><span class="split" />
+            <button v-if="selection.length > 1 || selected?.kind === 'file'" class="download-action"
+              :disabled="busy || downloading"
+              :title="selection.length > 1 ? '打包为一个 ZIP 下载，不在主机上生成文件' : undefined"
+              @click="requestDownload"
+            >
+              <AppIcon name="download" :size="16" />{{ selection.length > 1 ? '打包下载' : '下载' }}
+            </button>
             <button :disabled="busy" @click="ask('mkdir')"><AppIcon name="files" />新建文件夹</button
             ><button :disabled="busy" @click="ask('mkfile')">新建文件</button
             ><button :disabled="busy" @click="uploader?.click()"><AppIcon name="save" />上传</button
@@ -960,14 +1052,7 @@ onBeforeUnmount(() => {
             <button :disabled="busy" @click="share">分享</button>
             <template v-if="selection.length"
               ><button :disabled="busy || selection.length !== 1" @click="ask('rename')">重命名</button
-              ><button :disabled="busy" @click="ask('delete')">删除</button
-              ><button
-                v-if="selection.length === 1 && selection[0]!.kind === 'file'"
-                :disabled="busy"
-                @click="read(selection[0]!, 'download')"
-              >
-                下载
-              </button></template
+              ><button :disabled="busy" @click="ask('delete')">删除</button></template
             ></template
           >
           <strong v-else>已注册主机</strong>
@@ -1014,27 +1099,39 @@ onBeforeUnmount(() => {
           <strong>{{ progress.percent }}%</strong>
           <span :title="progress.label">{{ progress.label }}</span>
           <button v-if="uploading" :disabled="stopping" @click="stopUpload">停止上传</button>
-          <button v-if="readRequest?.label === '下载'" @click="readRequest.controller.abort(pauseReason)">暂停下载</button>
-          <button v-if="readRequest" @click="stopRead">停止{{ readRequest.label }}</button>
+          <button v-if="readRequest" @click="stopRead">停止核对</button>
         </div>
-        <div v-if="!busy && (pausedDownload || pausedUpload)" class="transfer-queues">
-          <section v-if="pausedDownload" class="transfer-queue" :class="{ paused: !pausedDownload.reason }" aria-label="下载任务">
+        <div v-if="downloadProgress" class="transfer-progress download-progress" role="status">
+          <strong>{{ downloadProgress.percent }}%</strong>
+          <span :title="downloadProgress.label">{{ downloadProgress.label }}</span>
+          <button aria-label="查看下载清单" @click="showManifest"><AppIcon name="list" :size="15" />清单</button>
+          <button v-if="!atSource" class="source-link" :title="sourceLabel" :disabled="busy" @click="locateDownload">返回来源</button>
+          <button @click="downloads.pause">暂停下载</button>
+          <button @click="stopDownload">停止下载</button>
+        </div>
+        <div v-if="download?.state === 'paused' || (!busy && pausedUpload)" class="transfer-queues">
+          <section v-if="download?.state === 'paused'" class="transfer-queue download-queue" :class="{ paused: !download.reason }" aria-label="下载任务">
             <div role="status">
-              <strong>{{ pausedDownload.reason ? '下载中断' : '下载已暂停' }} · {{ pausedDownload.download.progress }}%</strong>
+              <div class="download-heading">
+                <strong>{{ download.reason ? '下载中断' : '下载已暂停' }} · {{ downloadPosition }}{{ download.percent }}%</strong>
+                <span v-if="!atSource" class="source-path" :title="sourceLabel">来源 · {{ sourceLabel }}</span>
+              </div>
               <p class="download-file">
-                <span :title="pausedDownload.file.name">{{ pausedDownload.file.name }}</span>
-                <span>{{ bytes(pausedDownload.download.received) }} / {{ bytes(pausedDownload.download.size || pausedDownload.file.size) }}</span>
+                <span :title="download.name">{{ download.name }}</span>
+                <span>{{ downloadAmount }}</span>
               </p>
-              <p v-if="pausedDownload.reason">{{ pausedDownload.reason }}</p>
+              <p v-if="download.reason">{{ download.reason }}</p>
             </div>
             <div class="queue-actions">
-              <button class="primary" @click="read(pausedDownload.file, 'download')">继续下载</button>
-              <button v-if="pausedDownload.download.received" @click="read(pausedDownload.file, 'download', true)">从头下载</button>
-              <button v-if="place.node && pausedDownload.reason && !error" @click="desktop?.diagnoseLocation(place.node, place.path)">诊断此目录</button>
-              <button @click="pausedDownload = undefined">取消下载</button>
+              <button class="primary" @click="downloads.resume()">继续下载</button>
+              <button aria-label="查看下载清单" @click="showManifest"><AppIcon name="list" :size="15" />清单</button>
+              <button v-if="!atSource" :disabled="busy" @click="locateDownload">返回来源</button>
+              <button v-if="download.reason && (!atSource || !error)" @click="diagnoseDownload">{{ atSource ? '诊断此目录' : '诊断来源目录' }}</button>
+              <button v-if="download.received || download.ordinal > 1" @click="downloads.resume(true)">从头下载</button>
+              <button @click="downloads.cancel">取消下载</button>
             </div>
           </section>
-          <section v-if="pausedUpload" class="transfer-queue" :class="{ verified: comparison === 'same' }" aria-label="上传队列">
+          <section v-if="!busy && pausedUpload" class="transfer-queue" :class="{ verified: comparison === 'same' }" aria-label="上传队列">
             <div role="status">
               <template v-if="comparison === 'same'">
                 <strong>核对完成 · 内容一致</strong>
@@ -1073,13 +1170,17 @@ onBeforeUnmount(() => {
             <h2>{{ title }}</h2>
             <p v-if="shortcutError" role="alert">{{ shortcutError }}</p>
             <p v-if="error || (!place.node && inventoryError)" role="alert">
-              <template v-if="typeof error === 'string'">{{ error || inventoryError }}</template>
-              <template v-else>
-                「{{ error.file.name }}」{{ error.reason }}
-                <button :disabled="busy" @click="read(error.file, 'download', true)">重新下载</button>
-              </template>
+              {{ error || inventoryError }}
               <button :disabled="busy" @click="refresh()">重新读取</button>
               <button v-if="place.node" @click="desktop?.diagnoseLocation(place.node, place.path)">诊断此目录</button>
+            </p>
+            <p v-if="download?.state === 'failed'" role="alert">
+              <template v-if="!atSource">{{ sourceLabel }} · </template>「{{ download.name }}」{{ download.reason }}
+              <button @click="downloads.resume(true)">重新下载</button>
+              <button v-if="!atSource" :disabled="busy" @click="locateDownload">返回来源</button>
+              <button v-else-if="!error" :disabled="busy" @click="downloads.cancel(); refresh()">重新读取</button>
+              <button v-if="!atSource || !error" @click="diagnoseDownload">{{ atSource ? '诊断此目录' : '诊断来源目录' }}</button>
+              <button @click="downloads.cancel">关闭提示</button>
             </p>
             <p v-if="busy && !progress" role="status">正在处理…</p>
             <div v-if="place.node && layout === 'list'" class="cols" role="row">
@@ -1111,16 +1212,17 @@ onBeforeUnmount(() => {
                 @dblclick.stop="open(f)"
                 @contextmenu.stop="showMenu($event, f)"
                 @keydown.enter.prevent="open(f)"
+                @keydown.space.prevent="toggle(f)"
               >
                 <span
-                  v-if="layout === 'list'"
                   class="tick"
                   :class="{ on: picked.has(f.name) }"
                   role="checkbox"
                   :aria-checked="picked.has(f.name)"
                   :aria-label="'选择 ' + f.name"
                   @click.stop="toggle(f)"
-                />
+                  @dblclick.stop
+                ><AppIcon v-if="picked.has(f.name)" name="check" :size="13" /></span>
                 <span class="namecell">
                   <span v-if="f.kind === 'folder'" class="folder" /><span
                     v-else
@@ -1152,7 +1254,7 @@ onBeforeUnmount(() => {
               <button v-if="place.node" @click="share">分享</button>
               <button v-if="menuEntry" @click="details = true; menu = null">属性</button>
               <button v-if="menuEntry" :disabled="busy" @click="runMenuAction('rename')">重命名</button>
-              <button v-if="menuEntry?.kind === 'file'" :disabled="busy" @click="runMenuAction('download')">下载</button>
+              <button v-if="menuEntry && (selection.length > 1 || menuEntry.kind === 'file')" :disabled="busy || downloading" @click="runMenuAction('download')">{{ selection.length > 1 ? '打包下载' : '下载' }}</button>
               <button v-if="selection.length" :disabled="busy" @click="menu = null; ask('delete')">删除</button>
             </div>
             <p v-if="!busy && !error && !(place.node ? entries : hosts).length" class="empty">
@@ -1188,8 +1290,8 @@ onBeforeUnmount(() => {
             {{ Math.ceil(entries.length / 100) }}
             <button :disabled="place.page * 100 >= entries.length" @click="place.page++">下一页</button>
           </div>
-          <span v-if="progress" class="meter" role="progressbar" :aria-label="progress.label" :aria-valuenow="progress.percent" aria-valuemin="0" aria-valuemax="100"
-            ><i :style="{ width: progress.percent + '%' }"
+          <span v-if="meter" class="meter" role="progressbar" :aria-label="meter.label" :aria-valuenow="meter.percent" aria-valuemin="0" aria-valuemax="100"
+            ><i :style="{ width: meter.percent + '%' }"
           /></span>
           <span v-else-if="notice || clipboardHint">{{ notice || clipboardHint }}</span>
           <button v-if="selected && selected.kind !== 'other'" class="open-entry" :disabled="busy" @click="open(selected)">
@@ -1198,7 +1300,10 @@ onBeforeUnmount(() => {
         </footer>
       </div>
       </FileDesktop>
-      <dialog ref="dialog" class="prompt" @cancel.stop @close="clearPreview">
+      <DownloadManifest v-if="download && download.state !== 'failed'" ref="manifest"
+        :task="download" :location="sourceLabel" :amount="downloadAmount" :away="!atSource" :busy="busy"
+        @toggle="downloading ? downloads.pause() : downloads.resume()" @locate="locateDownload" />
+      <dialog ref="dialog" class="prompt" @cancel.stop @close="clearPreview(); replacement = undefined">
         <form @submit.prevent="submit">
           <h3>{{ mode === 'preview' ? selected?.name : dialogTitles[mode] }}</h3>
           <template v-if="mode === 'preview'"
@@ -1208,6 +1313,9 @@ onBeforeUnmount(() => {
           <template v-else-if="mode === 'share'">
             <p>链接只在已登录的个人管理员之间打开，不会对外公开下载。</p>
             <input :value="shareURL" readonly aria-label="分享链接" />
+          </template>
+          <template v-else-if="mode === 'replaceDownload' && download && replacement">
+            <p>将清除「{{ sourceLabel }} / {{ download.name }}」已接收的 {{ bytes(download.received) }}，开始下载新选择的 {{ replacement.files.length }} 个文件。</p>
           </template>
           <template v-else-if="mode === 'delete'">
             <p>{{ deleteTargets.length > 1 ? '删除选中的 ' + deleteTargets.length + ' 项？' : '删除「' + deleteTargets[0] + '」？' }}仅可删除文件或空目录。</p>
@@ -1224,7 +1332,7 @@ onBeforeUnmount(() => {
           <div>
             <button type="button" @click="dialog?.close()">{{ mode === 'preview' || busy ? '关闭' : '取消' }}</button
             ><button v-if="mode !== 'preview' && mode !== 'share'" class="primary" :disabled="busy">
-              {{ mode === 'delete' ? '确认删除' : busy ? '保存中…' : '确定' }}
+              {{ mode === 'delete' ? '确认删除' : mode === 'replaceDownload' ? '替换并下载' : busy ? '保存中…' : '确定' }}
             </button>
           </div>
         </form>

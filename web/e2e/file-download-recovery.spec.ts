@@ -189,7 +189,7 @@ test('permission denial and malformed responses drop the checkpoint without savi
   expect(offsets().slice(-3)).toEqual([0, block, block * 2])
 })
 
-for (const action of ['cancel', 'navigate', 'switch account']) {
+for (const action of ['cancel', 'close window', 'switch account']) {
   test(action + ' clears the checkpoint even when opening the same file', async ({ page }, info) => {
     const name = action + '-' + info.project.name + '.bin'
     const { panel, offsets, finish } = await openDownload(page, name)
@@ -197,8 +197,9 @@ for (const action of ['cancel', 'navigate', 'switch account']) {
     if (action === 'cancel') {
       await button(page, '取消下载').click()
     } else {
-      if (action === 'navigate') {
-        await button(page, '上级').click()
+      if (action === 'close window') {
+        await button(page, '关闭窗口').click()
+        await page.getByRole('region', { name: '桌面快捷方式' }).getByRole('button', { name: '我的电脑' }).click()
       } else {
         await page.evaluate(token => {
           const frame = document.createElement('iframe')

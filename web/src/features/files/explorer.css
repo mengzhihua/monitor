@@ -157,6 +157,11 @@ header input {
 .toolbar button {
   font-size: 13px;
 }
+.toolbar .download-action {
+  color: #1d57ad;
+  background: #eaf2ff;
+  border-color: #c3d9f9;
+}
 .spacer {
   flex: 1;
 }
@@ -235,10 +240,23 @@ select {
   min-width: 0;
   max-width: 100%;
 }
-.download-file {
+.download-file,
+.download-heading {
   display: flex;
   gap: 8px;
   white-space: nowrap;
+}
+.download-heading strong {
+  flex: none;
+}
+.source-path {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.download-progress .source-link {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .download-file span:first-child,
 .open-entry span {
@@ -294,6 +312,7 @@ h2 {
   transition: background-color 0.1s;
 }
 .grid .item {
+  position: relative;
   flex-direction: column;
   justify-content: flex-start;
   padding: 14px 6px;
@@ -320,16 +339,38 @@ h2 {
   font-size: 12px;
 }
 .tick {
-  width: 14px;
-  height: 14px;
+  width: 17px;
+  height: 17px;
+  display: grid;
+  place-items: center;
+  position: relative;
   border: 1px solid #9aabc0;
-  border-radius: 3px;
+  border-radius: 4px;
   background: #fff;
+}
+.tick::after {
+  content: '';
+  position: absolute;
+  inset: -7px;
+}
+.grid .tick {
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  z-index: 1;
+}
+@media (hover: hover) and (pointer: fine) {
+  .grid .item:not(:hover, :focus-visible, .chosen) .tick {
+    opacity: 0;
+  }
+  .grid:has(.chosen) .item:not(:hover, :focus-visible, .chosen) .tick {
+    opacity: 1;
+  }
 }
 .tick.on {
   background: #2266cd;
   border-color: #2266cd;
-  box-shadow: inset 0 0 0 2px #fff;
+  color: white;
 }
 .items.grid.small {
   grid-template-columns: repeat(auto-fill, minmax(86px, 1fr));
@@ -593,11 +634,38 @@ pre {
   .transfer-progress button {
     padding-inline: 5px;
   }
+  .download-progress {
+    flex-wrap: wrap;
+    gap: 2px 6px;
+  }
+  .download-progress span {
+    flex: 1 1 calc(100% - 124px);
+  }
   .transfer-queue {
     padding: 10px 12px;
   }
   .queue-actions button {
     padding: 7px;
+  }
+  .download-queue {
+    gap: 5px;
+    padding: 7px 10px;
+  }
+  .download-queue > [role='status'] {
+    width: 100%;
+  }
+  .download-queue p {
+    margin: 1px 0 0;
+  }
+  .download-queue .queue-actions {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    max-width: 100%;
+    white-space: nowrap;
+  }
+  .download-queue .queue-actions button {
+    flex: none;
+    padding-inline: 6px;
   }
   .pane {
     padding: 12px;
@@ -624,6 +692,16 @@ pre {
     flex-wrap: wrap;
     overflow-wrap: anywhere;
     padding-bottom: max(10px, env(safe-area-inset-bottom));
+  }
+}
+
+@media (max-height: 650px) {
+  /* A sticky heading can cover the entire list when a transfer needs attention. */
+  .cols {
+    position: static;
+  }
+  .transfer-queues {
+    max-height: min(42%, 24dvh);
   }
 }
 
