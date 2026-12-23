@@ -1,7 +1,10 @@
+import type { Hardware, HardwareReadings } from '../monitoring/hardware'
 import type { AlertRuleSpec } from '../alarms/types'
 
 export type NodeStatus = 'live' | 'stale' | 'offline'
 export interface NodeInfo {
+  hardware?: Hardware
+  readings?: HardwareReadings
   id: string; hostname: string; os: string; arch: string; labels: Record<string, string> | null; update_every: number
   version: string; status: NodeStatus; local: boolean; first_seen: number; last_seen: number; last_data?: number
   charts_count: number; alarms: { warning: number; critical: number }; functions?: string[]; peer?: string

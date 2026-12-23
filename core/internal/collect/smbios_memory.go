@@ -16,14 +16,13 @@ type smbiosMemoryConfig struct {
 }
 
 type smbiosDIMM struct {
-	locator     string
-	size, speed float64
+	locator                              string
+	size, speed, configured, reportedMHz float64
 }
 
 type smbiosMemoryCollector struct {
 	cfg  smbiosMemoryConfig
 	run  func(ctx context.Context, name string, args ...string) ([]byte, error)
-	seen map[string]bool
 	last time.Time
 }
 
@@ -57,7 +56,6 @@ func (s *smbiosMemoryCollector) Init(reg *registry.Registry) error {
 	if s.run == nil {
 		s.run = execRun(s.cfg.Timeout)
 	}
-	s.seen = map[string]bool{}
 	dimms, err := s.dimms(context.Background())
 	if err != nil {
 		return err
@@ -78,22 +76,31 @@ func (s *smbiosMemoryCollector) Collect(ctx context.Context, reg *registry.Regis
 	}
 	for _, d := range dimms {
 		id := sanitizeID(d.locator)
-		if !s.seen[id] {
-			s.seen[id] = true
-			for _, ch := range []*registry.Chart{
-				{ID: "smbios.memory.size." + id, Context: "smbios.memory.size", Title: "Memory module size", Units: "bytes", Priority: 61900,
-					Dimensions: []*registry.Dimension{{ID: "size"}}},
-				{ID: "smbios.memory.speed." + id, Context: "smbios.memory.speed", Title: "Memory module speed", Units: "MT/s", Priority: 61910,
-					Dimensions: []*registry.Dimension{{ID: "speed"}}},
-			} {
-				ch.Family, ch.Plugin, ch.Module = "smbios_memory", "smbios_memory", "smbios_memory"
-				reg.AddChart(ch)
-			}
-		}
-		_ = reg.Collect("smbios.memory.size."+id, now, map[string]float64{"size": d.size})
-		_ = reg.Collect("smbios.memory.speed."+id, now, map[string]float64{"speed": d.speed})
+		s.recordDIMM(reg, now, id, "size", "Memory module size", "bytes", d.size)
+		s.recordDIMM(reg, now, id, "speed", "Memory module speed", "MT/s", d.speed)
+		s.recordDIMM(reg, now, id, "configured_speed", "Configured memory speed", "MT/s", d.configured)
+		s.recordDIMM(reg, now, id, "reported_clock", "Reported memory clock", "MHz", d.reportedMHz)
 	}
 	return nil
+}
+
+// Do not publish a zero for "Unknown" or re-label a firmware clock in MHz as MT/s.
+func (s *smbiosMemoryCollector) recordDIMM(reg *registry.Registry, now time.Time, id, field, title, unit string, value float64) {
+	if !(value > 0) || field != "size" && value > 1000000 {
+		return
+	}
+	ctx := "smbios.memory." + field
+	key := ctx + "." + id
+	if _, ok := reg.Chart(key); !ok {
+		priority := 61910
+		if field == "size" {
+			priority = 61900
+		}
+		reg.AddChart(&registry.Chart{ID: key, Context: ctx, Title: title, Units: unit, Priority: priority,
+			Family: s.Name(), Plugin: s.Name(), Module: s.Name(), UpdateEvery: int(smbiosEvery / time.Second),
+			Dimensions: []*registry.Dimension{{ID: field}}})
+	}
+	_ = reg.Collect(key, now, map[string]float64{field: value})
 }
 
 func (s *smbiosMemoryCollector) dimms(ctx context.Context) ([]smbiosDIMM, error) {
@@ -155,8 +162,20 @@ func parseSMBIOSMemory(s string) []smbiosDIMM {
 			default:
 				cur.size = n
 			}
-		case strings.HasPrefix(t, "Speed:"):
-			cur.speed = firstFloat(t)
+		case strings.HasPrefix(t, "Speed:"), strings.HasPrefix(t, "Configured Memory Speed:"), strings.HasPrefix(t, "Configured Clock Speed:"):
+			name, raw, _ := strings.Cut(t, ":")
+			switch {
+			case strings.HasSuffix(raw, " MHz"):
+				if name != "Speed" || cur.reportedMHz == 0 {
+					cur.reportedMHz = firstFloat(raw)
+				}
+			case strings.HasSuffix(raw, " MT/s"):
+				if name == "Speed" {
+					cur.speed = firstFloat(raw)
+				} else {
+					cur.configured = firstFloat(raw)
+				}
+			}
 		}
 	}
 	flush()

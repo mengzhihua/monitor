@@ -44,6 +44,9 @@ func (s *Server) serveInfo(w http.ResponseWriter, r *http.Request, api int) {
 		},
 		"user": userOf(r),
 	}
+	if samples := s.reg.HardwareReadings(time.Now().Unix(), true); len(samples) > 0 {
+		out["readings"] = samples
+	}
 	if s.opt.Commit != "" {
 		out["commit"] = s.opt.Commit
 	}

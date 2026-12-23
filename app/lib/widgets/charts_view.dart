@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../api/client.dart';
 import '../api/models.dart';
 import '../state/chart_series.dart';
+import 'hardware_card.dart';
 
 /// Chart list grouped by family, with history from `/api/v1/data` and live
 /// updates from the WebSocket for the charts currently on screen.
@@ -15,11 +16,17 @@ class ChartsView extends StatefulWidget {
     required this.client,
     this.node,
     this.active = true,
+    this.hardware,
+    this.status = 'live',
+    this.refreshNodes,
   });
 
   final ApiClient client;
   final String? node;
   final bool active;
+  final HostHardware? hardware;
+  final String status;
+  final Future<void> Function()? refreshNodes;
 
   @override
   State<ChartsView> createState() => _ChartsViewState();
@@ -36,6 +43,8 @@ class _ChartsViewState extends State<ChartsView> {
   final _activeCharts = <String, Chart>{};
   final _activeOwners = <String, Object>{};
   final _historyRequests = <String, Object>{};
+  final _hardware = StreamController<LiveSample>.broadcast();
+  Object? _hardwareOwner;
   LiveSubscription? _live;
   StreamSubscription<LiveSample>? _liveSub;
   Set<String> _subscribed = {};
@@ -84,6 +93,7 @@ class _ChartsViewState extends State<ChartsView> {
     _stopLive();
     _activeCharts.clear();
     _activeOwners.clear();
+    _hardwareOwner = null;
     _historyRequests.clear();
     for (final series in _series.values) {
       series.dispose();
@@ -100,6 +110,7 @@ class _ChartsViewState extends State<ChartsView> {
     ++_loadGeneration;
     ++_sourceGeneration;
     _filter.dispose();
+    unawaited(_hardware.close());
     _refresh?.cancel();
     _subscriptionUpdate?.cancel();
     _stopLive();
@@ -113,6 +124,9 @@ class _ChartsViewState extends State<ChartsView> {
     if (!widget.active) return Future.value();
     final pending = _loadPending;
     if (pending != null) return pending;
+    if (!_loading && (widget.hardware != null || widget.node != null)) {
+      unawaited(widget.refreshNodes?.call());
+    }
     final operation = _readCharts();
     _loadPending = operation;
     return operation.whenComplete(() {
@@ -163,6 +177,7 @@ class _ChartsViewState extends State<ChartsView> {
       (c) =>
           matches(c.id) ||
           matches(c.title) ||
+          matches(HostHardware.titles[c.id] ?? '') ||
           matches(c.family) ||
           matches(c.units) ||
           c.dimensions.any(
@@ -185,9 +200,10 @@ class _ChartsViewState extends State<ChartsView> {
 
   void _syncLive() {
     if (!mounted) return;
-    final ids = widget.active && _windowSeconds <= 1200
-        ? _activeCharts.keys.toSet()
-        : <String>{};
+    final ids = <String>{
+      if (widget.active && _windowSeconds <= 1200) ..._activeCharts.keys,
+      if (widget.active && _hardwareOwner != null) ...HostHardware.metrics,
+    };
     if (ids.isEmpty) {
       _stopLive();
       return;
@@ -205,7 +221,16 @@ class _ChartsViewState extends State<ChartsView> {
     _subscribed = ids;
     _liveSub = live.samples.listen(
       (sample) {
-        if (_live != live || !_activeCharts.containsKey(sample.chart)) return;
+        if (_live != live) return;
+        final target = widget.node == 'local' ? '' : widget.node ?? '';
+        if ((sample.node ?? '') != target) return;
+        if (_hardwareOwner != null &&
+            HostHardware.metrics.contains(sample.chart)) {
+          _hardware.add(sample);
+        }
+        if (_windowSeconds > 1200 || !_activeCharts.containsKey(sample.chart)) {
+          return;
+        }
         final series = _series[sample.chart];
         if (series != null &&
             series.window == _windowSeconds &&
@@ -238,6 +263,18 @@ class _ChartsViewState extends State<ChartsView> {
       }
       _syncLive();
     });
+  }
+
+  void _setHardwareActive(bool active, Object owner) {
+    if (active) {
+      if (identical(_hardwareOwner, owner)) return;
+      _hardwareOwner = owner;
+    } else if (identical(_hardwareOwner, owner)) {
+      _hardwareOwner = null;
+    } else {
+      return;
+    }
+    _queueSubscriptionUpdate();
   }
 
   void _setChartActive(Chart chart, bool active, Object owner) {
@@ -355,6 +392,7 @@ class _ChartsViewState extends State<ChartsView> {
     if (_error != null && _charts.isEmpty) {
       return _ErrorRetry(message: _error!, onRetry: _load);
     }
+    final hardware = _filter.text.trim().isEmpty ? widget.hardware : null;
     final families = <String, List<Chart>>{};
     for (final chart in _visible) {
       families
@@ -455,8 +493,25 @@ class _ChartsViewState extends State<ChartsView> {
                 child: ListView.builder(
                   key: ValueKey(source),
                   physics: const AlwaysScrollableScrollPhysics(),
-                  itemCount: entries.isEmpty ? 1 : entries.length,
+                  itemCount:
+                      (entries.isEmpty ? 1 : entries.length) +
+                      (hardware == null ? 0 : 1),
                   itemBuilder: (context, index) {
+                    if (hardware != null && index == 0) {
+                      return HardwareCard(
+                        key: ValueKey('hardware:$source'),
+                        hardware: hardware,
+                        status: widget.status,
+                        active: widget.active,
+                        samples: _hardware.stream,
+                        visibility: (active, owner) {
+                          if (mounted && source == _sourceGeneration) {
+                            _setHardwareActive(active, owner);
+                          }
+                        },
+                        openMetric: (id) => setState(() => _filter.text = id),
+                      );
+                    }
                     if (entries.isEmpty) {
                       return Padding(
                         padding: const EdgeInsets.all(24),
@@ -468,7 +523,7 @@ class _ChartsViewState extends State<ChartsView> {
                         ),
                       );
                     }
-                    final entry = entries[index];
+                    final entry = entries[hardware == null ? index : index - 1];
                     if (entry.charts.isEmpty) {
                       return Padding(
                         key: ValueKey('family:${entry.family}'),
@@ -596,7 +651,8 @@ class _ChartCardState extends State<ChartCard> {
                   children: [
                     Expanded(
                       child: Text(
-                        c.title.isEmpty ? c.id : c.title,
+                        HostHardware.titles[c.id] ??
+                            (c.title.isEmpty ? c.id : c.title),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: Theme.of(context).textTheme.titleSmall,

@@ -248,6 +248,10 @@ button:focus-visible {
   gap: 12px;
   flex-wrap: wrap;
 }
+.host-info > .hw {
+  flex: 1 1 100%;
+  margin: 0;
+}
 .host-symbol {
   color: #298998;
 }

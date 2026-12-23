@@ -36,6 +36,10 @@ func referenceProcessTable(a *appsCollector, args map[string]string) Table {
 			if rows[i].RSS != rows[j].RSS {
 				return rows[i].RSS > rows[j].RSS
 			}
+		case "threads":
+			if rows[i].Threads != rows[j].Threads {
+				return rows[i].Threads > rows[j].Threads
+			}
 		case "pid":
 			return rows[i].PID < rows[j].PID
 		default:
@@ -65,7 +69,7 @@ func processQueryFixture(n int) []ProcessRow {
 	for i := range rows {
 		rows[i] = ProcessRow{PID: int32(i + 1), PPID: 1, Name: "fixture",
 			Group: fmt.Sprintf("group%d", i%10), CPU: float64(i % 7), RSS: uint64(i%5) * 1024,
-			Threads: 2, Cmdline: "fixture --sample"}
+			Threads: int32(i%23 + 1), Cmdline: "fixture --sample"}
 	}
 	rng := rand.New(rand.NewSource(42))
 	rng.Shuffle(n, func(i, j int) { rows[i], rows[j] = rows[j], rows[i] })
@@ -78,7 +82,7 @@ func TestAppsProcessQueryMatchesFullSort(t *testing.T) {
 		a := &appsCollector{published: append([]ProcessRow(nil), original...), last: time.Unix(1700000000, 0)}
 		for _, limit := range []int{0, 1, 2, 200, n, n + 10} {
 			a.cfg.Top = limit
-			for _, order := range []string{"", "cpu", "rss", "mem", "pid", "unknown"} {
+			for _, order := range []string{"", "cpu", "rss", "mem", "pid", "threads", "unknown"} {
 				for _, group := range []string{"", "group0", "group9", "missing"} {
 					args := map[string]string{"sort": order, "group": group}
 					got, want := a.processes(args), referenceProcessTable(a, args)

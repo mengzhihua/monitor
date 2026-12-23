@@ -3,6 +3,7 @@ import { operationsApi as api } from '../../api/operations/client'
 import { ApiError } from '../../api/transport'
 import type { OperationsSnapshot } from '../../api/operations/types'
 import { usePolling } from '../../polling'
+import { hardwareSearch } from '../../hardware'
 import type { OperationsFilters } from './useOperationsFilters'
 
 /** Owns foreground polling, debounced reads and invalidation of obsolete responses. */
@@ -68,7 +69,7 @@ export function useOperationsOverview(filters: OperationsFilters) {
   const filteredNodes = computed(() => {
     const q = query.value.trim().toLowerCase()
     return (snapshot.value?.nodes || []).filter(n => (nodeStatus.value === 'all' || n.status === nodeStatus.value)
-      && (!q || `${n.hostname} ${n.id} ${n.os} ${JSON.stringify(n.labels)}`.toLowerCase().includes(q)))
+      && (snapshot.value?.page || !q || `${n.hostname} ${n.id} ${n.os} ${n.arch} ${JSON.stringify(n.labels)} ${hardwareSearch(n.hardware)}`.toLowerCase().includes(q)))
       .sort((a,b) => (b.alarms?.critical || 0) - (a.alarms?.critical || 0) || a.hostname.localeCompare(b.hostname))
   })
   const problems = computed(() => {

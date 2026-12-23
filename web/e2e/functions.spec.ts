@@ -26,7 +26,7 @@ async function fixture(page: Page, functions: () => FunctionInfo[], invoke: (rou
     if (url.pathname === '/api/v1/function') return invoke(route, url)
     const replies: Record<string, unknown> = {
       '/api/v1/info': { version: 'test', mode: 'agent', uptime: 1, charts_count: 0, metrics_count: 0, collectors: [], alarms: null,
-        host: { id: 'local', hostname: 'local', os: 'linux', arch: 'amd64', labels: {}, update_every: 1 }, user: { name: 'ops', role: 'troubleshooter' } },
+        host: { id: 'local', hostname: 'local', os: 'linux', arch: 'amd64', labels: {}, update_every: 1, hardware: { memory_bytes: 16 * 2 ** 30 } }, user: { name: 'ops', role: 'troubleshooter' } },
       '/api/v1/charts': { charts: {} }, '/api/v1/functions': functions(), '/api/v1/alarms': { alarms: {} },
       '/api/v1/auth/oidc/status': { enabled: false },
     }
@@ -151,6 +151,41 @@ test('built-in diagnostics still poll, pass sorting and refresh when visible', a
   expect(calls).toHaveLength(3)
   await visible(page, true)
   await expect.poll(() => calls.length).toBe(4)
+})
+
+test('process snapshot can freeze, sort locally and resume with server-side thread ranking', async ({ page }) => {
+  const calls: string[] = []
+  const panel = await fixture(page, () => [{ name: 'processes', help: 'processes', timeout: 5 }], async (route, url) => {
+    calls.push(url.searchParams.get('sort')!)
+    await route.fulfill({ json: { function: 'processes', time: 200, result: {
+      columns: ['pid', 'name', 'cpu', 'rss', 'threads'], total: 48, collected_at: 150,
+      rows: [{ pid: 17, name: 'worker', cpu: 112.5, rss: 2 ** 30, threads: 2 },
+        { pid: 2, name: 'queue', cpu: 1.9, rss: 2 ** 31, threads: 38 }],
+    } } })
+  })
+  const first = panel.locator('tbody tr').first()
+  await expect(first).toContainText('worker')
+  await expect(first).toContainText('112.5%')
+  await panel.getByRole('button', { name: '暂停刷新' }).click()
+  const count = calls.length
+  await panel.getByRole('button', { name: '常驻内存 ↓' }).click()
+  await expect(first).toContainText('queue')
+  await expect(first).toContainText('12.5%')
+  await panel.getByRole('button', { name: '线程数 ↓' }).click()
+  await panel.getByLabel('筛选函数结果').fill('worker')
+  await expect(panel.locator('tbody tr')).toHaveCount(1)
+  await visible(page, false)
+  await visible(page, true)
+  await page.clock.runFor(5000)
+  expect(calls).toHaveLength(count)
+  await panel.getByLabel('筛选函数结果').fill('')
+  await panel.getByRole('button', { name: '继续刷新' }).click()
+  await expect.poll(() => calls.at(-1)).toBe('threads')
+  await expect(first).toContainText('queue')
+  await panel.getByRole('columnheader', { name: 'PID', exact: true }).press('Enter')
+  await expect.poll(() => calls.at(-1)).toBe('pid')
+  await expect(first).toContainText('queue')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 })
 
 test('removing a function from the live directory cancels its result without calling its replacement', async ({ page }) => {

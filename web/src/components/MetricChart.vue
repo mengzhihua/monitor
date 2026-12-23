@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import type { Chart } from '../api/monitoring/types'
+import { coreClocks, coresID, hardwareLabel, hardwareTitles } from '../hardware'
 import { metricHelp, dimensionHelp, unitHelp } from '../metricHelp'
 import { chartCSV } from '../chartExport'
 import { historyEnd, localDateTime, summarizeSeries } from '../chartInspection'
@@ -18,6 +19,10 @@ const anchor = ref<number | null>(props.end ?? null)
 const endInput = ref(localDateTime(props.end ?? Math.floor(Date.now()/1000)))
 const rangeError = ref('')
 const inspectedDimension = ref('')
+const inspectingCores = ref(false)
+const coreRows = computed(() => inspectingCores.value && props.chart.id === coresID
+  ? coreClocks(series.value.dimensions, series.value.values) : [])
+const maxClock = computed(() => Math.max(1, ...coreRows.value.map(row => row.mhz ?? 0)))
 const card = ref<HTMLDivElement>()
 const el = ref<HTMLDivElement>()
 const { series, sampleCount, snapshotReady, loading, sampleStep, dataNode,
@@ -42,10 +47,11 @@ const touchSample = computed(() => {
 })
 const summaries = computed(() => series.value.dimensions.map((id, index) => {
   const dimension = props.chart.dimensions.find(dimension => dimension.id === id)
-  return { id, name: dimension?.name || id,
+  return { id, name: hardwareLabel(props.chart.id, id) || dimension?.name || id,
     help: dimension ? dimensionHelp(props.chart, dimension) : metricHelp(props.chart),
     ...summarizeSeries(series.value.values[index] || []) }
 }))
+const title = computed(() => Object.hasOwn(hardwareTitles, props.chart.id) ? hardwareTitles[props.chart.id] : props.chart.title)
 const help = computed(() => metricHelp(props.chart))
 const rangeLabel = computed(() => anchor.value === null ? `跟随当前时间 · 最近 ${props.window / 60} 分钟`
   : `固定历史时段：${new Date((anchor.value-props.window)*1000).toLocaleString()} — ${new Date(anchor.value*1000).toLocaleString()}`)
@@ -92,7 +98,7 @@ onBeforeUnmount(() => { disposed = true; dialog.value?.close() })
   <div ref="card" class="card" :class="{ anom: anchor === null && chart.anomaly }">
     <div class="head">
       <div>
-        <span class="title" :title="help">{{ chart.title }}</span>
+        <span class="title" :title="help">{{ title }}</span>
         <span class="id" :title="help">{{ chart.id }}</span>
         <span v-if="anchor === null && (anomalous || chart.anomaly)" class="anom">ANOM</span>
       </div>
@@ -119,9 +125,23 @@ onBeforeUnmount(() => { disposed = true; dialog.value?.close() })
       <ul><li v-for="dim in chart.dimensions.filter(d => !d.hidden)" :key="dim.id">{{ dimensionHelp(chart, dim) }}</li></ul>
     </details>
     <div ref="el" class="plot"></div>
+    <details v-if="chart.id === coresID && snapshotReady && sampleCount && touchSample" class="core-table"
+      :open="inspectingCores" @toggle="inspectingCores = ($event.target as HTMLDetailsElement).open">
+      <summary>分核频率明细 · {{ series.dimensions.length }} 个通道</summary>
+      <template v-if="inspectingCores">
+        <p>末行采样 {{ new Date(touchSample.timestamp * 1000).toLocaleString() }} · 按本行最高主频比较</p>
+        <div class="core-rows">
+          <div v-for="row in coreRows" :key="row.id" class="core-row">
+            <span>{{ row.name }}</span>
+            <strong>{{ row.mhz === null ? '缺失' : Math.round(row.mhz) + ' MHz' }}</strong>
+            <div aria-hidden="true"><i v-if="row.mhz !== null" :style="{width: row.mhz / maxClock * 100 + '%'}" /></div>
+          </div>
+        </div>
+      </template>
+    </details>
     <div v-if="snapshotReady && sampleCount && touchSample" class="touch-sample" aria-label="已加载末行采样">
       <div class="touch-sample-heading"><b>已加载末行</b><span v-if="sampleStep && sampleStep > (chart.update_every || 1)">采样间隔 {{ sampleStep }} 秒</span></div>
-      <label>查看维度<select :value="touchSample.id" @change="inspectedDimension = ($event.target as HTMLSelectElement).value"><option v-for="dim in chart.dimensions.filter(d => !d.hidden)" :key="dim.id" :value="dim.id">{{ dim.name || dim.id }}</option></select></label>
+      <label>查看维度<select :value="touchSample.id" @change="inspectedDimension = ($event.target as HTMLSelectElement).value"><option v-for="dim in chart.dimensions.filter(d => !d.hidden)" :key="dim.id" :value="dim.id">{{ hardwareLabel(chart.id, dim.id) || dim.name || dim.id }}</option></select></label>
       <p class="touch-sample-value"><strong>{{ touchSample.value === null ? '缺失' : fmt(touchSample.value) }}</strong><span v-if="touchSample.value !== null">{{ chart.units }}</span></p>
       <p class="touch-sample-time">采样时间 <time :datetime="new Date(touchSample.timestamp * 1000).toISOString()">{{ new Date(touchSample.timestamp * 1000).toLocaleString() }}</time><span v-if="touchSample.value === null"> · 不按 0 处理</span></p>
     </div>
@@ -132,8 +152,8 @@ onBeforeUnmount(() => { disposed = true; dialog.value?.close() })
       <p class="data-note">已加载采样统计 · {{ chart.units }}。均值为非空采样的算术平均，长范围可能已聚合；非空采样数不代表服务可用率。</p>
       <div class="table-scroll" tabindex="0" aria-label="采样统计横向滚动区"><table aria-label="各维度采样统计"><thead><tr><th>指标维度</th><th title="最后一行采样中的值，缺失显示 —，不向前填充。">末行值</th><th title="已加载非空采样的最小值，不包含缺失值。">最小值</th><th title="已加载非空采样的最大值，不包含缺失值。">最大值</th><th title="仅对已加载的有限数值取算术平均；缺失不按 0 计算。">平均值</th><th title="已加载行中的有效数值数量 / 总行数，不是采集成功率。">非空采样</th></tr></thead><tbody><tr v-for="s in summaries" :key="s.id"><th :title="s.help">{{ s.name }}</th><td>{{ s.last === null ? '—' : fmt(s.last) }}</td><td>{{ s.min === null ? '—' : fmt(s.min) }}</td><td>{{ s.max === null ? '—' : fmt(s.max) }}</td><td>{{ s.mean === null ? '—' : fmt(s.mean) }}</td><td>{{ s.count }} / {{ s.total }}</td></tr></tbody></table></div>
     </div>
-    <dialog v-if="!detail" ref="dialog" class="chart-dialog" :aria-label="`${chart.title} 放大图表`" @close="closeDetail">
-      <div class="dialog-heading"><b>{{ chart.title }}</b><button type="button" autofocus @click="closeDetail"><AppIcon name="close" :size="14" />关闭放大图表</button></div>
+    <dialog v-if="!detail" ref="dialog" class="chart-dialog" :aria-label="`${title} 放大图表`" @close="closeDetail">
+      <div class="dialog-heading"><b>{{ title }}</b><button type="button" autofocus @click="closeDetail"><AppIcon name="close" :size="14" />关闭放大图表</button></div>
       <MetricChart v-if="zoomed" :chart="chart" :window="window" :end="anchor" detail />
       <p class="dialog-note">使用当前节点；在此窗口调整时间只影响本次放大查看，关闭后恢复看板的查看时间。CSV 只包含已加载采样；空白表示缺失，不代表 0。</p>
     </dialog>
@@ -168,6 +188,15 @@ onBeforeUnmount(() => { disposed = true; dialog.value?.close() })
 :deep(.uplot) { width:100%; max-width:100%; }
 :deep(.u-legend) { display:block; max-width:100%; overflow-x:auto; overscroll-behavior-x:contain; white-space:nowrap; font-size: 11px; color: #cbd5e1; }
 :deep(.u-legend .u-value) { font-family: ui-monospace, monospace; }
+.core-table { margin-top:12px; border-top:1px solid #334155; font-size:12px; color:#adc0d7; }
+.core-table summary { padding:10px 0; cursor:pointer; color:#73dfce; }
+.core-table summary:focus-visible { outline:2px solid #5eead4; }
+.core-table p { margin:0 0 10px; }
+.core-rows { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(146px,100%),1fr)); gap:10px; max-height:342px; overflow:auto; }
+.core-row { display:grid; grid-template-columns:1fr auto; align-items:baseline; gap:6px; padding:9px; background:#18283d; border-radius:6px; overflow-wrap:anywhere; }
+.core-row strong { font-variant-numeric:tabular-nums; color:#e6effb; font-weight:500; }
+.core-row div { grid-column:1/-1; background:#314358; height:4px; border-radius:2px; overflow:hidden; }
+.core-row i { display:block; height:100%; background:#5eead4; }
 .touch-sample { display:none; }
 @media (max-width:600px), (pointer:coarse) {
   .card { padding:10px; }

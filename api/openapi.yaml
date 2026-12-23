@@ -45,7 +45,7 @@ paths:
         - {in: query, name: name, required: true, schema: {type: string}}
         - {in: query, name: revision, schema: {type: string, maxLength: 128}}
       responses:
-        "200": {description: api, deleted name, new revision, persistent}
+        "200": {description: "api, deleted name, new revision, persistent"}
         "404": {description: Rule or health engine unavailable}
         "409": {description: Stale revision; rules unchanged}
   /api/v1/manage/alert-rules/preview:
@@ -92,6 +92,9 @@ paths:
       responses:
         "200":
           description: Snapshot with now, nodes, problems, summary, activity (latest 100 handled episodes), persistent, current_user and assignees (eligible configured operators plus the current eligible identity; no credentials). Summary includes unassigned, open, investigating and watching counts across current problems.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NodeList'}
         "401":
           description: Authentication required
   /api/v1/operations/handling/batch:
@@ -319,7 +322,17 @@ paths:
       summary: Agent or hub identity
       responses:
         "200":
-          description: info
+          description: Local service identity. Remote hardware is available in the visible node list.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  host:
+                    type: object
+                    properties:
+                      hardware: {$ref: '#/components/schemas/HostHardware'}
+                  readings: {$ref: '#/components/schemas/HardwareReadings'}
   /api/v1/charts:
     get:
       summary: Chart catalog
@@ -396,7 +409,10 @@ paths:
       summary: Nodes visible to this process
       responses:
         "200":
-          description: nodes
+          description: Visible nodes. Older agents can omit hardware and readings.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NodeList'}
   /api/v1/hub/templates:
     get:
       summary: Zabbix-style hub templates (list, or one with ?id=)
@@ -433,7 +449,7 @@ paths:
     get:
       summary: Resolved template overlay for a node (?node=)
       responses:
-        "200": {description: HealthOverlay with rev, templates, macros, rules, removed, disabled, tags, rule_source}
+        "200": {description: "HealthOverlay with rev, templates, macros, rules, removed, disabled, tags, rule_source"}
         "400": {description: node parameter required}
   /api/v1/hub/inventory:
     get:
@@ -502,7 +518,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ServiceConfiguration'}
-        "400": {description: Invalid body, invalid tree or persistence failure; unchanged}
+        "400": {description: "Invalid body, invalid tree or persistence failure; unchanged"}
         "403": {description: admin only}
         "409": {description: Stale revision; unchanged}
         "428": {description: revision required}
@@ -600,7 +616,7 @@ paths:
       summary: Create a host group
       responses:
         "200": {description: created group}
-        "400": {description: invalid name, parent, or duplicate}
+        "400": {description: "invalid name, parent, or duplicate"}
     put:
       summary: Rename, reparent, or replace nodes (?id=)
       responses:
@@ -664,6 +680,56 @@ components:
         application/json:
           schema: {$ref: '#/components/schemas/ServiceConfiguration'}
   schemas:
+    NodeList:
+      type: object
+      properties:
+        nodes:
+          type: array
+          items:
+            type: object
+            properties:
+              id: {type: string}
+              hostname: {type: string}
+              status: {type: string}
+              hardware: {$ref: '#/components/schemas/HostHardware'}
+              readings: {$ref: '#/components/schemas/HardwareReadings'}
+    HostHardware:
+      type: object
+      description: Startup inventory. Unavailable fields are omitted. Memory speed is in MT/s unless explicitly reported in MHz.
+      properties:
+        machine: {type: string}
+        cpu_model: {type: string}
+        physical_cores: {type: integer}
+        logical_cpus: {type: integer}
+        base_mhz: {type: integer}
+        max_mhz: {type: integer}
+        memory_bytes: {type: integer, format: int64}
+        memory_type: {type: string}
+        memory_source: {type: string}
+        modules:
+          type: array
+          items:
+            type: object
+            properties:
+              slot: {type: string}
+              type: {type: string}
+              bytes: {type: integer, format: int64}
+              rated_mt: {type: integer}
+              configured_mt: {type: integer}
+              reported_mhz: {type: integer}
+    HardwareReadings:
+      type: object
+      description: Latest samples keyed by hardware.cpu_frequency (MHz), hardware.power (W) or hardware.cpu_temperature (°C). Power domains may overlap. Values are omitted for stale or offline samples. Per-core history uses hardware.core_frequency through /api/v1/data.
+      additionalProperties:
+        type: object
+        required: [at]
+        properties:
+          at: {type: integer, format: int64, description: Unix timestamp in seconds}
+          source: {type: string}
+          stale: {type: boolean}
+          values:
+            type: object
+            additionalProperties: {type: number}
     ServiceConfiguration:
       type: object
       additionalProperties: false
@@ -698,11 +764,11 @@ components:
     AlertRuleSpec:
       type: object
       additionalProperties: false
-      required: [name, on]
+      required: [name, "on"]
       description: lookup or calc required. Expressions use Monitor health syntax. every/delay/repeat use the existing duration grammar. disabled stops binding/evaluation.
       properties:
         name: {type: string, minLength: 1}
-        on: {type: string, minLength: 1}
+        "on": {type: string, minLength: 1}
         class: {type: string}
         type: {type: string}
         component: {type: string}
@@ -751,7 +817,7 @@ components:
             properties:
               hash: {type: string}
               name: {type: string}
-              on: {type: string}
+              "on": {type: string}
               source: {type: string}
               every: {type: number, description: Evaluation interval seconds}
               origin: {type: string, enum: [base, override, custom, deleted]}

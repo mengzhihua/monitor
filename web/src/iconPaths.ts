@@ -27,6 +27,8 @@ export const iconPaths = {
   network: 'M2 9a16 16 0 0 1 20 0 M5 12a11 11 0 0 1 14 0 M8 15a6 6 0 0 1 8 0 M12 19h.01',
   warning: 'M12 3 2 21h20Z M12 9v5 M12 17h.01',
   check: 'M4 12l5 5L20 6',
+  power: 'M14 2 4 14h7l-1 8 10-12h-7z',
+  thermometer: 'M14.5 14V5a2.5 2.5 0 0 0-5 0v9a4.5 4.5 0 1 0 5 0z M12 10v8 M11 17.5a1 1 0 1 0 2 0 1 1 0 1 0-2 0 M18 6h2 M18 10h2',
   clock: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M12 7v5l3 2',
   cpu: 'M6 6h12v12H6z M9 9h6v6H9z M9 3v3 M15 3v3 M9 18v3 M15 18v3 M3 9h3 M3 15h3 M18 9h3 M18 15h3',
   memory: 'M3 7h18v10H3z M6 10h3v4H6z M13 10h5 M13 14h5 M6 17v3 M10 17v3 M14 17v3 M18 17v3',

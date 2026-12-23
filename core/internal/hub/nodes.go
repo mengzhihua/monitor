@@ -117,29 +117,31 @@ type Node struct {
 
 // Info is the JSON view of a node.
 type Info struct {
-	ID           string            `json:"id"`
-	Hostname     string            `json:"hostname"`
-	OS           string            `json:"os"`
-	Arch         string            `json:"arch"`
-	Labels       map[string]string `json:"labels"`
-	UpdateEvery  int               `json:"update_every"`
-	Version      string            `json:"version"`
-	Status       string            `json:"status"`
-	Local        bool              `json:"local"`
-	FirstSeen    int64             `json:"first_seen"`
-	LastSeen     int64             `json:"last_seen"`
-	LastData     int64             `json:"last_data,omitempty"`
-	ChartsCount  int               `json:"charts_count"`
-	Alarms       map[string]int    `json:"alarms"`
-	Functions    []string          `json:"functions,omitempty"`
-	Peer         string            `json:"peer,omitempty"` // cluster: originating hub URL
-	SpaceID      string            `json:"space_id,omitempty"`
-	RoomID       string            `json:"room_id,omitempty"`
-	RoomConflict bool              `json:"room_conflict,omitempty"`
-	Replica      bool              `json:"replica,omitempty"`
-	ACLK         bool              `json:"aclk,omitempty"`
-	Protocol     string            `json:"protocol,omitempty"`
-	Contexts     map[string]any    `json:"contexts,omitempty"`
+	Hardware     *registry.Hardware `json:"hardware,omitempty"`
+	Readings     registry.Readings  `json:"readings,omitempty"`
+	ID           string             `json:"id"`
+	Hostname     string             `json:"hostname"`
+	OS           string             `json:"os"`
+	Arch         string             `json:"arch"`
+	Labels       map[string]string  `json:"labels"`
+	UpdateEvery  int                `json:"update_every"`
+	Version      string             `json:"version"`
+	Status       string             `json:"status"`
+	Local        bool               `json:"local"`
+	FirstSeen    int64              `json:"first_seen"`
+	LastSeen     int64              `json:"last_seen"`
+	LastData     int64              `json:"last_data,omitempty"`
+	ChartsCount  int                `json:"charts_count"`
+	Alarms       map[string]int     `json:"alarms"`
+	Functions    []string           `json:"functions,omitempty"`
+	Peer         string             `json:"peer,omitempty"` // cluster: originating hub URL
+	SpaceID      string             `json:"space_id,omitempty"`
+	RoomID       string             `json:"room_id,omitempty"`
+	RoomConflict bool               `json:"room_conflict,omitempty"`
+	Replica      bool               `json:"replica,omitempty"`
+	ACLK         bool               `json:"aclk,omitempty"`
+	Protocol     string             `json:"protocol,omitempty"`
+	Contexts     map[string]any     `json:"contexts,omitempty"`
 }
 
 // Nodes is the hub-side node set.
@@ -507,11 +509,30 @@ func (nd *Node) statusLocked(now time.Time) string {
 	return StatusLive
 }
 
+// HardwareReadings is called after room filtering. A reconnect may change
+// hardware or downgrade to an older agent while the previous charts remain.
+func (nd *Node) HardwareReadings(now time.Time, hardware *registry.Hardware) registry.Readings {
+	nd.mu.Lock()
+	defer nd.mu.Unlock()
+	if hardware == nil || nd.Host.Hardware != hardware {
+		return nil
+	}
+	readings := nd.reg.HardwareReadings(now.Unix(), nd.statusLocked(now) == StatusLive)
+	for id, sample := range readings {
+		// A replay or a same-second reconnect can have the same wall-clock
+		// time as the previous agent. Require a live sample on this session.
+		if nd.conn != nil && nd.conn.hardwareAt[id] != sample.At {
+			delete(readings, id)
+		}
+	}
+	return readings
+}
+
 // Info renders the node for the API.
 func (nd *Node) Info(now time.Time) Info {
 	nd.mu.Lock()
 	defer nd.mu.Unlock()
-	inf := Info{ID: nd.ID, Hostname: nd.Host.Hostname, OS: nd.Host.OS, Arch: nd.Host.Arch, Labels: nd.Host.Labels,
+	inf := Info{ID: nd.ID, Hardware: nd.Host.Hardware, Hostname: nd.Host.Hostname, OS: nd.Host.OS, Arch: nd.Host.Arch, Labels: nd.Host.Labels,
 		UpdateEvery: nd.Host.UpdateEvery, Version: nd.Version, Status: nd.statusLocked(now), FirstSeen: nd.FirstSeen,
 		LastSeen: nd.LastSeen, LastData: nd.lastData, ChartsCount: len(nd.reg.Charts()), Alarms: map[string]int{"warning": 0, "critical": 0},
 		SpaceID: nd.spaceID, RoomID: nd.roomID, Replica: nd.replica, ACLK: nd.conn != nil, Protocol: nd.protocol}

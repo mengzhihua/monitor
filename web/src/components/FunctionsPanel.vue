@@ -7,13 +7,17 @@ import { monitoringApi } from '../api/monitoring/client'
 import { auth } from '../api/auth'
 import { functionRequest, isPluginFunction, pluginRequestTimeout } from '../features/functions/model/functionPolicy'
 
-const props = defineProps<{ functions: FunctionInfo[] }>()
+const props = defineProps<{ functions: FunctionInfo[]; memoryBytes?: number }>()
 const emit = defineEmits<{ close: [] }>()
 
 const selected = ref(props.functions[0]?.name ?? '')
 const current = computed(() => props.functions.find(item => item.name === selected.value))
 const onDemand = computed(() => isPluginFunction(selected.value))
+const processView = computed(() => selected.value === 'processes')
+const paused = ref(false)
 const sort = ref('cpu')
+const processOrders = [{ id: 'cpu', label: 'CPU' }, { id: 'rss', label: '常驻内存' }, { id: 'threads', label: '线程数' }]
+const headers: Record<string, string> = { pid: 'PID', ppid: '父 PID', name: '进程名', group: '分组', cpu: 'CPU', rss: '常驻内存', threads: '线程数', cmdline: '命令行' }
 const filter = ref('')
 const table = shallowRef<FunctionTable | null>(null)
 const raw = ref('')
@@ -35,6 +39,7 @@ function isTable(v: unknown): v is FunctionTable {
 }
 
 async function load(signal: AbortSignal, explicit = false) {
+  if (processView.value && paused.value) return
   const request = functionRequest(selected.value, sort.value, explicit)
   if (!request) return
   const token = auth.token
@@ -51,7 +56,7 @@ async function load(signal: AbortSignal, explicit = false) {
       table.value = null
       raw.value = JSON.stringify(r.result, null, 2)
     }
-    updated.value = r.time
+    updated.value = processView.value && table.value?.collected_at || r.time
     error.value = ''
   } catch (e) {
     if (!currentRequest()) return
@@ -86,7 +91,8 @@ const rows = computed(() => {
   if (q) list = list.filter((r) => Object.values(r).some((v) => String(v).toLowerCase().includes(q)))
   const col = sort.value
   if (col && list.length && typeof list[0]![col] === 'number') {
-    list = [...list].sort((a, b) => Number(b[col] ?? 0) - Number(a[col] ?? 0))
+    const direction = processView.value && col === 'pid' ? 1 : -1
+    list = [...list].sort((a, b) => direction * (Number(a[col] ?? 0) - Number(b[col] ?? 0)))
   }
   return list
 })
@@ -105,20 +111,35 @@ function sortable(col: string) {
   return !!row && typeof row[col] === 'number'
 }
 
-const refresh = usePolling(load, () => onDemand.value ? 0 : 2000)
+function rssShare(bytes: unknown) {
+  if (!props.memoryBytes || typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) return ''
+  const percent = 100 * bytes / props.memoryBytes
+  return percent > 0 && percent < .1 ? '<0.1%' : percent.toFixed(1) + '%'
+}
+
+function togglePause() {
+  paused.value = !paused.value
+  // Abort any in-flight poll before the operator inspects the frozen snapshot.
+  void refresh()
+}
+const refresh = usePolling(load, () => onDemand.value || paused.value ? 0 : 2000)
 const unsubscribeAuth = auth.onChange(() => {
+  paused.value = false
+  filter.value = ''
   cancelExecution()
   clearResult()
   error.value = ''
   void refresh()
 })
 watch(selected, () => {
+  paused.value = false
+  filter.value = ''
   cancelExecution()
   clearResult()
   error.value = ''
   void refresh()
 }, { flush: 'sync' })
-watch(sort, () => { if (!onDemand.value) void refresh() })
+watch(sort, () => { if (!onDemand.value && !paused.value) void refresh() })
 watch(() => props.functions, functions => {
   if (!functions.some(fn => fn.name === selected.value)) selected.value = functions[0]?.name ?? ''
 })
@@ -129,7 +150,7 @@ onBeforeUnmount(() => { disposed = true; unsubscribeAuth(); cancelExecution() })
   <section class="panel" aria-label="函数与诊断">
     <div class="head">
       <h3>
-        Functions
+        {{ processView ? '进程资源' : 'Functions' }}
         <select v-model="selected" aria-label="选择函数">
           <option v-for="f in functions" :key="f.name" :value="f.name" :title="f.help">{{ f.name }}</option>
         </select>
@@ -140,7 +161,15 @@ onBeforeUnmount(() => { disposed = true; unsubscribeAuth(); cancelExecution() })
       <input v-model="filter" placeholder="筛选…" aria-label="筛选函数结果" />
       <button class="x" @click="emit('close')" title="关闭">×</button>
     </div>
-    <p v-if="current?.help" class="dim">{{ current.help }}</p>
+    <div v-if="processView && table" class="process-tools">
+      <div role="group" aria-label="进程排序">
+        <button v-for="order in processOrders.filter(o => table?.columns.includes(o.id))" :key="order.id" type="button"
+          :aria-pressed="sort === order.id" @click="sort = order.id">{{ order.label }} ↓</button>
+        <button type="button" class="pause" :aria-pressed="paused" @click="togglePause">{{ paused ? '继续刷新' : '暂停刷新' }}</button>
+      </div>
+      <p class="dim">{{ paused ? '已暂停，排序和筛选仅作用于当前快照。' : '每 2 秒刷新，筛选仅作用于已返回的进程。' }}CPU 按单核计，可能超过 100%。<template v-if="memoryBytes">内存百分比按主机物理内存计算。</template></p>
+    </div>
+    <p v-else-if="current?.help" class="dim">{{ current.help }}</p>
     <p v-if="onDemand" class="dim">插件函数仅在点击“执行”时调用；排序和返回页面不会再次执行。</p>
     <p v-if="busy" role="status">正在执行插件函数…</p>
     <div v-if="error" class="err" role="alert">{{ error }}</div>
@@ -149,13 +178,17 @@ onBeforeUnmount(() => { disposed = true; unsubscribeAuth(); cancelExecution() })
         <thead>
           <tr>
             <th v-for="c in table.columns" :key="c" :class="{ num: typeof table.rows[0]?.[c] === 'number', sortable: sortable(c), on: sort === c }"
-              @click="sortable(c) && (sort = c)">{{ c }}</th>
+              :aria-sort="sortable(c) && sort === c ? (processView && c === 'pid' ? 'ascending' : 'descending') : undefined"
+              :tabindex="sortable(c) ? 0 : undefined" @keydown.enter.prevent="sortable(c) && (sort = c)"
+              @keydown.space.prevent="sortable(c) && (sort = c)"
+              @click="sortable(c) && (sort = c)">{{ processView && Object.hasOwn(headers, c) ? headers[c] : c }}</th>
           </tr>
         </thead>
         <tbody>
           <tr v-for="(r, i) in rows" :key="(r.pid as number) ?? i">
             <td v-for="c in table.columns" :key="c" :class="{ num: typeof r[c] === 'number', cmd: c === 'cmdline' }" :title="String(r[c] ?? '')">
               {{ fmt(c, r[c]) }}
+              <small v-if="processView && c === 'rss' && rssShare(r[c])" class="rss-share">{{ rssShare(r[c]) }}</small>
             </td>
           </tr>
           <tr v-if="!rows.length"><td :colspan="table.columns.length" class="dim">无数据</td></tr>
@@ -175,7 +208,23 @@ select, input, button:not(.x) { background: #1e293b; color: #e2e8f0; border: 1px
 select { max-width:100%; }button:disabled { opacity:.5; cursor:default; }
 .x { background: none; border: none; color: #94a3b8; font-size: 18px; cursor: pointer; }
 .err { color: #fca5a5; margin-bottom: 8px; }
-.scroll { max-height: 420px; overflow: auto; }
+.process-tools { margin:12px 0; }
+.process-tools [role=group] { display:flex; flex-wrap:wrap; gap:7px; }
+.process-tools button { padding:7px 10px; cursor:pointer; }
+.process-tools .pause { margin-left:auto; }
+.process-tools button[aria-pressed=true] { background:#123936; border-color:#3f9d90; color:#8af3dc; }
+.process-tools .pause[aria-pressed=true] { color:#fde68a; border-color:#ae853e; background:#3e3320; }
+.process-tools p { margin:9px 0 0; font-size:12px; line-height:1.7; }
+.rss-share { margin-left:5px; color:#7dd3fc; font-size:11px; }
+th:focus-visible, button:focus-visible { outline:2px solid #5eead4; outline-offset:-2px; }
+.scroll { max-height:min(62vh,680px); overflow:auto; }
+.process-tools ~ .scroll td { padding-block:7px; }
+tbody tr:hover { background:#162a42; }
+@media (max-width:760px) {
+  .head h3 { flex-basis:100%; }
+  .head input { min-width:0; flex:1; font-size:16px; min-height:38px; }
+  .process-tools button { min-height:40px; padding:5px 8px; }
+}
 table { width: 100%; border-collapse: collapse; }
 th { text-align: left; color: #64748b; font-weight: 500; font-size: 11px; padding: 4px 6px; border-bottom: 1px solid #1e293b; position: sticky; top: 0; background: #0f172a; white-space: nowrap; }
 th.sortable { cursor: pointer; }
@@ -183,7 +232,7 @@ th.on { color: #e2e8f0; }
 td { padding: 3px 6px; border-bottom: 1px solid #111827; white-space: nowrap; }
 .num { text-align: right; font-variant-numeric: tabular-nums; }
 .cmd { max-width: 420px; overflow: hidden; text-overflow: ellipsis; color: #94a3b8; }
-.dim { color: #64748b; }
+.dim, h3 small, th { color: #9aaec6; }
 pre { margin: 0; max-height: 420px; overflow: auto; font-size: 12px; }
 @media (max-width: 760px) { .cmd { display: none; } }
 </style>

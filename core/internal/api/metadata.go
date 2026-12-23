@@ -82,7 +82,7 @@ func chartJSON(c *registry.Chart, db tsdb.Reader, anom map[string]bool, src heal
 	return chartMetadata{
 		ID: c.ID, Context: c.Context, Family: c.Family, Title: c.Title, Units: c.Units,
 		Type: c.Type, Priority: c.Priority, UpdateEvery: c.UpdateEvery, Plugin: c.Plugin,
-		Module: c.Module, Labels: c.Labels, Dimensions: dimOut, FirstEntry: first, LastEntry: last,
+		Module: c.Module, Labels: c.LabelsSnapshot(), Dimensions: dimOut, FirstEntry: first, LastEntry: last,
 		Anomaly: anomalous,
 	}
 }

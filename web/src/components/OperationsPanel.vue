@@ -79,7 +79,7 @@ defineExpose({ canLeave })
       <div id="operations-content" role="tabpanel" :aria-labelledby="`operations-tab-${section}`">
       <p v-if="snapshot.summary.coverage_unknown" class="notice">{{ snapshot.summary.coverage_unknown }} 个节点尚无告警规则、告警未启用或不在此 Hub 的可见范围内，零问题不代表已完成健康检查。</p>
       <div v-if="section === 'problems' || section === 'nodes'" class="filters">
-        <input v-model="query" placeholder="搜索主机、问题、图表或标签…" aria-label="搜索主机或问题" @input="visibleCount = 50" />
+        <input v-model="query" :placeholder="section === 'nodes' ? '搜索主机、处理器、内存或标签…' : '搜索主机、问题、图表或标签…'" aria-label="搜索主机或问题" @input="visibleCount = 50" />
         <select v-if="section === 'problems'" v-model="severity" aria-label="问题级别"><option value="all">全部问题级别</option><option value="CRITICAL">严重</option><option value="WARNING">警告</option></select>
         <button :aria-expanded="moreFilters" aria-controls="operations-more-filters" @click="moreFilters = !moreFilters">更多筛选<span v-if="advancedFilterCount">（{{ advancedFilterCount }}）</span></button>
         <span v-if="activeFilterCount" class="filter-count" role="status">已启用 {{ activeFilterCount }} 项筛选</span>

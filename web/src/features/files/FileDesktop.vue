@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
+import HardwarePanel from '../../components/HardwarePanel.vue'
+import { useHardwareClock } from '../../useHardwareClock'
 import AppIcon from '../../components/AppIcon.vue'
 import type { NodeInfo } from '../../api/hub/types'
 import { shortcutKey, type DesktopShortcut } from './desktopShortcuts'
@@ -34,6 +36,8 @@ const apps = {
   help: { title: '使用帮助', shortcut: '使用帮助', icon: 'info' },
 } as const
 const active = ref<Window>('desktop')
+const showingHosts = computed(() => active.value === 'hosts')
+const now = useHardwareClock()
 const running = ref<App[]>([])
 const maximized = ref(true)
 const titlebar = ref<HTMLHeadingElement>()
@@ -69,6 +73,7 @@ const desktopLinks = computed(() => props.shortcuts.map(item => {
 }))
 function activate(app: Window) {
   if (app !== 'desktop' && !running.value.includes(app)) running.value.push(app)
+  if (app === 'hosts' && !showingHosts.value && !props.loading) emit('refresh')
   active.value = app
   void nextTick(() =>
     (app === 'desktop' ? desktopButton.value : titlebar.value)?.focus({ preventScroll: true }),
@@ -94,7 +99,7 @@ function diagnoseLocation(node: NodeInfo, path: string[]) {
   diagnosticLocation.value = { nodeID: node.id, path: path.join('/') || '.' }
   activate('diagnostics')
 }
-defineExpose({ showFiles: () => activate('files'), diagnoseLocation })
+defineExpose({ showingHosts, showFiles: () => activate('files'), diagnoseLocation })
 </script>
 
 <template>
@@ -195,7 +200,7 @@ defineExpose({ showFiles: () => activate('files'), diagnoseLocation })
             </button>
           </header>
           <p v-if="inventoryError" role="alert">{{ inventoryError }}</p>
-          <p v-else-if="loading" role="status">正在读取主机…</p>
+          <p v-else-if="loading && !nodes.length" role="status">正在读取主机…</p>
           <p v-else-if="!nodes.length">暂无可见主机</p>
           <ul>
             <li v-for="node in nodes" :key="node.id" class="host-info">
@@ -206,6 +211,8 @@ defineExpose({ showFiles: () => activate('files'), diagnoseLocation })
               </div>
               <small :class="node.status">{{ status(node) }}</small>
               <button :disabled="node.status === 'offline'" @click="openLocation(node)">浏览文件</button>
+              <HardwarePanel v-if="node.hardware || node.readings" light :hardware="node.hardware" :readings="node.readings"
+                :os="node.os" :arch="node.arch" :interval="node.update_every" :now="now" :status="node.status" />
             </li>
           </ul>
         </div>

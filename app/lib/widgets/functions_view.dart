@@ -14,11 +14,13 @@ class FunctionsView extends StatefulWidget {
     required this.client,
     this.node,
     this.active = true,
+    this.memoryBytes,
   });
 
   final ApiClient client;
   final String? node;
   final bool active;
+  final int? memoryBytes;
 
   @override
   State<FunctionsView> createState() => _FunctionsViewState();
@@ -32,6 +34,14 @@ class _FunctionsViewState extends State<FunctionsView> {
   FunctionResult? _result;
   String? _error;
   bool _loading = true;
+  bool _paused = false;
+  bool get _processes => _selected == 'processes';
+  static const _processOrder = {
+    'cpu': 'CPU ↓',
+    'rss': '内存 ↓',
+    'threads': '线程数 ↓',
+    'pid': 'PID ↑',
+  };
   Timer? _timer;
   Timer? _filterTimer;
   Future<void>? _pending;
@@ -62,6 +72,9 @@ class _FunctionsViewState extends State<FunctionsView> {
     if (sourceChanged) {
       _fns = const [];
       _selected = '';
+      _sort = 'cpu';
+      _filter = '';
+      _paused = false;
       _result = null;
       _error = null;
       _loading = true;
@@ -85,7 +98,7 @@ class _FunctionsViewState extends State<FunctionsView> {
       _selected == 'logs' || _selected == 'windows-services';
 
   Future<void> _load() {
-    if (!mounted || !widget.active) return Future.value();
+    if (!mounted || !widget.active || _paused) return Future.value();
     if (_pending != null) return _pending!;
     _timer?.cancel();
     _filterTimer?.cancel();
@@ -110,6 +123,8 @@ class _FunctionsViewState extends State<FunctionsView> {
           _catalogLoadedAt = DateTime.now();
           if (!list.any((function) => function.name == _selected)) {
             _selected = list.isEmpty ? '' : list.first.name;
+            _sort = 'cpu';
+            _filter = '';
             _result = null;
           }
         });
@@ -162,6 +177,25 @@ class _FunctionsViewState extends State<FunctionsView> {
     }
   }
 
+  void _togglePause() {
+    _stop();
+    setState(() => _paused = !_paused);
+    if (!_paused) _load();
+  }
+
+  void _sortBy(String column) {
+    if (_sort == column) return;
+    setState(() => _sort = column);
+    if (_paused || !_serverSorted) return;
+    if (_processes) {
+      // Keep the last snapshot visible while fetching the server's top rows.
+      _stop();
+      _load();
+    } else {
+      _queryChanged();
+    }
+  }
+
   List<Map<String, dynamic>> _rows() {
     final table = _result?.table;
     if (table == null) return const [];
@@ -175,8 +209,15 @@ class _FunctionsViewState extends State<FunctionsView> {
           .toList();
     }
     if (_sort.isNotEmpty && list.isNotEmpty && list.first[_sort] is num) {
+      final ascending = _processes && _sort == 'pid';
       list = [...list]
-        ..sort((a, b) => _num(b[_sort]).compareTo(_num(a[_sort])));
+        ..sort((a, b) {
+          final order = _num(a[_sort]).compareTo(_num(b[_sort]));
+          if (_processes && order == 0) {
+            return _num(a['pid']).compareTo(_num(b['pid']));
+          }
+          return ascending ? order : -order;
+        });
     }
     return list;
   }
@@ -194,9 +235,18 @@ class _FunctionsViewState extends State<FunctionsView> {
     if (v is! num) return v.toString();
     if (col == 'rss' || col == 'memory') {
       final n = v.toDouble();
-      if (n >= 1 << 30) return '${(n / (1 << 30)).toStringAsFixed(2)} GiB';
-      if (n >= 1 << 20) return '${(n / (1 << 20)).toStringAsFixed(1)} MiB';
-      return n.toStringAsFixed(0);
+      final size = n >= 1 << 30
+          ? '${(n / (1 << 30)).toStringAsFixed(2)} GiB'
+          : '${(n / (1 << 20)).toStringAsFixed(1)} MiB';
+      final capacity = widget.memoryBytes ?? 0;
+      if (!_processes || col != 'rss' || capacity <= 0 || n < 0) {
+        return n < 1 << 20 ? n.toStringAsFixed(0) : size;
+      }
+      final percent = n / capacity * 100;
+      final share = percent > 0 && percent < 0.1
+          ? '<0.1'
+          : percent.toStringAsFixed(1);
+      return '$size · $share%';
     }
     if (col == 'cpu') return '${v.toStringAsFixed(1)}%';
     if (col == 'rtt' || col == 'latency') {
@@ -204,6 +254,49 @@ class _FunctionsViewState extends State<FunctionsView> {
     }
     if (v is int || v == v.roundToDouble()) return v.toStringAsFixed(0);
     return v.toStringAsFixed(2);
+  }
+
+  Widget _processTools(FunctionTable table) {
+    final at = table.collectedAt ?? _result?.time ?? 0;
+    final local = at > 0 && at <= 253402300799
+        ? DateTime.fromMillisecondsSinceEpoch(
+            at * 1000,
+          ).toLocal().toString().substring(11, 19)
+        : '—';
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              "${_paused ? '已暂停' : '采样'} $local",
+              style: Theme.of(context).textTheme.bodySmall,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          PopupMenuButton<String>(
+            tooltip: '进程排序',
+            initialValue: _sort,
+            onSelected: _sortBy,
+            itemBuilder: (_) => [
+              for (final option in _processOrder.entries)
+                if (table.columns.contains(option.key))
+                  PopupMenuItem(value: option.key, child: Text(option.value)),
+            ],
+            child: Padding(
+              padding: const EdgeInsets.all(10),
+              child: Text(_processOrder[_sort] ?? _sort),
+            ),
+          ),
+          IconButton(
+            tooltip: _paused ? '继续刷新' : '暂停刷新',
+            icon: Icon(_paused ? Icons.play_arrow : Icons.pause),
+            onPressed: _togglePause,
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -254,7 +347,12 @@ class _FunctionsViewState extends State<FunctionsView> {
                   ],
                   onChanged: (v) {
                     if (v == null || v == _selected) return;
-                    setState(() => _selected = v);
+                    setState(() {
+                      _selected = v;
+                      _sort = 'cpu';
+                      _filter = '';
+                      _paused = false;
+                    });
                     _queryChanged();
                   },
                 ),
@@ -271,6 +369,7 @@ class _FunctionsViewState extends State<FunctionsView> {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12),
           child: TextField(
+            key: ValueKey(_selected),
             decoration: const InputDecoration(
               hintText: 'Filter…',
               isDense: true,
@@ -282,6 +381,7 @@ class _FunctionsViewState extends State<FunctionsView> {
             },
           ),
         ),
+        if (_processes && table != null) _processTools(table),
         if (_loading) const LinearProgressIndicator(),
         if (_error != null)
           Padding(
@@ -326,10 +426,7 @@ class _FunctionsViewState extends State<FunctionsView> {
                                   ),
                                 ),
                                 onSort: _sortable(c)
-                                    ? (_, __) {
-                                        setState(() => _sort = c);
-                                        if (_serverSorted) _queryChanged();
-                                      }
+                                    ? (_, __) => _sortBy(c)
                                     : null,
                                 numeric: _sortable(c),
                               ),

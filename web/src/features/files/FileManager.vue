@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import { hardwareSearch, memoryDetails, memorySize, topology } from '../../hardware'
 import FileDesktop from './FileDesktop.vue'
 import DownloadManifest from './DownloadManifest.vue'
 import { compareHostFile, downloadSize, type HostChunk } from './download'
@@ -23,11 +24,12 @@ type Place = {
   node: NodeInfo | null
   path: string[]
   filter: string
+  hostStatus: 'all' | 'live' | 'attention'
   typeFilter: 'all' | 'folder' | 'image' | 'doc' | 'archive'
   page: number
 }
 function newPlace(node: NodeInfo | null, path: string[]): Place {
-  return { node, path, filter: '', typeFilter: 'all', page: 1 }
+  return { node, path, filter: '', hostStatus: 'all', typeFilter: 'all', page: 1 }
 }
 const places = ref<Place[]>([newPlace(null, [])])
 const index = ref(0)
@@ -45,11 +47,13 @@ const inventoryError = ref('')
 const loadingNodes = ref(false)
 let inventoryRequest: AbortController | undefined
 let inventoryTimer: number
+let lastInventory = 0
 
 async function loadNodes() {
   inventoryRequest?.abort()
   const request = new AbortController()
   inventoryRequest = request
+  lastInventory = Date.now()
   loadingNodes.value = true
   inventoryError.value = ''
   try {
@@ -189,7 +193,36 @@ let controller = new AbortController()
 let epoch = 0
 const status = (n: NodeInfo) => (n.status === 'live' ? '在线' : n.status === 'stale' ? '数据过期' : '离线')
 const matches = (name: string) => name.toLocaleLowerCase().includes(place.value.filter.toLocaleLowerCase())
-const hosts = computed(() => nodes.value.filter((n) => matches(n.hostname)))
+const hostIndex = computed(() => nodes.value.map(node => ({
+  node, text: [node.hostname, node.id, node.os, node.arch, hardwareSearch(node.hardware)].join(' ').toLocaleLowerCase(),
+})))
+const matched = computed(() => {
+  const terms = place.value.filter.toLocaleLowerCase().split(/\s+/).filter(Boolean)
+  return hostIndex.value.filter(item => terms.every(term => item.text.includes(term))).map(item => item.node)
+})
+const hostGroups = computed(() => {
+  const count = matched.value.filter(node => node.status === 'live').length
+  return [
+    { id: 'all', label: '全部', count: matched.value.length },
+    { id: 'live', label: '在线', count },
+    { id: 'attention', label: '离线或过期', count: matched.value.length - count },
+  ] as const
+})
+const hosts = computed(() => {
+  const status = place.value.hostStatus
+  return status === 'all' ? matched.value : matched.value.filter(n => (n.status === 'live') === (status === 'live'))
+})
+function clearSearch(event: KeyboardEvent) {
+  if (event.isComposing || !place.value.filter) return
+  event.preventDefault()
+  event.stopPropagation()
+  place.value.filter = ''
+  place.value.page = 1
+}
+function clearHostFilter() {
+  place.value.hostStatus = 'all'
+  place.value.filter = ''
+}
 const extensions = {
   image: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp'],
   doc: ['txt', 'md', 'pdf', 'doc', 'docx', 'xls', 'xlsx', 'csv', 'ppt', 'pptx', 'json', 'yaml', 'yml', 'log'],
@@ -965,7 +998,10 @@ onMounted(() => {
     desktop.value?.showFiles()
   }
   void refresh()
-  inventoryTimer = window.setInterval(() => { if (!document.hidden && !loadingNodes.value) void loadNodes() }, 30000)
+  inventoryTimer = window.setInterval(() => {
+    const interval = desktop.value?.showingHosts ? 10000 : 30000
+    if (!document.hidden && !loadingNodes.value && Date.now() - lastInventory >= interval - 250) void loadNodes()
+  }, 5000)
 })
 onBeforeUnmount(() => {
   unsubscribe()
@@ -1037,7 +1073,9 @@ onBeforeUnmount(() => {
             ><AppIcon name="search" :size="16" /><input
               v-model="place.filter"
               @input="place.page = 1"
-              :placeholder="place.node ? '搜索当前目录' : '搜索主机'"
+              :placeholder="place.node ? '搜索当前目录' : '搜索主机或硬件'"
+              :title="place.node ? undefined : '可组合搜索主机名、系统、处理器和内存，例如 Linux DDR4 3200'"
+              @keydown.esc="clearSearch"
               aria-label="搜索"
           /></label>
         </header>
@@ -1069,7 +1107,13 @@ onBeforeUnmount(() => {
               ><button :disabled="busy" @click="ask('delete')">删除</button></template
             ></template
           >
-          <strong v-else>已注册主机</strong>
+          <template v-else>
+            <strong class="host-heading">已注册主机</strong>
+            <div class="types host-filters" role="group" aria-label="主机状态">
+              <button v-for="group in hostGroups" :key="group.id" :aria-pressed="place.hostStatus === group.id"
+                @click="place.hostStatus = group.id">{{ group.label }} {{ group.count }}</button>
+            </div>
+          </template>
           <div class="spacer" />
           <div v-if="place.node" class="types" role="group" aria-label="类型">
             <button
@@ -1204,7 +1248,7 @@ onBeforeUnmount(() => {
                 {{ column.label }}<span v-if="sort === column.key" :aria-label="sortDesc ? '降序' : '升序'">{{ sortDesc ? ' ↓' : ' ↑' }}</span>
               </button>
             </div>
-            <div :class="['items', layout, icons, { sheet: place.node && layout === 'list' }]">
+            <div :class="['items', layout, icons, { sheet: place.node && layout === 'list', machines: !place.node }]">
               <button
                 v-for="n in !place.node ? hosts : []"
                 :key="n.id"
@@ -1212,9 +1256,15 @@ onBeforeUnmount(() => {
                 :disabled="n.status === 'offline'"
                 @click="go(n)"
               >
-                <span class="machine"><AppIcon name="computer" :size="44" /></span
-                ><span>{{ n.hostname }}</span
-                ><small><i :class="n.status" />{{ status(n) }} · {{ n.os }}</small>
+                <span class="machine"><AppIcon name="computer" :size="31" /></span>
+                <span class="machine-name"><b>{{ n.hostname }}</b>
+                  <small><i :class="n.status" />{{ status(n) }} · {{ [n.os, n.arch].filter(Boolean).join(' / ') }}</small>
+                </span>
+                <span v-if="n.hardware" class="machine-spec">
+                  <span v-if="n.hardware.cpu_model"><AppIcon name="cpu" :size="14" />{{ n.hardware.cpu_model }}</span>
+                  <span v-if="n.hardware.memory_bytes"><AppIcon name="memory" :size="14" />{{ [memorySize(n.hardware.memory_bytes), memoryDetails(n.hardware)].filter(Boolean).join(' · ') }}</span>
+                  <small v-if="n.hardware.machine || topology(n.hardware)">{{ [n.hardware.machine, topology(n.hardware)].filter(Boolean).join(' · ') }}</small>
+                </span>
               </button>
               <button
                 v-for="f in pageItems"
@@ -1272,7 +1322,8 @@ onBeforeUnmount(() => {
               <button v-if="selection.length" :disabled="busy" @click="menu = null; ask('delete')">删除</button>
             </div>
             <p v-if="!busy && !error && !(place.node ? entries : hosts).length" class="empty">
-              {{ place.filter || place.typeFilter !== 'all' ? '没有匹配项' : place.node ? '此文件夹为空，可把文件拖到这里上传' : '暂无已注册主机' }}
+              {{ place.filter || place.typeFilter !== 'all' || place.hostStatus !== 'all' ? '没有匹配项' : place.node ? '此文件夹为空，可把文件拖到这里上传' : '暂无已注册主机' }}
+              <button v-if="!place.node && (place.filter || place.hostStatus !== 'all')" type="button" @click="clearHostFilter">清除主机筛选</button>
             </p>
           </div>
           <aside v-if="details" class="detail">

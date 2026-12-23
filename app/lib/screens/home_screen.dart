@@ -57,6 +57,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final st = widget.state;
     final info = st.info!;
     final node = st.currentNode;
+    final hardware = node != null
+        ? node.hardware
+        : (st.selectedNode == 'local' ? info.hardware : null);
     final title = node?.hostname ?? info.hostname;
     final showConfig = info.role == 'admin' && (st.selectedNode == 'local' || st.selectedNode.isEmpty);
     final tab = showConfig || _tab < 4 ? _tab : 3;
@@ -64,6 +67,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       ChartsView(
           client: st.client!,
           node: _nodeParam,
+          hardware: hardware,
+          status: node?.status ?? 'live',
+          refreshNodes: st.refreshNodes,
           active: _visible && _tab == 0),
       AlarmsView(
           key: ValueKey('alarms:${st.selectedNode}'),
@@ -74,6 +80,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           key: ValueKey('functions:${st.selectedNode}'),
           client: st.client!,
           node: _nodeParam,
+          memoryBytes: hardware?.memoryBytes,
           active: _visible && _tab == 2),
       OperationsView(
           key: ValueKey('ops:${st.selectedNode}'),

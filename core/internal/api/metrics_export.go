@@ -184,13 +184,14 @@ func (s *Server) writePromCharts(w http.ResponseWriter, host, node string, chart
 			keys = append(keys, k)
 		}
 		sort.Strings(keys)
+		labels := c.LabelsSnapshot()
 		for _, k := range keys {
 			var lbl strings.Builder
 			fmt.Fprintf(&lbl, `chart=%q,family=%q,dimension=%q,instance=%q`, c.ID, c.Family, k, host)
 			if node != "" {
 				fmt.Fprintf(&lbl, `,node=%q`, node)
 			}
-			for lk, lv := range c.Labels {
+			for lk, lv := range labels {
 				fmt.Fprintf(&lbl, `,%s=%q`, promName(lk), lv)
 			}
 			fmt.Fprintf(w, "%s{%s} %g %d\n", metric, lbl.String(), vals[k], ts*1000)

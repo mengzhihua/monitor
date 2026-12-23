@@ -48,7 +48,7 @@ DOCUMENTS = (
     "docs/08-operations-dashboard-research.md", "docs/09-dashboard-final-update.md",
     "docs/10-final-integration.md", "docs/25-modular-workspace.md",
     "docs/26-module-boundaries.md", "docs/27-plugin-platform.md", "docs/30-product-quality.md",
-    "docs/31-release-3.0.20.md", "CHANGELOG.md", "api/openapi.yaml", "scripts/README.md",
+    "docs/31-release-3.0.20.md", "docs/33-host-hardware.md", "CHANGELOG.md", "api/openapi.yaml", "scripts/README.md",
 )
 # Keep installable examples outside the scanned plugins.d directory. Explicit
 # filenames and modes avoid including local plugin state, credentials or links.
@@ -246,6 +246,7 @@ def quickstart(version: str, os_name: str, architecture: str, launch_name: str) 
         "若端口占用，请设置 MONITOR_LISTEN 或手动指定其他 -listen 地址。\n\n"
         "包内 monitor.example.yaml 仅是示例，不会自动加载；按需复制为 monitor.yaml。\n"
         "心跳插件示例位于 examples/plugins/heartbeat，默认不安装或运行；接入方法见 docs/27-plugin-platform.md。\n"
+        "主机硬件、动态主频和分项功率可在指标图表中查看，详见 docs/33-host-hardware.md。\n"
         "已有安装升级前先停止旧服务并备份原始配置和完整数据，阅读 docs/08-release-2.0.md。\n"
         "升级原安装应保留原有配置/数据路径，勿用空白示例覆盖。\n"
         "不要在运行中替换二进制、移动数据或并发启动多个实例写同一数据目录。\n\n"

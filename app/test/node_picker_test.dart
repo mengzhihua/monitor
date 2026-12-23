@@ -48,10 +48,21 @@ void main() {
               'id': id,
               'hostname': 'Same hostname',
               'status': 'live',
+              if (id == 'host-b')
+                'hardware': {
+                  'cpu_model': 'Xeon',
+                  'modules': [
+                    {'type': 'DDR5', 'configured_mt': 4800},
+                  ],
+                },
             }),
         ]);
         await tester.pumpAndSettle();
         expect(find.text('Same hostname'), findsOneWidget);
+        await tester.enterText(find.byType(TextField), 'xeon  DDR5 4800');
+        await tester.pump();
+        expect(find.textContaining('host-b · live'), findsOneWidget);
+        expect(find.textContaining('host-a · live'), findsNothing);
         await tester.enterText(find.byType(TextField), 'unknown');
         await tester.pump();
         expect(find.text('No nodes match your search.'), findsOneWidget);

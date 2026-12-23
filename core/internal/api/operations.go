@@ -450,6 +450,36 @@ func (s *Server) peerAlarms(ctx context.Context, peer, id string) ([]health.Alar
 	return out, nil
 }
 
+// Match the inventory before paging so hosts outside the first page remain discoverable.
+func matchesNodeInventory(n hub.Info, query string) bool {
+	var index strings.Builder
+	fmt.Fprint(&index, n.Hostname, " ", n.ID, " ", n.OS, " ", n.Arch, " ", n.Labels)
+	if h := n.Hardware; h != nil {
+		fmt.Fprint(&index, " ", h.Machine, " ", h.CPUModel, " ", h.MemoryType)
+		if h.MemoryBytes > 0 {
+			index.WriteString(" " + strconv.FormatFloat(math.Round(float64(h.MemoryBytes)/(1<<30)*100)/100, 'f', -1, 64) + " GiB")
+		}
+		for _, m := range h.Modules {
+			fmt.Fprint(&index, " ", m.Slot, " ", m.Type)
+			for _, speed := range []int{m.RatedMT, m.ConfiguredMT} {
+				if speed > 0 {
+					fmt.Fprintf(&index, " %d MT/s", speed)
+				}
+			}
+			if m.ReportedMHz > 0 {
+				fmt.Fprintf(&index, " %d MHz", m.ReportedMHz)
+			}
+		}
+	}
+	text := strings.ToLower(index.String())
+	for _, term := range strings.Fields(query) {
+		if !strings.Contains(text, term) {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Server) handleOperations(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	limit, ok := operationsLimit(r)
@@ -504,7 +534,7 @@ func pageOperations(snap operationsSnapshot, r *http.Request, limit int) operati
 		if nodeStatus != "all" && n.Status != nodeStatus {
 			continue
 		}
-		if q != "" && !strings.Contains(strings.ToLower(n.Hostname+" "+n.ID+" "+n.OS+" "+fmt.Sprint(n.Labels)), q) {
+		if q != "" && !matchesNodeInventory(n.Info, q) {
 			continue
 		}
 		nodes = append(nodes, n)

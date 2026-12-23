@@ -5,6 +5,7 @@ import type { NodeInfo } from '../../api/hub/types'
 import MetricChart from '../../components/MetricChart.vue'
 import ChartTimeline from '../../components/ChartTimeline.vue'
 import DashboardsPanel from '../../components/DashboardsPanel.vue'
+import LiveHardware from './LiveHardware.vue'
 import CollectorStatus from './CollectorStatus.vue'
 import { indexMetrics, metricDomains, searchMetrics, type MetricDomain } from './metricCatalog'
 import { metricWindows, useMetricsTimeline } from './useMetricsTimeline'
@@ -83,6 +84,10 @@ function showChart(id: string) {
   applyFilter()
   page.value = 1
 }
+async function openHardwareChart(id: string) {
+  showChart(id)
+  await changePage(1)
+}
 defineExpose({ showChart })
 </script>
 
@@ -93,6 +98,9 @@ defineExpose({ showChart })
       <span class="total-count">{{ charts.length }} 张可用图表</span>
     </div>
     <p class="description">按资源类型定位指标，或使用聚合看板查看常见场景。</p>
+    <LiveHardware v-if="view === 'all' && chartEnd === null && !appliedFilter.trim() && (category === 'all' || category === 'host')"
+      :key="node" :node="node" :current-node="currentNode" :info="info" :charts="charts"
+      :realtime="windowSec <= 1200" @chart="openHardwareChart" />
     <div class="view-switch" aria-label="看板视图">
       <button :aria-pressed="view === 'all'" @click="view = 'all'">全部指标</button>
       <button :aria-pressed="view === 'presets'" @click="view = 'presets'">常用聚合看板</button>
@@ -165,7 +173,11 @@ h2 { margin:0; font-size:18px; color:#e0ebf7; } .results-heading p { margin:6px 
 .pagination { display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:16px; margin:24px 0; font-size:13px; color:#bacadd; }
 @media (max-width:760px), (pointer:coarse) { button, input, select { min-height:44px; } input, select { font-size:16px; } }
 @media (max-width:760px) {
-  .workspace-heading { gap:8px; margin-bottom:16px; } h1 { font-size:21px; } .description { display:none; } .total-count { font-size:11px; padding:5px 8px; }
+  .workspace-heading { gap:8px; margin-bottom:10px; }
+  .view-switch { margin-bottom:10px; }
+  .results-heading { margin:12px 0; }
+  .controls { margin-bottom:10px; }
+  h1 { font-size:21px; } .description { display:none; } .total-count { font-size:11px; padding:5px 8px; }
   .controls { display:grid; grid-template-columns:minmax(0,1fr) 96px 44px; gap:8px; padding:10px; } .clear-label { display:none; } .clear-symbol { display:inline; font-size:22px; } .clear-filter { padding:0; }
   .domain-tabs { flex-wrap:nowrap; overflow-x:auto; max-width:100%; padding-bottom:12px; gap:6px; scrollbar-width:thin; }
   .domain-tabs button { flex:none; white-space:nowrap; padding:8px 10px; gap:8px; font-size:12px; }

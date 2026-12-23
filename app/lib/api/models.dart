@@ -1,6 +1,10 @@
 /// JSON models for the monitord `/api/v1` surface used by the app.
 library;
 
+import 'hardware.dart';
+
+export 'hardware.dart';
+
 class ServerInfo {
   ServerInfo({
     required this.mode,
@@ -10,6 +14,7 @@ class ServerInfo {
     required this.alarms,
     this.user,
     this.role = '',
+    this.hardware,
   });
 
   final String mode;
@@ -19,6 +24,7 @@ class ServerInfo {
   final AlarmCounts alarms;
   final String? user;
   final String role;
+  final HostHardware? hardware;
 
   bool get isHub => mode == 'hub';
 
@@ -29,6 +35,7 @@ class ServerInfo {
       mode: (j['mode'] as String?) ?? 'agent',
       version: (j['version'] as String?) ?? '',
       hostname: (host['hostname'] as String?) ?? '',
+      hardware: HostHardware.fromHost(host, j['readings']),
       chartsCount: (j['charts_count'] as num?)?.toInt() ?? 0,
       alarms: AlarmCounts.fromJson(j['alarms'] as Map<String, dynamic>?),
       user: user?['name'] as String?,
@@ -65,6 +72,7 @@ class Node {
     required this.chartsCount,
     required this.alarms,
     required this.lastSeen,
+    this.hardware,
   });
 
   /// Empty for the local host; use [selector] as the `node=` query value.
@@ -77,6 +85,7 @@ class Node {
   final int chartsCount;
   final AlarmCounts alarms;
   final int lastSeen;
+  final HostHardware? hardware;
 
   String get selector => local ? 'local' : id;
 
@@ -90,6 +99,7 @@ class Node {
         chartsCount: (j['charts_count'] as num?)?.toInt() ?? 0,
         alarms: AlarmCounts.fromJson(j['alarms'] as Map<String, dynamic>?),
         lastSeen: (j['last_seen'] as num?)?.toInt() ?? 0,
+        hardware: HostHardware.fromHost(j, j['readings']),
       );
 }
 
@@ -236,7 +246,14 @@ class AlarmLogEntry {
 
 /// One `/api/v1/live` data frame: `{"chart":..,"t":..,"v":{dim:value}}`.
 class LiveSample {
-  LiveSample({required this.chart, required this.t, required this.values});
+  LiveSample({
+    required this.chart,
+    required this.t,
+    required this.values,
+    this.node,
+  });
+
+  final String? node;
 
   final String chart;
   final int t;
@@ -246,7 +263,9 @@ class LiveSample {
     final chart = j['chart'];
     final v = j['v'];
     if (chart is! String || v is! Map<String, dynamic>) return null;
+    if (j['node'] != null && j['node'] is! String) return null;
     return LiveSample(
+      node: j['node'] as String?,
       chart: chart,
       t: (j['t'] as num?)?.toInt() ?? 0,
       values: v.map((k, x) => MapEntry(k, (x as num).toDouble())),
@@ -269,11 +288,17 @@ class FunctionInfo {
 }
 
 class FunctionTable {
-  FunctionTable({required this.columns, required this.rows, required this.total});
+  FunctionTable({
+    required this.columns,
+    required this.rows,
+    required this.total,
+    this.collectedAt,
+  });
 
   final List<String> columns;
   final List<Map<String, dynamic>> rows;
   final int total;
+  final int? collectedAt;
 
   factory FunctionTable.fromJson(Map<String, dynamic> j) {
     final rawRows = (j['rows'] as List<dynamic>?) ?? const [];
@@ -287,6 +312,7 @@ class FunctionTable {
         return <String, dynamic>{'value': e};
       }).toList(),
       total: (j['total'] as num?)?.toInt() ?? rawRows.length,
+      collectedAt: (j['collected_at'] as num?)?.toInt(),
     );
   }
 }

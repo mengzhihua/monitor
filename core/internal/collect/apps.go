@@ -660,6 +660,10 @@ func processRowLess(a, b *ProcessRow, sortBy string) bool {
 		if a.RSS != b.RSS {
 			return a.RSS > b.RSS
 		}
+	case "threads":
+		if a.Threads != b.Threads {
+			return a.Threads > b.Threads
+		}
 	case "pid":
 		return a.PID < b.PID
 	default:

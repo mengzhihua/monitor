@@ -1,9 +1,17 @@
 import type { Chart, Dimension } from './api'
+import { hardwareLabel } from './hardware'
 import { dashboards } from './dashboards'
 
 // Keep explanations shared by the all-metrics view and every preset/personal board.
 const groups = [...new Map(dashboards.flatMap(b => b.groups).map(g => [g.id, g])).values()].reverse()
 const descriptions: Record<string, string> = {
+  'smbios.memory.speed': '内存条报告的额定传输速率。当前配置请查看同一插槽的 configured_speed。',
+  'smbios.memory.configured_speed': '内存插槽当前配置的传输速率。不同插槽的配置可能不同。',
+  'smbios.memory.reported_clock': '旧版固件或工具以 MHz 报告的内存频率，保留其原始单位。',
+  'hardware.cpu_frequency': '动态主频取自系统或处理器传感器。最小值和最大值反映同一采样中的频率范围，驱动报告值可能是请求频率。',
+  'hardware.core_frequency': '按可读的核心、逻辑处理器或性能集群展示频率。不同平台的采样粒度可能不同。',
+  'hardware.power': '功率按整机、处理器、内存和电池分别记录。测量范围可能重叠，请勿相加。电池功率仅反映充电或放电。',
+  'hardware.cpu_temperature': 'CPU 封装或处理器传感器温度。同一主机有多个可用的 CPU 温度传感器时取最高值。',
   'system.cpu': 'CPU 时间在用户程序、内核、等待等状态之间的占比。持续繁忙时结合负载和应用进程判断原因；不能只凭一个采样点判断性能。',
   'cpu.cpu': '单个逻辑 CPU 的时间使用构成。用于发现单核繁忙或负载不均，应与全机 CPU 和进程活动对照。',
   'system.uptime': '系统自启动以来的运行时间，突然回落可能表示重启；应结合主机身份和采样连续性确认。',
@@ -37,7 +45,7 @@ const unitNames: Record<string, string> = {
   bytes: '字节', B: '字节', KiB: '千二进制字节（1 KiB = 1024 字节）', MiB: '兆二进制字节（1 MiB = 1024 KiB）', GiB: '吉二进制字节（1 GiB = 1024 MiB）',
   KB: '千字节', MB: '兆字节', GB: '吉字节', kilobits: '千比特', megabits: '兆比特',
   requests: '请求数', queries: '查询数', operations: '操作数', packets: '数据包数', connections: '连接数', sessions: '会话数', users: '用户数', threads: '线程数', processes: '进程数', files: '文件数', jobs: '任务数', events: '事件数', errors: '错误数', calls: '调用次数', faults: '缺页次数', inodes: 'inode 数量', load: '平均负载（不是百分比）',
-  celsius: '摄氏度', Celsius: '摄氏度', watts: '瓦特', rpm: '每分钟转数', state: '状态值，具体编码需核对该采集器定义', status: '状态值，具体编码需核对该采集器定义', value: '采集器提供的数值，实际量纲需核对采集配置',
+  'MT/s': '每秒百万次传输', W: '瓦特', MHz: '兆赫', '°C': '摄氏度', celsius: '摄氏度', Celsius: '摄氏度', watts: '瓦特', rpm: '每分钟转数', state: '状态值，具体编码需核对该采集器定义', status: '状态值，具体编码需核对该采集器定义', value: '采集器提供的数值，实际量纲需核对采集配置',
 }
 export function unitHelp(unit: string): string {
   if (unitNames[unit]) return `单位：${unitNames[unit]}（${unit}）。`
@@ -63,7 +71,7 @@ const dimensionNames: Record<string, string> = {
 const cpuNames: Record<string, string> = { user: '用户程序执行时间占比', system: '内核执行时间占比', nice: '调整过优先级的用户程序执行时间占比', iowait: '等待 I/O 完成的 CPU 时间占比，不等于磁盘利用率', irq: '处理硬件中断的时间占比', softirq: '处理软件中断的时间占比', steal: '虚拟 CPU 等待宿主机调度的时间占比', idle: 'CPU 空闲时间占比', guest: '运行虚拟机的时间占比', guest_nice: '运行调整过优先级虚拟机的时间占比' }
 export function dimensionHelp(chart: Chart, dim: Dimension): string {
   const context = chart.context || chart.id
-  const meaning = (['system.cpu', 'cpu.cpu'].includes(context) ? cpuNames[dim.id] : undefined) || dimensionNames[dim.id]
+  const meaning = hardwareLabel(chart.id, dim.id) || (['system.cpu', 'cpu.cpu'].includes(context) ? cpuNames[dim.id] : undefined) || dimensionNames[dim.id]
   const shape = chart.chart_type === 'stacked'
     ? '堆叠图的图例显示该维度自身的值，不是累计高度。'
     : chart.chart_type === 'pie'

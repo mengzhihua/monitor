@@ -143,7 +143,10 @@ const moduleProps = computed(() => {
     case 'charts': return { charts: charts.value, node: selectedNode.value, info: info.value, currentNode: currentNode.value }
     case 'alarms': return { alarms: alarms.value, log: alarmLog.value, refresh: refreshAlarms, canManage: role === 'admin' && !selectedNode.value, canClose: ['admin', 'troubleshooter'].includes(role) && !selectedNode.value }
     case 'rules': return { role }
-    case 'functions': return { functions: functions.value }
+    case 'functions': return {
+      functions: functions.value,
+      memoryBytes: (selectedNode.value ? currentNode.value?.hardware : info.value?.host.hardware)?.memory_bytes,
+    }
     case 'shell': return { node: selectedNode.value }
     case 'ai': return { node: selectedNode.value, charts: charts.value, problem: aiProblem.value, role }
     case 'templates': return { role, nodes: nodes.value }

@@ -173,7 +173,7 @@ type DimDef struct {
 // DefOf snapshots a registry chart for the wire.
 func DefOf(c *registry.Chart) *ChartDef {
 	d := &ChartDef{ID: c.ID, Context: c.Context, Family: c.Family, Title: c.Title, Units: c.Units,
-		Type: string(c.Type), Priority: c.Priority, UpdateEvery: c.UpdateEvery, Plugin: c.Plugin, Module: c.Module, Labels: c.Labels}
+		Type: string(c.Type), Priority: c.Priority, UpdateEvery: c.UpdateEvery, Plugin: c.Plugin, Module: c.Module, Labels: c.LabelsSnapshot()}
 	for _, dim := range c.Dims() {
 		d.Dimensions = append(d.Dimensions, DimDef{ID: dim.ID, Name: dim.Name, Hidden: dim.Hidden})
 	}

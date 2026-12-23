@@ -256,6 +256,73 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets(
+    'process snapshot freezes, sorts, and resumes using the current host memory',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 660);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final client = _Client()..deferFunctions = true;
+      addTearDown(client.close);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: FunctionsView(
+              client: client,
+              node: 'agent',
+              memoryBytes: 16 << 30,
+            ),
+          ),
+        ),
+      );
+      await _flush(tester);
+      final data = FunctionResult.fromJson({
+        'function': 'processes',
+        'time': 200,
+        'result': {
+          'columns': ['name', 'cpu', 'rss', 'threads'],
+          'collected_at': 150,
+          'total': 48,
+          'rows': [
+            {'name': 'worker', 'cpu': 112.5, 'rss': 1 << 30, 'threads': 2},
+            {'name': 'queue', 'cpu': 3, 'rss': 2 << 30, 'threads': 38},
+          ],
+        },
+      });
+      expect(data.table!.collectedAt, 150);
+      client.functionRequests.single.result.complete(data);
+      await _flush(tester);
+      expect(find.text('112.5%'), findsOneWidget);
+      expect(find.text('2.00 GiB · 12.5%'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 2));
+      expect(client.functionRequests, hasLength(2));
+      await tester.tap(find.byTooltip('暂停刷新'));
+      await _flush(tester);
+      client.functionRequests.last.result.complete(
+        _result('processes', 'late'),
+      );
+      await _flush(tester);
+      expect(find.text('late'), findsNothing);
+      await tester.tap(find.byTooltip('进程排序'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('线程数 ↓'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 5));
+      expect(
+        tester.getTopLeft(find.text('queue')).dy,
+        lessThan(tester.getTopLeft(find.text('worker')).dy),
+      );
+      expect(client.functionRequests, hasLength(2));
+      await tester.tap(find.byTooltip('继续刷新'));
+      await _flush(tester);
+      expect(client.functionRequests, hasLength(3));
+      expect(client.functionRequests.last.args['sort'], 'threads');
+      expect(client.functionRequests.last.node, 'agent');
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
   testWidgets('function requests wait for completion before polling again', (
     tester,
   ) async {

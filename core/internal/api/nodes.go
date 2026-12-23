@@ -253,7 +253,7 @@ func (s *Server) handleNodes(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) nodesPayload(r *http.Request, api int) map[string]any {
 	now := time.Now()
-	local := hub.Info{ID: "", Hostname: s.reg.Host.Hostname, OS: s.reg.Host.OS, Arch: s.reg.Host.Arch, Labels: s.reg.Host.Labels,
+	local := hub.Info{ID: "", Hardware: s.reg.Host.Hardware, Hostname: s.reg.Host.Hostname, OS: s.reg.Host.OS, Arch: s.reg.Host.Arch, Labels: s.reg.Host.Labels,
 		UpdateEvery: s.reg.Host.UpdateEvery, Version: s.opt.Version, Status: hub.StatusLive, Local: true,
 		FirstSeen: s.opt.StartedAt.Unix(), LastSeen: now.Unix(), LastData: now.Unix(), ChartsCount: len(s.reg.Charts()), Alarms: map[string]int{"warning": 0, "critical": 0}}
 	if s.opt.Health != nil {
@@ -323,6 +323,13 @@ func (s *Server) nodesPayload(r *http.Request, api int) map[string]any {
 	visible := out[:0]
 	for _, inf := range out {
 		if inf.Local || s.roomAllowed(userOf(r), inf.ID) {
+			if inf.Local {
+				inf.Readings = s.reg.HardwareReadings(now.Unix(), true)
+			} else if inf.Hardware != nil && s.opt.Nodes != nil {
+				if n, ok := s.opt.Nodes.Get(inf.ID); ok {
+					inf.Readings = n.HardwareReadings(now, inf.Hardware)
+				}
+			}
 			visible = append(visible, inf)
 		}
 	}

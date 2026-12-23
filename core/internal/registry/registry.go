@@ -30,6 +30,7 @@ const (
 )
 
 type Host struct {
+	Hardware    *Hardware         `json:"hardware,omitempty"`
 	ID          string            `json:"id"`
 	Hostname    string            `json:"hostname"`
 	OS          string            `json:"os"`

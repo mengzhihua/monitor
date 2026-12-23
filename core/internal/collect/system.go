@@ -34,6 +34,7 @@ func init() {
 // ---- cpu ----
 
 type cpuCollector struct {
+	sensor  *hardwareSensor
 	ncpu    int
 	scratch []byte
 	times   []cpu.TimesStat
@@ -48,6 +49,9 @@ func (c *cpuCollector) Init(reg *registry.Registry) error {
 		return err
 	}
 	c.ncpu, _ = cpu.Counts(true)
+	if reg.Host != nil && reg.Host.Hardware != nil {
+		c.sensor = newHardwareSensor(reg.Host.Hardware)
+	}
 	ch := &registry.Chart{ID: "system.cpu", Family: "cpu", Title: "Total CPU utilization", Units: "percentage",
 		Type: registry.Stacked, Priority: 100, Plugin: "system", Module: "cpu"}
 	for _, d := range cpuDims {
@@ -103,6 +107,7 @@ func sumCPUTimes(per []cpu.TimesStat) cpu.TimesStat {
 }
 
 func (c *cpuCollector) Collect(ctx context.Context, reg *registry.Registry, now time.Time) error {
+	defer c.sampleHardware(ctx, reg, now)
 	// One per-CPU read covers the aggregate. A second total-only read parses
 	// the same /proc/stat (or the same host call) again.
 	per, ok := c.linuxTimes()
@@ -141,8 +146,10 @@ func (c *cpuCollector) Collect(ctx context.Context, reg *registry.Registry, now 
 // ---- load ----
 
 type loadCollector struct {
-	lastLoad time.Time
-	every    time.Duration
+	lastLoad   time.Time
+	every      time.Duration
+	readStates func(context.Context) ([]byte, error)
+	pending    *processStateRead
 }
 
 // loadEvery is how often load averages are sampled: the kernel only refreshes
@@ -161,10 +168,17 @@ func (c *loadCollector) Init(reg *registry.Registry) error {
 	reg.AddChart(&registry.Chart{ID: "system.load", Family: "load", Title: "System load average", Units: "load",
 		Priority: 200, Plugin: "system", Module: "load", UpdateEvery: loadEvery(reg),
 		Dimensions: []*registry.Dimension{{ID: "load1"}, {ID: "load5"}, {ID: "load15"}}})
-	if m, err := load.Misc(); err == nil && m != nil && (m.ProcsTotal > 0 || m.ProcsRunning > 0) {
-		reg.AddChart(&registry.Chart{ID: "system.processes", Family: "processes", Title: "System processes", Units: "processes",
-			Priority: 210, Plugin: "system", Module: "load",
-			Dimensions: []*registry.Dimension{{ID: "running"}, {ID: "blocked"}, {ID: "total"}}})
+	processes := &registry.Chart{ID: "system.processes", Family: "processes", Title: "System processes", Units: "processes",
+		Priority: 210, Plugin: "system", Module: "load",
+		Dimensions: []*registry.Dimension{{ID: "running"}, {ID: "blocked"}, {ID: "total"}}}
+	if runtime.GOOS == "darwin" {
+		// Darwin's load.Misc runs ps synchronously, returning neither the
+		// process total nor a context-switch counter. Never publish those as zeros.
+		c.readStates = macProcessStates
+		processes.UpdateEvery = loadEvery(reg)
+		reg.AddChart(processes)
+	} else if m, err := load.Misc(); err == nil && m != nil && (m.ProcsTotal > 0 || m.ProcsRunning > 0) {
+		reg.AddChart(processes)
 		reg.AddChart(&registry.Chart{ID: "system.ctxt", Family: "processes", Title: "CPU context switches", Units: "switches/s",
 			Priority: 211, Plugin: "system", Module: "load",
 			Dimensions: []*registry.Dimension{{ID: "switches", Algorithm: registry.Incremental}}})
@@ -173,13 +187,17 @@ func (c *loadCollector) Init(reg *registry.Registry) error {
 }
 
 func (c *loadCollector) Collect(ctx context.Context, reg *registry.Registry, now time.Time) error {
-	if now.Sub(c.lastLoad) >= c.every {
+	due := now.Sub(c.lastLoad) >= c.every
+	if due {
 		a, err := load.AvgWithContext(ctx)
 		if err != nil {
 			return err
 		}
 		c.lastLoad = now
 		_ = reg.Collect("system.load", now, map[string]float64{"load1": a.Load1, "load5": a.Load5, "load15": a.Load15})
+	}
+	if c.readStates != nil {
+		return c.collectProcessStates(ctx, reg, now, due)
 	}
 	if _, ok := reg.Chart("system.processes"); ok {
 		m, err := load.MiscWithContext(ctx)

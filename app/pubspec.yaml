@@ -9,6 +9,7 @@ environment:
   sdk: ^3.9.2
 
 dependencies:
+  clock: ^1.1.2
   fl_chart: ^1.2.0
   flutter:
     sdk: flutter

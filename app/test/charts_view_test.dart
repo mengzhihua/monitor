@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:monitor_app/api/client.dart';
@@ -139,6 +140,174 @@ Set<String> _mountedCharts(WidgetTester tester) => tester
     .toSet();
 
 void main() {
+  test(
+    'hardware inventory keeps configured speed distinct and omits stale values',
+    () {
+      expect(Node.fromJson({'id': 'old'}).hardware, isNull);
+      expect(
+        ServerInfo.fromJson({
+          'host': {'hardware': null},
+        }).hardware,
+        isNull,
+      );
+      final h = ServerInfo.fromJson({
+        'host': {
+          'hardware': {
+            'cpu_model': 'X86',
+            'modules': [
+              {'type': 'DDR5', 'rated_mt': 5600},
+              {'reported_mhz': 3200},
+              null,
+            ],
+          },
+          'update_every': 10,
+        },
+        'readings': {
+          HostHardware.frequency: {
+            'at': 100,
+            'values': {'average': 2900, 'hidden': null},
+          },
+          HostHardware.power: {
+            'at': 100,
+            'stale': true,
+            'values': {'cpu': 3},
+          },
+          'hardware.core_frequency': {
+            'at': 100,
+            'values': {'cpu0': 3200},
+          },
+        },
+      }).hardware!;
+      expect(h.modules, hasLength(2));
+      expect(h.modules.first.configured, 0);
+      expect(h.modules.last.rated, 0);
+      expect(h.searchText, contains('3200 mhz'));
+      expect(h.readings, hasLength(2));
+      final r = h.readings[HostHardware.frequency]!;
+      expect(r.values, {'average': 2900.0});
+      expect(r.fresh(130, h.interval), isTrue);
+      expect(r.fresh(131, h.interval), isFalse);
+      expect(r.fresh(116, 1), isFalse);
+      expect(r.fresh(94, h.interval), isFalse);
+      expect(h.readings[HostHardware.power]!.fresh(100, 1), isFalse);
+    },
+  );
+
+  testWidgets(
+    'hardware shares live socket, isolates nodes and hides unavailable samples',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 780);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final client = _Client(count: 1);
+      addTearDown(client.close);
+      final at = clock.now().millisecondsSinceEpoch ~/ 1000;
+      final h = Node.fromJson({
+        'hardware': {
+          'cpu_model': 'Test CPU',
+          'physical_cores': 6,
+          'logical_cpus': 12,
+          'memory_bytes': 16 << 30,
+          'modules': [
+            {
+              'slot': 'A1',
+              'type': 'DDR5',
+              'configured_mt': 4800,
+              'rated_mt': 5600,
+            },
+          ],
+        },
+        'readings': {
+          HostHardware.frequency: {
+            'at': at - 2,
+            'source': 'cpufreq',
+            'values': {'average': 2800},
+          },
+          HostHardware.power: {
+            'at': at - 2,
+            'values': {'package': 20.5, 'dram': 3.14},
+          },
+        },
+      }).hardware!;
+      Widget view({
+        String node = 'agent-a',
+        String status = 'live',
+        bool active = true,
+      }) => MaterialApp(
+        home: Scaffold(
+          body: ChartsView(
+            client: client,
+            node: node,
+            active: active,
+            status: status,
+            hardware: h,
+          ),
+        ),
+      );
+      await tester.pumpWidget(view());
+      await _settleCharts(tester);
+      expect(find.text('Test CPU'), findsOneWidget);
+      expect(find.text('6 核 / 12 线程'), findsOneWidget);
+      expect(
+        find.textContaining('16 GiB · DDR5 · 配置 4800 MT/s'),
+        findsOneWidget,
+      );
+      expect(find.text('动态主频 2.80 GHz'), findsOneWidget);
+      expect(find.text('CPU 封装 20.50 W'), findsOneWidget);
+      final socket = client.sockets.single;
+      expect(socket.charts, containsAll(HostHardware.metrics));
+      void sample(String node, int t, double value) {
+        socket.controller.add(
+          LiveSample.tryParse({
+            'chart': HostHardware.frequency,
+            'node': node,
+            't': t,
+            'v': {'average': value},
+          })!,
+        );
+      }
+
+      sample('agent-b', at + 1, 4400);
+      sample('agent-a', at, 3490);
+      sample('agent-a', at - 1, 1111);
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('动态主频 3.49 GHz'), findsOneWidget);
+      await tester.tap(find.byTooltip('硬件详情'));
+      await _settleCharts(tester);
+      expect(find.textContaining('额定 5600 MT/s'), findsOneWidget);
+      expect(find.text('内存 3.14 W'), findsOneWidget);
+      expect(find.textContaining('cpufreq'), findsOneWidget);
+      await tester.pumpWidget(view(status: 'offline'));
+      await _settleCharts(tester);
+      expect(find.text('动态主频 已离线'), findsOneWidget);
+      expect(find.textContaining('20.50 W'), findsNothing);
+      expect(
+        socket.closes > 0 || !socket.charts.contains(HostHardware.frequency),
+        isTrue,
+      );
+      await tester.pumpWidget(view(node: 'agent-b'));
+      await _settleCharts(tester);
+      expect(find.text('动态主频 2.80 GHz'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 17));
+      await tester.pump();
+      expect(find.text('动态主频 暂无有效样本'), findsOneWidget);
+      expect(find.text('功率 暂无有效样本'), findsOneWidget);
+      await tester.pumpWidget(view(node: 'agent-b', active: false));
+      await _settleCharts(tester);
+      expect(client.sockets.last.closes, 1);
+      await tester.pumpWidget(_view(client, node: 'old'));
+      await _settleCharts(tester);
+      expect(find.text('主机硬件'), findsNothing);
+      expect(
+        client.sockets.last.charts.contains(HostHardware.frequency),
+        isFalse,
+      );
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
   testWidgets('late hidden catalog cannot replace the resumed catalog', (
     tester,
   ) async {

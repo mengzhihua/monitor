@@ -54,7 +54,7 @@ class _NodeDialogState extends State<_NodeDialog> {
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: TextField(
                 decoration: const InputDecoration(
-                  labelText: 'Search hostname or node ID',
+                  labelText: 'Search host, ID, CPU or memory',
                   prefixIcon: Icon(Icons.search),
                 ),
                 onChanged: (value) =>
@@ -71,13 +71,18 @@ class _NodeDialogState extends State<_NodeDialog> {
                         snapshot.connectionState == ConnectionState.waiting) {
                       return const Center(child: CircularProgressIndicator());
                     }
-                    final nodes = state.nodes
-                        .where(
-                          (n) =>
-                              n.hostname.toLowerCase().contains(query) ||
-                              n.id.toLowerCase().contains(query),
-                        )
-                        .toList();
+                    final terms = query.split(RegExp(r'\s+'));
+                    final nodes = state.nodes.where((n) {
+                      if (query.isEmpty) return true;
+                      final text = [
+                        n.hostname,
+                        n.id,
+                        n.os,
+                        n.arch,
+                        n.hardware?.searchText ?? '',
+                      ].join(' ').toLowerCase();
+                      return terms.every(text.contains);
+                    }).toList();
                     if (nodes.isEmpty) {
                       return Center(
                         child: Text(
@@ -103,6 +108,8 @@ class _NodeDialogState extends State<_NodeDialog> {
                             [
                               if (!n.local) n.id,
                               n.status,
+                              if (n.hardware?.model.isNotEmpty == true)
+                                n.hardware!.model,
                               [
                                 n.os,
                                 n.arch,

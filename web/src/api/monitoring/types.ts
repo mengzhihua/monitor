@@ -1,3 +1,4 @@
+import type { Hardware, HardwareReadings } from './hardware'
 import type { AlarmSummary } from '../alarms/types'
 import type { PlatformInfo, PluginStatus } from '../plugins/types'
 export type { PluginStatus } from '../plugins/types'
@@ -14,7 +15,8 @@ export interface ChartsResponse { hostname: string; update_every: number; charts
 export interface Info {
   version: string; mode: string; uptime: number; charts_count: number; metrics_count: number
   commit?: string; build_time?: string; dirty?: boolean
-  host: { id: string; hostname: string; os: string; arch: string; labels: Record<string, string>; update_every: number }
+  readings?: HardwareReadings
+  host: { hardware?: Hardware; id: string; hostname: string; os: string; arch: string; labels: Record<string, string>; update_every: number }
   collectors: { name: string; enabled: boolean; error?: string; runs: number; failures: number; last_run_ms: number }[]
   plugins?: PluginStatus[]
   platform?: PlatformInfo
@@ -42,7 +44,7 @@ export interface DataResponse {
 export interface LiveMsg { node?: string; chart: string; t: number; v: Record<string, number> }
 export interface FunctionInfo { name: string; help: string; timeout: number }
 /** Tabular function result (e.g. `processes`). */
-export interface FunctionTable { columns: string[]; rows: Record<string, unknown>[]; total: number }
+export interface FunctionTable { collected_at?: number; columns: string[]; rows: Record<string, unknown>[]; total: number }
 export interface FunctionResponse { function: string; time: number; result: FunctionTable | unknown }
 export interface Weight {
   chart: string; context: string; title: string; dimension?: string; score: number; anomaly_rate: number

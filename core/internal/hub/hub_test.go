@@ -28,6 +28,52 @@ func TestNodeID(t *testing.T) {
 	}
 }
 
+func TestHardwareRequiresLiveSampleOnCurrentSession(t *testing.T) {
+	db, err := tsdb.Open(tsdb.Options{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	nodes, err := Open(db, t.TempDir(), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	attach := func(model string) (*session, *Node, *registry.Hardware) {
+		s := &session{n: nodes}
+		h := &registry.Hardware{CPUModel: model}
+		node, err := s.attach(stream.Frame{Host: &registry.Host{ID: "agent", Hardware: h, UpdateEvery: 1}}, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s, node, h
+	}
+	first, node, old := attach("previous")
+	node.reg.AddChart(&registry.Chart{ID: registry.FrequencyChart, Dimensions: []*registry.Dimension{{ID: "average"}}})
+	sample := stream.Frame{Type: stream.TypeData, ChartID: registry.FrequencyChart, T: now.Unix(), V: map[string]float64{"average": 2300}}
+	first.handle(node, sample)
+	if node.HardwareReadings(now, old)[registry.FrequencyChart].Values["average"] != 2300 {
+		t.Fatal("missing live clock")
+	}
+	first.detach(node, now)
+	next, node, current := attach("current")
+	sample.Replay = true
+	next.handle(node, sample)
+	if len(node.HardwareReadings(now, old)) != 0 || len(node.HardwareReadings(now, current)) != 0 {
+		t.Fatal("same-second replay exposed a previous session's clock")
+	}
+	sample.Replay = false
+	sample.V = map[string]float64{"average": 3450}
+	next.handle(node, sample)
+	if node.HardwareReadings(now, current)[registry.FrequencyChart].Values["average"] != 3450 {
+		t.Fatal("missing live clock after reconnect")
+	}
+	next.detach(node, now)
+	if r := node.HardwareReadings(now, current)[registry.FrequencyChart]; !r.Stale || r.Values != nil {
+		t.Fatal("offline sample still live")
+	}
+}
+
 func TestAuthorized(t *testing.T) {
 	db, _ := tsdb.Open(tsdb.Options{Dir: t.TempDir()})
 	defer db.Close()

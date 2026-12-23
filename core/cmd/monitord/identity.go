@@ -9,6 +9,7 @@ import (
 
 	"github.com/shirou/gopsutil/v4/host"
 
+	"github.com/mengzhihua/monitor/core/internal/collect"
 	"github.com/mengzhihua/monitor/core/internal/config"
 	"github.com/mengzhihua/monitor/core/internal/registry"
 )
@@ -72,6 +73,7 @@ func hostIdentity(cfg *config.Config) (*registry.Host, error) {
 		id = name
 	}
 	return &registry.Host{
+		Hardware:    collect.HostHardware(),
 		ID:          id,
 		Hostname:    name,
 		OS:          runtime.GOOS,

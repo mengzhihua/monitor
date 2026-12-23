@@ -155,6 +155,8 @@ type session struct {
 	err     error
 	files   bool
 	mqtt    bool
+
+	hardwareAt map[string]int64 // three summary charts only, guarded by node.mu
 }
 
 func (s *session) send(f stream.Frame) error {
@@ -414,6 +416,13 @@ func (s *session) handle(node *Node, f stream.Frame) {
 		}
 		if !f.Replay {
 			node.mu.Lock()
+			switch f.ChartID {
+			case registry.FrequencyChart, registry.PowerChart, registry.TemperatureChart:
+				if s.hardwareAt == nil {
+					s.hardwareAt = make(map[string]int64, 3)
+				}
+				s.hardwareAt[f.ChartID] = max(s.hardwareAt[f.ChartID], f.T)
+			}
 			if f.T > node.lastData {
 				node.lastData = f.T
 			}

@@ -16,6 +16,10 @@ func TestChartDefRoundTrip(t *testing.T) {
 			{ID: "sent", Name: "out", Algorithm: registry.Incremental, Multiplier: -8, Divisor: 1000, Hidden: true},
 		}}
 	def := DefOf(c)
+	c.MergeLabels(map[string]string{"iface": "eth1"})
+	if def.Labels["iface"] != "eth0" {
+		t.Fatal("wire definition aliases mutable chart labels")
+	}
 	b, err := json.Marshal(Frame{Type: TypeChart, Chart: def})
 	if err != nil {
 		t.Fatal(err)

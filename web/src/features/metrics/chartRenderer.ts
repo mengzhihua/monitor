@@ -1,6 +1,7 @@
 import uPlot from 'uplot'
 import 'uplot/dist/uPlot.min.css'
 import type { Chart } from '../../api/monitoring/types'
+import { hardwareLabel } from '../../hardware'
 import { dimensionHelp, metricHelp } from '../../metricHelp'
 import { chartDefinition, formatSample, pieSlices, plotSeries, type ChartSeries } from './model/chartSeries'
 
@@ -38,7 +39,7 @@ export function createChartRenderer(source: PlotSource) {
       const anomalous = !source.historical() && ((snapshot.anomaly[id] ?? 0) >= 50 || !!(dimension?.anomaly || snapshot.anomalyBits[di]))
       const color = anomalous ? '#ef4444' : palette[di % palette.length]!
       series.push({
-        label: (dimension?.name ?? id) + (anomalous ? ' ⚠' : ''),
+        label: (hardwareLabel(chart.id, id) ?? dimension?.name ?? id) + (anomalous ? ' ⚠' : ''),
         stroke: color,
         width: anomalous ? 2 : 1,
         fill: st || chart.chart_type === 'area' ? color + (st ? 'cc' : '33') : undefined,
