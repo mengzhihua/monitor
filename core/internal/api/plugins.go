@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/mengzhihua/monitor/core/internal/operations"
 	"github.com/mengzhihua/monitor/core/internal/plugins"
 )
 
@@ -20,19 +21,21 @@ type PluginRuntime interface {
 }
 
 type platformInfo struct {
-	CloudDesktop    *bool    `json:"cloud_desktop,omitempty"`
-	APIVersion      int      `json:"api_version"`
-	Scope           string   `json:"scope"`
-	Capabilities    []string `json:"capabilities"`
-	PluginProtocols []string `json:"plugin_protocols"`
+	*operations.CloudDesktopSettings
+	DesktopHTTPRequired bool     `json:"cloud_desktop_http_required,omitempty"`
+	APIVersion          int      `json:"api_version"`
+	Scope               string   `json:"scope"`
+	Capabilities        []string `json:"capabilities"`
+	PluginProtocols     []string `json:"plugin_protocols"`
 }
 
 func (s *Server) platformInfo(r *http.Request) platformInfo {
 	info := platformInfo{APIVersion: 1, Scope: "local", Capabilities: []string{}, PluginProtocols: []string{plugins.ProtocolV1}}
 	u := userOf(r)
 	if shellPersonalAdmin(u) {
-		enabled := s.views.CloudDesktopEnabled(u.principal)
-		info.CloudDesktop = &enabled
+		settings := s.views.CloudDesktop(u.principal)
+		info.CloudDesktopSettings = &settings
+		info.DesktopHTTPRequired = !s.shellSecure(r)
 	}
 	if s.opt.Plugins != nil && u.Role == RoleAdmin && u.principal != "" {
 		info.Capabilities = append(info.Capabilities, "plugins.catalog.v1", "plugins.control.v1")

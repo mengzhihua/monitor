@@ -1,5 +1,7 @@
 export interface PlatformInfo {
   cloud_desktop?: boolean
+  cloud_desktop_allow_http?: boolean
+  cloud_desktop_http_required?: boolean
   api_version: number
   scope: 'local'
   capabilities: string[]

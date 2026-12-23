@@ -12,6 +12,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"github.com/mengzhihua/monitor/core/internal/health"
+	"github.com/mengzhihua/monitor/core/internal/operations"
 	"github.com/mengzhihua/monitor/core/internal/registry"
 )
 
@@ -25,9 +26,9 @@ import (
 // ?node=<id> (or {"node":"id"}) selects which node's samples to receive;
 // remote samples carry "node":"<id>".
 type liveHub struct {
-	cloudDesktopEnabled func(string) bool
-	log                 *slog.Logger
-	upgrader            websocket.Upgrader
+	cloudDesktop func(string) operations.CloudDesktopSettings
+	log          *slog.Logger
+	upgrader     websocket.Upgrader
 
 	mu          sync.RWMutex
 	conns       map[*liveConn]struct{}
@@ -247,7 +248,7 @@ func (h *liveHub) handle(w http.ResponseWriter, r *http.Request, node string, re
 		return
 	}
 	c := &liveConn{ws: ws, send: make(chan liveFrame, 256), node: node, resolve: resolve, allowed: allowed}
-	if u := userOf(r); r.URL.Query().Get("desktop") == "1" && shellPersonalAdmin(u) && h.cloudDesktopEnabled != nil {
+	if u := userOf(r); r.URL.Query().Get("desktop") == "1" && shellPersonalAdmin(u) && h.cloudDesktop != nil {
 		c.principal = u.principal
 		c.desktopChanged = make(chan struct{}, 1)
 		c.desktopChanged <- struct{}{} // initial state also covers a reconnect
@@ -333,9 +334,7 @@ func (h *liveHub) writer(c *liveConn) {
 			}
 		case <-c.desktopChanged:
 			_ = c.ws.SetWriteDeadline(time.Now().Add(10 * time.Second))
-			if err := c.ws.WriteJSON(struct {
-				Enabled bool `json:"cloud_desktop"`
-			}{h.cloudDesktopEnabled(c.principal)}); err != nil {
+			if err := c.ws.WriteJSON(h.cloudDesktop(c.principal)); err != nil {
 				return
 			}
 		case <-ping.C:

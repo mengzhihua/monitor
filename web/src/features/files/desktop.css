@@ -1,5 +1,6 @@
 .desktop-shell {
   --dock-width: 72px;
+  --taskbar-height: 38px;
   display: flex;
   width: 100%;
   height: 100%;
@@ -89,7 +90,7 @@ button:focus-visible {
 }
 .desktop-space {
   position: absolute;
-  inset: 0 0 38px;
+  inset: 0 0 var(--taskbar-height);
   padding: 26px 20px;
   overflow: auto;
 }
@@ -145,7 +146,7 @@ button:focus-visible {
 }
 .app-window {
   position: absolute;
-  inset: 0 0 38px;
+  inset: 0 0 var(--taskbar-height);
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -160,7 +161,7 @@ button:focus-visible {
   width: var(--w);
   height: var(--h);
   left: clamp(0px, var(--left, 8%), 100% - var(--w));
-  top: clamp(0px, var(--top, 7%), 100% - var(--h) - 38px);
+  top: clamp(0px, var(--top, 7%), 100% - var(--h) - var(--taskbar-height));
   border-radius: 10px;
   box-shadow: 0 20px 85px #06182880;
   border: 1px solid #ffffffa6;
@@ -290,7 +291,7 @@ button:focus-visible {
 }
 .taskbar {
   margin-top: auto;
-  height: 38px;
+  height: var(--taskbar-height);
   gap: 5px;
   padding: 2px 8px;
   background: #071727cf;
@@ -322,8 +323,18 @@ button:focus-visible {
   border-radius: 4px;
   font-variant-numeric: tabular-nums;
 }
+.taskbar .http-mode {
+  flex: none;
+  margin-left: auto;
+  color: #ffe0a6;
+  background: #614419;
+  font-weight: 600;
+}
 .connections {
   margin-left: auto;
+}
+.http-mode + .connections {
+  margin-left: 0;
 }
 .connections i {
   width: 6px;
@@ -333,6 +344,12 @@ button:focus-visible {
 }
 .connections i.live {
   background: #7cddbb;
+}
+@media (max-width: 760px) {
+  .desktop-shell {
+    /* Keep the 44px mobile buttons fully inside the bar. */
+    --taskbar-height: 50px;
+  }
 }
 @media (max-width: 720px) {
   .desktop-shell {
@@ -363,7 +380,7 @@ button:focus-visible {
     height: 45px;
   }
   .app-window.floating {
-    inset: 0 0 38px;
+    inset: 0 0 var(--taskbar-height);
     width: auto;
     height: auto;
     border: 0;

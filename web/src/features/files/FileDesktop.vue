@@ -17,6 +17,7 @@ const props = defineProps<{
   loading: boolean
   busy: boolean
   transferStatus: string
+  httpMode: boolean
 }>()
 const emit = defineEmits<{
   navigate: [node: NodeInfo | null, path: string[]]
@@ -231,6 +232,10 @@ defineExpose({ showFiles: () => activate('files'), diagnoseLocation })
           :key="diagnosticSession" :nodes="nodes" :location="diagnosticLocation" />
         <div v-if="active === 'help'" class="utility guide">
           <h3>桌面使用帮助</h3>
+          <template v-if="httpMode">
+            <h4>当前连接使用 HTTP 明文传输</h4>
+            <p>登录凭据、文件内容和操作可能被截获或篡改。要关闭 HTTP，请返回监控，在「插件管理」的「个人插件」中取消勾选「允许 HTTP 文件管理」。</p>
+          </template>
           <h4>打开主机文件</h4>
           <p>点击桌面的「我的电脑」，选择在线主机。可以双击文件夹进入，也可以选中项目后点「打开」。</p>
           <h4>在应用间切换</h4>
@@ -269,6 +274,7 @@ defineExpose({ showFiles: () => activate('files'), diagnoseLocation })
             <span v-if="id === 'files' && active !== id && transferStatus" class="transfer-status">{{ transferStatus }}</span>
           </button>
         </div>
+        <button v-if="httpMode" class="http-mode" title="当前通过 HTTP 明文传输，点此查看风险与关闭方法" @click="activate('help')">HTTP 明文</button>
         <button class="connections" aria-label="查看主机连接状态" @click="activate('hosts')">
           <i :class="{ live: online }" />
           {{ inventoryError ? '读取失败' : loading ? '读取中' : online + ' / ' + nodes.length + ' 在线' }}

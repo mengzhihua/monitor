@@ -40,10 +40,19 @@ type ViewCollection struct {
 	Views    []SavedView `json:"views"`
 }
 
+// CloudDesktopSettings is read as one snapshot by HTTP handlers and live clients.
+type CloudDesktopSettings struct {
+	Enabled   bool `json:"cloud_desktop"`
+	AllowHTTP bool `json:"cloud_desktop_allow_http"`
+}
+
 type viewState struct {
-	CloudDesktop map[string]bool           `json:"cloud_desktop,omitempty"`
-	Version      int                       `json:"version"`
-	Accounts     map[string]ViewCollection `json:"accounts"`
+	CloudDesktop map[string]bool `json:"cloud_desktop,omitempty"`
+	// Keep the original boolean map readable by earlier releases. An old
+	// desktop opt-in alone must never authorize plaintext file access.
+	CloudDesktopHTTP map[string]bool           `json:"cloud_desktop_allow_http,omitempty"`
+	Version          int                       `json:"version"`
+	Accounts         map[string]ViewCollection `json:"accounts"`
 }
 
 type ViewStore struct {
@@ -116,6 +125,11 @@ func OpenViews(dir string) (*ViewStore, error) {
 			return nil, errors.New("invalid cloud desktop account")
 		}
 	}
+	for key, allowed := range disk.CloudDesktopHTTP {
+		if !allowed || !disk.CloudDesktop[key] {
+			return nil, errors.New("invalid cloud desktop HTTP preference")
+		}
+	}
 	s.state = disk
 	return s, nil
 }
@@ -158,35 +172,41 @@ func (s *ViewStore) Replace(key string, revision uint64, views []SavedView) (Vie
 	return copyViews(updated), nil
 }
 
-func (s *ViewStore) CloudDesktopEnabled(key string) bool {
+func (s *ViewStore) CloudDesktop(key string) CloudDesktopSettings {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.state.CloudDesktop[key]
+	return CloudDesktopSettings{Enabled: s.state.CloudDesktop[key], AllowHTTP: s.state.CloudDesktopHTTP[key]}
 }
 
-func (s *ViewStore) SetCloudDesktop(key string, enabled bool) error {
-	if !validViewKey(key) {
+func (s *ViewStore) SetCloudDesktop(key string, settings CloudDesktopSettings) error {
+	if !validViewKey(key) || (settings.AllowHTTP && !settings.Enabled) {
 		return ErrInvalidView
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.state.CloudDesktop[key] == enabled {
+	if s.state.CloudDesktop[key] == settings.Enabled && s.state.CloudDesktopHTTP[key] == settings.AllowHTTP {
 		return nil
 	}
-	if enabled && len(s.state.CloudDesktop) >= maxViewAccounts {
+	if settings.Enabled && !s.state.CloudDesktop[key] && len(s.state.CloudDesktop) >= maxViewAccounts {
 		return ErrViewCapacity
 	}
 	next := s.state
-	next.CloudDesktop = maps.Clone(next.CloudDesktop)
-	if enabled {
-		if next.CloudDesktop == nil {
-			next.CloudDesktop = make(map[string]bool)
-		}
-		next.CloudDesktop[key] = true
-	} else {
-		delete(next.CloudDesktop, key)
-	}
+	next.CloudDesktop = setPreference(next.CloudDesktop, key, settings.Enabled)
+	next.CloudDesktopHTTP = setPreference(next.CloudDesktopHTTP, key, settings.AllowHTTP)
 	return s.persist(next)
+}
+
+func setPreference(current map[string]bool, key string, enabled bool) map[string]bool {
+	next := maps.Clone(current)
+	if !enabled {
+		delete(next, key)
+		return next
+	}
+	if next == nil {
+		next = make(map[string]bool)
+	}
+	next[key] = true
+	return next
 }
 
 func (s *ViewStore) persist(next viewState) error {

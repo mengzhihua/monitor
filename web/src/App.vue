@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { auth } from './api/auth'
 import { configurationApi } from './api/configuration/client'
 import type { Problem } from './api/operations/types'
 import type { AIProblemSelection } from './ai'
+import { needsDesktopHTTPConsent } from './features/plugins/model/pluginPolicy'
 import { useMonitorSession } from './features/monitoring/useMonitorSession'
 import { modules, resolveWorkspace, type WorkspaceId } from './features/workspace/modules'
 import WorkspaceHeader from './features/workspace/WorkspaceHeader.vue'
@@ -13,6 +14,7 @@ import { workspaceKey, workspaceScopeLabel } from './features/workspace/model/wo
 import DashboardTools from './components/DashboardTools.vue'
 import AppIcon from './components/AppIcon.vue'
 
+const CloudDesktopSettings = defineAsyncComponent(() => import('./features/plugins/CloudDesktopSettings.vue'))
 const workspace = ref<WorkspaceId>(resolveWorkspace(new URL(location.href).searchParams.get('view')))
 const returnWorkspace = ref<WorkspaceId>('operations')
 const alarmHistoryVisible = computed(() => workspace.value === 'alarms')
@@ -52,6 +54,10 @@ const {
 const context = computed(() => ({ hub: isHub.value, admin: info.value?.user?.role === 'admin', personal: !!info.value?.user?.personal, authenticated: !!auth.token, functions: functions.value.length, logs: logsAvailable.value, platform: info.value?.platform }))
 const availableModules = computed(() => modules.filter(module => !module.available || module.available(context.value)))
 const activeModule = computed(() => availableModules.value.find(module => module.id === workspace.value))
+const desktopGate = computed(() => {
+  const { admin, personal, authenticated, platform } = context.value
+  return workspace.value === 'files' && admin && personal && authenticated && needsDesktopHTTPConsent(platform) ? platform : undefined
+})
 const primaryModules = computed(() => availableModules.value.filter(module => module.group === '监控'))
 const tools = computed(() => [
   ...availableModules.value.filter(module => module.group !== '监控' || isMobile.value && module.id === 'services')
@@ -130,7 +136,7 @@ watch([workspace, moduleView, pendingChart], () => {
 const moduleProps = computed(() => {
   const role = info.value?.user?.role || 'viewer'
   switch (workspace.value) {
-    case 'files': return { account: info.value?.user?.name || '' }
+    case 'files': return { account: info.value?.user?.name || '', httpMode: context.value.platform?.cloud_desktop_http_required === true }
     case 'operations': return { role }
     case 'setup': return { role }
     case 'services': return { role }
@@ -147,13 +153,14 @@ const moduleProps = computed(() => {
     default: return {}
   }
 })
+function desktopChanged(enabled: boolean, allowHTTP?: boolean) {
+  setCloudDesktop(enabled, allowHTTP)
+  void refresh()
+}
 const moduleEvents = computed(() => ({
   close: closeModule,
   ...(workspace.value === 'plugins' ? {
-    desktopChanged: (enabled: boolean) => {
-      setCloudDesktop(enabled)
-      void refresh()
-    },
+    desktopChanged,
     openDesktop: () => navigate('files'),
   } : {}),
   ...(workspace.value === 'setup' ? { go: (target: 'charts' | 'config' | 'rules' | 'services') => { if (target === 'charts') drill('', ''); else navigate(target) } } : {}),
@@ -225,8 +232,14 @@ onBeforeUnmount(() => { media.removeEventListener('change', syncMobile); window.
         <a v-if="oidcAvailable" class="oidc" :href="configurationApi.oidcLoginURL()">使用 OIDC 登录</a>
       </form>
       <template v-else-if="info">
-        <div class="workspace-context"><span>{{ activeModule?.group || '工作区' }} / {{ activeModule?.label || workspace }}</span><span>{{ scopeLabel }}</span></div>
-        <p v-if="workspace === 'files' && context.platform?.cloud_desktop === false" class="empty">当前账号尚未启用云桌面。<button @click="navigate('plugins')">前往插件管理</button></p>
+        <div class="workspace-context">
+          <span v-if="desktopGate">管理 / 云桌面</span>
+          <span v-else>{{ activeModule?.group || '工作区' }} / {{ activeModule?.label || workspace }}</span>
+          <span>{{ scopeLabel }}</span>
+        </div>
+        <WorkspaceModuleHost v-if="desktopGate" :component="CloudDesktopSettings" ref="moduleView"
+          :platform="desktopGate" gate @changed="desktopChanged" />
+        <p v-else-if="workspace === 'files' && context.platform?.cloud_desktop === false" class="empty">当前账号尚未启用云桌面。<button @click="navigate('plugins')">前往插件管理</button></p>
         <p v-else-if="!activeModule" class="empty">当前节点或账号暂不可使用此模块。<button @click="navigate('operations', false)">返回运维总览</button></p>
         <p v-else-if="workspace === 'alarms' && !healthOn" class="empty">当前节点未启用告警。</p>
         <WorkspaceModuleHost v-else :component="activeModule.component" :key="moduleKey" ref="moduleView" v-bind="moduleProps" v-on="moduleEvents" />

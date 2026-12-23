@@ -178,7 +178,7 @@ func TestCloudDesktopAndSavedViewsSurviveIndependentEdits(t *testing.T) {
 		t.Fatal(err)
 	}
 	key := strings.Repeat("a", 64)
-	if err := s.SetCloudDesktop(key, true); err != nil {
+	if err := s.SetCloudDesktop(key, CloudDesktopSettings{Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
 	views := []SavedView{exampleView()}
@@ -189,17 +189,83 @@ func TestCloudDesktopAndSavedViewsSurviveIndependentEdits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !restored.CloudDesktopEnabled(key) {
+	if restored.CloudDesktop(key) != (CloudDesktopSettings{Enabled: true}) {
 		t.Fatal("view edit lost cloud desktop setting")
 	}
-	if err := restored.SetCloudDesktop(key, false); err != nil {
+	if err := restored.SetCloudDesktop(key, CloudDesktopSettings{}); err != nil {
 		t.Fatal(err)
 	}
 	current, err := OpenViews(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if current.CloudDesktopEnabled(key) || !reflect.DeepEqual(current.Get(key).Views, views) {
+	if current.CloudDesktop(key) != (CloudDesktopSettings{}) || !reflect.DeepEqual(current.Get(key).Views, views) {
 		t.Fatal("disabling cloud desktop did not preserve saved views")
+	}
+}
+
+func TestCloudDesktopHTTPIsSeparateDurableAndFailClosed(t *testing.T) {
+	dir := t.TempDir()
+	alice, bob := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	path := filepath.Join(dir, "views.json")
+	legacy := fmt.Sprintf(`{"version":1,"accounts":{},"cloud_desktop":{"%s":true,"%s":true}}`, alice, bob)
+	if err := os.WriteFile(path, []byte(legacy), 0600); err != nil {
+		t.Fatal(err)
+	}
+	reopen := func() *ViewStore {
+		t.Helper()
+		s, err := OpenViews(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	s := reopen()
+	secure := CloudDesktopSettings{Enabled: true}
+	http := CloudDesktopSettings{Enabled: true, AllowHTTP: true}
+	if s.CloudDesktop(alice) != secure || s.CloudDesktop(bob) != secure {
+		t.Fatal("legacy preference granted HTTP or lost desktop access")
+	}
+	if err := s.SetCloudDesktop(alice, http); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Replace(alice, 0, []SavedView{exampleView()}); err != nil {
+		t.Fatal(err)
+	}
+	s = reopen()
+	if s.CloudDesktop(alice) != http || s.CloudDesktop(bob) != secure {
+		t.Fatal("HTTP consent was lost or shared with a different account")
+	}
+	if err := s.SetCloudDesktop(alice, CloudDesktopSettings{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetCloudDesktop(alice, secure); err != nil {
+		t.Fatal(err)
+	}
+	s = reopen()
+	if s.CloudDesktop(alice) != secure || len(s.Get(alice).Views) != 1 {
+		t.Fatal("re-enabling the desktop restored HTTP or removed saved views")
+	}
+	if err := s.SetCloudDesktop(alice, CloudDesktopSettings{AllowHTTP: true}); !errors.Is(err, ErrInvalidView) {
+		t.Fatal("accepted HTTP on a disabled desktop")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetCloudDesktop(alice, http); err == nil || s.CloudDesktop(alice) != secure {
+		t.Fatal("failed write granted HTTP")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	orphan := fmt.Sprintf(`{"version":1,"accounts":{},"cloud_desktop_allow_http":{"%s":true}}`, alice)
+	if err := os.WriteFile(path, []byte(orphan), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenViews(dir); err == nil {
+		t.Fatal("accepted orphaned HTTP permission")
 	}
 }

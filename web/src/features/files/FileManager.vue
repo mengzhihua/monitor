@@ -15,7 +15,7 @@ import { disconnected, fileMessage } from './fileErrors'
 
 import { shortcutKey, useDesktopShortcuts, type DesktopShortcut } from './desktopShortcuts'
 
-const props = defineProps<{ account: string }>()
+const props = defineProps<{ account: string; httpMode: boolean }>()
 const { shortcuts, save } = useDesktopShortcuts(() => props.account)
 defineEmits<{ close: [] }>()
 type Entry = { name: string; kind: 'folder' | 'file' | 'other'; size: number; modified: number }
@@ -98,7 +98,9 @@ const clipboardHint = computed(() => {
   const destination = source.node === nodeKey() ? '打开目标目录后粘贴' : '返回该主机后可粘贴'
   return `${label}「${source.hostname}」的 ${source.paths.length} 项，${destination}`
 })
-const shareURL = ref('')
+const copyValue = ref('')
+const copyInput = ref<HTMLInputElement>()
+const manualCopy = ref(false)
 const desktop = ref<InstanceType<typeof FileDesktop>>()
 const details = ref(false)
 const error = ref('')
@@ -108,9 +110,10 @@ const dialog = ref<HTMLDialogElement>()
 const windowDialog = ref<HTMLDialogElement>()
 const dialogTitles = {
   mkdir: '新建文件夹', mkfile: '新建文件', rename: '重命名', uploadAs: '换名上传',
-  delete: '删除项目', share: '分享', replaceDownload: '替换下载任务',
+  delete: '删除项目', share: '分享', copyPath: '复制路径', replaceDownload: '替换下载任务',
 }
 const mode = ref<keyof typeof dialogTitles | 'preview'>('mkdir')
+const copyDialog = computed(() => mode.value === 'share' || mode.value === 'copyPath')
 const name = ref('')
 const nameError = ref('')
 const nameInput = ref<HTMLInputElement>()
@@ -579,7 +582,15 @@ async function pack() {
     name: '归档' + stamp + '.zip',
   })
 }
-function share() {
+function showCopy(kind: 'share' | 'copyPath', value: string) {
+  mode.value = kind
+  copyValue.value = value
+  manualCopy.value = kind === 'copyPath' || !navigator.clipboard?.writeText
+  menu.value = null
+  dialog.value?.showModal()
+  void nextTick(() => copyInput.value?.select())
+}
+async function share() {
   const url = new URL(location.href)
   url.searchParams.set('view', 'files')
   url.searchParams.delete('token')
@@ -590,13 +601,15 @@ function share() {
   if (selection.value.length === 1) parts.push(selection.value[0]!.name)
   const directory = selection.value.length !== 1 || selection.value[0]?.kind === 'folder'
   url.searchParams.set('file', parts.join('/') + (directory ? '/' : ''))
-  shareURL.value = url.toString()
-  mode.value = 'share'
-  menu.value = null
-  dialog.value?.showModal()
-  void navigator.clipboard?.writeText(shareURL.value).then(() => {
-    notice.value = '已复制分享链接'
-  }).catch(() => {})
+  const current = epoch
+  showCopy('share', url.toString())
+  if (manualCopy.value) return
+  try {
+    await navigator.clipboard.writeText(copyValue.value)
+    if (current === epoch) notice.value = '已复制分享链接'
+  } catch {
+    if (current === epoch) manualCopy.value = true
+  }
 }
 function onPaneClick(event: MouseEvent) {
   menu.value = null
@@ -617,7 +630,8 @@ async function copyPath(name?: string) {
     await navigator.clipboard.writeText(shown)
     if (current === epoch) notice.value = '已复制路径'
   } catch {
-    if (current === epoch) notice.value = shown
+    if (current === epoch && !dialog.value?.open) showCopy('copyPath', shown)
+    return
   }
   const message = notice.value
   window.setTimeout(() => {
@@ -638,7 +652,7 @@ function open(f: Entry) {
   if (f.kind === 'folder') go(place.value.node, [...place.value.path, f.name])
   else if (f.kind === 'file') void read(f, 'preview')
 }
-function ask(action: Exclude<keyof typeof dialogTitles, 'share'>) {
+function ask(action: Exclude<keyof typeof dialogTitles, 'share' | 'copyPath'>) {
   if (busy.value) return
   nameError.value = ''
   if (action === 'delete') deleteTargets.value = selection.value.map(item => item.name)
@@ -680,7 +694,7 @@ async function act(action: string, args: Record<string, string>, savedName?: str
   }
 }
 function submit() {
-  if (busy.value || mode.value === 'preview' || mode.value === 'share') return
+  if (busy.value || mode.value === 'preview' || copyDialog.value) return
   if (mode.value === 'replaceDownload') {
     void auth.token
     if (replacement.value && download.value?.state === 'paused') downloads.start(replacement.value)
@@ -969,7 +983,7 @@ onBeforeUnmount(() => {
 <template>
   <Teleport to="body"
     ><dialog ref="windowDialog" class="explorer" @cancel.prevent="$emit('close')" aria-label="文件管理">
-      <FileDesktop ref="desktop" :nodes="nodes" :recent="recentHosts" :shortcuts="shortcuts" :shortcut-error="shortcutError" @unpin="setPinned($event, false)" :busy="busy || downloading" :inventory-error="inventoryError" :loading="loadingNodes"
+      <FileDesktop ref="desktop" :http-mode="httpMode" :nodes="nodes" :recent="recentHosts" :shortcuts="shortcuts" :shortcut-error="shortcutError" @unpin="setPinned($event, false)" :busy="busy || downloading" :inventory-error="inventoryError" :loading="loadingNodes"
         :transfer-status="transferStatus" @refresh="loadNodes" @navigate="go" @close-files="closeFiles" @exit="$emit('close')">
       <aside class="rail">
         <h1><AppIcon name="files" :size="23" /> 文件管理</h1>
@@ -1310,9 +1324,10 @@ onBeforeUnmount(() => {
             ><img v-if="imageURL" :src="imageURL" :alt="selected?.name" />
             <pre v-else>{{ preview }}</pre>
           </template>
-          <template v-else-if="mode === 'share'">
-            <p>链接只在已登录的个人管理员之间打开，不会对外公开下载。</p>
-            <input :value="shareURL" readonly aria-label="分享链接" />
+          <template v-else-if="copyDialog">
+            <p v-if="mode === 'share'">链接只在已登录的个人管理员之间打开，不会对外公开下载。</p>
+            <p v-if="manualCopy">浏览器无法自动复制，请选中下方文字手动复制。</p>
+            <input ref="copyInput" :value="copyValue" readonly :aria-label="mode === 'share' ? '分享链接' : '文件路径'" @click="copyInput?.select()" />
           </template>
           <template v-else-if="mode === 'replaceDownload' && download && replacement">
             <p>将清除「{{ sourceLabel }} / {{ download.name }}」已接收的 {{ bytes(download.received) }}，开始下载新选择的 {{ replacement.files.length }} 个文件。</p>
@@ -1330,8 +1345,8 @@ onBeforeUnmount(() => {
             <p v-if="nameError" id="file-name-error" role="alert">{{ nameError }}</p>
           </template>
           <div>
-            <button type="button" @click="dialog?.close()">{{ mode === 'preview' || busy ? '关闭' : '取消' }}</button
-            ><button v-if="mode !== 'preview' && mode !== 'share'" class="primary" :disabled="busy">
+            <button type="button" @click="dialog?.close()">{{ mode === 'preview' || copyDialog || busy ? '关闭' : '取消' }}</button
+            ><button v-if="mode !== 'preview' && !copyDialog" class="primary" :disabled="busy">
               {{ mode === 'delete' ? '确认删除' : mode === 'replaceDownload' ? '替换并下载' : busy ? '保存中…' : '确定' }}
             </button>
           </div>

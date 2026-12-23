@@ -12,7 +12,10 @@ import (
 	"time"
 
 	"github.com/mengzhihua/monitor/core/internal/audit"
+	"github.com/mengzhihua/monitor/core/internal/operations"
 )
+
+const fileHTTPConsentRequired = "文件管理需要 HTTPS 或本机回环地址。如需使用 HTTP，请在插件管理的个人插件中勾选允许 HTTP 文件管理并接受风险"
 
 func (s *Server) allowFileAccount(w http.ResponseWriter, r *http.Request) bool {
 	w.Header().Set("Cache-Control", "no-store")
@@ -20,8 +23,8 @@ func (s *Server) allowFileAccount(w http.ResponseWriter, r *http.Request) bool {
 		http.Error(w, "文件管理需要个人管理员账户", 403)
 		return false
 	}
-	if !s.shellSecure(r) || !s.shellOrigin(r) {
-		http.Error(w, "请通过同源 HTTPS 或本机回环地址访问文件管理", 403)
+	if len(r.Header.Values("Origin")) != 1 || !s.shellOrigin(r) {
+		http.Error(w, "请通过同源页面访问文件管理，使用反向代理时请核对公开访问地址", http.StatusForbidden)
 		return false
 	}
 	return true
@@ -32,7 +35,8 @@ func (s *Server) handleCloudDesktopPlugin(w http.ResponseWriter, r *http.Request
 		return
 	}
 	var input struct {
-		Enabled *bool `json:"enabled"`
+		Enabled   *bool `json:"enabled"`
+		AllowHTTP bool  `json:"allow_http"`
 	}
 	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
 	d.DisallowUnknownFields()
@@ -40,19 +44,37 @@ func (s *Server) handleCloudDesktopPlugin(w http.ResponseWriter, r *http.Request
 		http.Error(w, "无效的云桌面设置", http.StatusBadRequest)
 		return
 	}
-	if err := s.views.SetCloudDesktop(userOf(r).principal, *input.Enabled); err != nil {
+	principal := userOf(r).principal
+	settings := operations.CloudDesktopSettings{Enabled: *input.Enabled, AllowHTTP: input.AllowHTTP}
+	if !settings.Enabled && settings.AllowHTTP {
+		http.Error(w, "请先启用云桌面", http.StatusBadRequest)
+		return
+	}
+	previous := s.views.CloudDesktop(principal)
+	// A plain HTTP page must be able to opt in and revoke its own consent.
+	// An ordinary enable request, including one from an old client, is not consent.
+	if !s.shellSecure(r) && !settings.AllowHTTP && !previous.AllowHTTP {
+		http.Error(w, fileHTTPConsentRequired, http.StatusForbidden)
+		return
+	}
+	if err := s.views.SetCloudDesktop(principal, settings); err != nil {
 		s.log.Error("save cloud desktop setting", "error", err)
 		http.Error(w, "云桌面设置保存失败", http.StatusServiceUnavailable)
 		return
 	}
-	s.live.notifyCloudDesktop(userOf(r).principal)
+	s.live.notifyCloudDesktop(principal)
 	withAuditTarget(r, "cloud-desktop")
-	if *input.Enabled {
-		withAuditNote(r, "enable")
-	} else {
+	switch {
+	case !settings.Enabled:
 		withAuditNote(r, "disable")
+	case settings.AllowHTTP:
+		withAuditNote(r, "enable-http")
+	case previous.AllowHTTP:
+		withAuditNote(r, "disable-http")
+	default:
+		withAuditNote(r, "enable")
 	}
-	writeJSON(w, map[string]bool{"enabled": *input.Enabled})
+	writeJSON(w, map[string]bool{"enabled": settings.Enabled, "allow_http": settings.AllowHTTP})
 }
 
 func (s *Server) handleFiles(w http.ResponseWriter, r *http.Request) {
@@ -61,8 +83,14 @@ func (s *Server) handleFiles(w http.ResponseWriter, r *http.Request) {
 	}
 	action := r.PathValue("action")
 	u := userOf(r)
-	enabled := s.views.CloudDesktopEnabled(u.principal)
+	settings := s.views.CloudDesktop(u.principal)
+	secure := s.shellSecure(r)
+	enabled := settings.Enabled && (secure || settings.AllowHTTP)
 	if !enabled && action != "upload-cancel" {
+		if !secure && !settings.AllowHTTP {
+			http.Error(w, fileHTTPConsentRequired, http.StatusForbidden)
+			return
+		}
 		http.Error(w, "请先在插件管理中启用云桌面", http.StatusForbidden)
 		return
 	}
@@ -98,8 +126,13 @@ func (s *Server) handleFiles(w http.ResponseWriter, r *http.Request) {
 	// Only an already-issued upload can be released after opt-out. Never
 	// forward a receipt to the host or include it in audit records.
 	node := r.URL.Query().Get("node")
+	receiptOwner := u.principal
+	if !secure {
+		// A plaintext cleanup request cannot consume a secure upload's receipt.
+		receiptOwner = "http:" + receiptOwner
+	}
 	if action == "upload-cancel" && (!enabled || args["receipt"] != "") {
-		want := s.uploadCleanupReceipt(u.principal, node, args["path"], args["id"])
+		want := s.uploadCleanupReceipt(receiptOwner, node, args["path"], args["id"])
 		if args["id"] == "" || !hmac.Equal([]byte(args["receipt"]), []byte(want)) {
 			http.Error(w, "无法验证上传清理凭据", http.StatusForbidden)
 			return
@@ -119,7 +152,7 @@ func (s *Server) handleFiles(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "无法读取上传任务编号", http.StatusBadGateway)
 			return
 		}
-		writeJSON(w, map[string]string{"id": id, "receipt": s.uploadCleanupReceipt(u.principal, node, args["path"], id)})
+		writeJSON(w, map[string]string{"id": id, "receipt": s.uploadCleanupReceipt(receiptOwner, node, args["path"], id)})
 		return
 	}
 	writeJSON(w, result)

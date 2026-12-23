@@ -18,7 +18,7 @@ class Live {
 
   connected = false
   onState: ((up: boolean) => void) | null = null
-  onCloudDesktop: ((enabled: boolean) => void) | null = null
+  onCloudDesktop: ((enabled: boolean, allowHTTP?: boolean) => void) | null = null
   onAlarm: ((e: AlarmLogEntry) => void) | null = null
 
   constructor() {
@@ -47,10 +47,12 @@ class Live {
     }
     ws.onmessage = (e) => {
       if (this.ws !== ws) return
-      let m: LiveMsg | LiveAlarmMsg | { cloud_desktop: boolean }
+      let m: LiveMsg | LiveAlarmMsg | { cloud_desktop: boolean; cloud_desktop_allow_http?: boolean }
       try { m = JSON.parse(e.data) } catch { return }
       if ('cloud_desktop' in m) {
-        if (auth.token === token && typeof m.cloud_desktop === 'boolean') this.onCloudDesktop?.(m.cloud_desktop)
+        if (auth.token === token && typeof m.cloud_desktop === 'boolean') {
+          this.onCloudDesktop?.(m.cloud_desktop, m.cloud_desktop_allow_http)
+        }
         return
       }
       if ((m.node ?? '') !== selection.node) return

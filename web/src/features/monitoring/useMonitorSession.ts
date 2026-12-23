@@ -146,10 +146,13 @@ export function useMonitorSession(options: MonitorSessionOptions) {
     } catch (reason) { handleAuthenticationFailure(reason, request, signal) }
   }
 
-  function setCloudDesktop(enabled: boolean) {
+  function setCloudDesktop(enabled: boolean, allowHTTP?: boolean) {
     if (typeof info.value?.platform?.cloud_desktop !== 'boolean') return
     desktopRevision++
     info.value.platform.cloud_desktop = enabled
+    if (typeof info.value.platform.cloud_desktop_allow_http === 'boolean') {
+      info.value.platform.cloud_desktop_allow_http = enabled && allowHTTP === true
+    }
   }
 
   async function load(signal: AbortSignal) {
@@ -163,6 +166,7 @@ export function useMonitorSession(options: MonitorSessionOptions) {
       if (revision !== desktopRevision && token === auth.token && typeof metadata.platform?.cloud_desktop === 'boolean'
         && typeof info.value?.platform?.cloud_desktop === 'boolean') {
         metadata.platform.cloud_desktop = info.value.platform.cloud_desktop
+        metadata.platform.cloud_desktop_allow_http = info.value.platform.cloud_desktop_allow_http
       }
       info.value = metadata
       await refreshNodes(signal)

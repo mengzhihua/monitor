@@ -1,5 +1,14 @@
 import type { PlatformInfo, PluginAction, PluginCatalog, PluginStatus } from '../../../api/plugins/types'
 
+// The server knows whether this connection is TLS, trusted proxy or loopback.
+export function needsDesktopHTTPConsent(platform?: PlatformInfo) {
+  return platform?.cloud_desktop_http_required === true && platform.cloud_desktop_allow_http !== true
+}
+
+export function canOpenDesktop(platform?: PlatformInfo) {
+  return platform?.cloud_desktop === true && !needsDesktopHTTPConsent(platform)
+}
+
 export function pluginAccess(platform: PlatformInfo | undefined, role: string, authenticated: boolean) {
   const supported = authenticated && role === 'admin' && platform?.api_version === 1 && platform.scope === 'local'
   const read = !!supported && platform!.capabilities.includes('plugins.catalog.v1')

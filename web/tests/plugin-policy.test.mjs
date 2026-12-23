@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { allowsPluginAction, pluginAccess, pluginSource, pluginState } from '../src/features/plugins/model/pluginPolicy.ts'
+import { allowsPluginAction, canOpenDesktop, needsDesktopHTTPConsent, pluginAccess, pluginSource, pluginState } from '../src/features/plugins/model/pluginPolicy.ts'
 import { workspaceKey, workspaceScopeLabel } from '../src/features/workspace/model/workspaceScope.ts'
 
 const platform = { api_version: 1, scope: 'local', capabilities: ['plugins.catalog.v1', 'plugins.control.v1'], plugin_protocols: ['plugins.d/v1'] }
@@ -17,6 +17,20 @@ test('plugin access requires authentication, admin and an explicit supported loc
     [{ ...platform, api_version: 2 }, 'admin', true], [{ ...platform, scope: 'node' }, 'admin', true],
     [{ ...platform, capabilities: ['plugins.control.v1'] }, 'admin', true],
   ]) assert.deepEqual(pluginAccess(value, role, authenticated), { read: false, control: false })
+})
+
+test('the desktop requires both a personal opt-in and consent for plaintext HTTP', () => {
+  const enabled = { ...platform, cloud_desktop: true }
+  const http = { ...enabled, cloud_desktop_http_required: true }
+  assert.equal(canOpenDesktop(undefined), false)
+  assert.equal(canOpenDesktop(enabled), true)
+  assert.equal(canOpenDesktop({ ...enabled, cloud_desktop_allow_http: false }), true)
+  assert.equal(needsDesktopHTTPConsent(enabled), false)
+  for (const flag of [undefined, false, 'true']) {
+    assert.equal(canOpenDesktop({ ...http, cloud_desktop_allow_http: flag }), false)
+  }
+  assert.equal(canOpenDesktop({ ...http, cloud_desktop_allow_http: true }), true)
+  assert.equal(canOpenDesktop({ ...http, cloud_desktop_allow_http: true, cloud_desktop: false }), false)
 })
 
 test('catalog-only access never implies process control', () => {
