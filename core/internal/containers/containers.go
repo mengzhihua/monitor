@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -25,6 +26,7 @@ type Container struct {
 }
 
 type Client struct {
+	mu      sync.Mutex
 	sockets []string
 	http    *http.Client
 	base    string
@@ -43,6 +45,8 @@ func defaultSockets() []string {
 }
 
 func (c *Client) connect() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.http != nil {
 		return nil
 	}
@@ -126,13 +130,23 @@ func (c *Client) Act(ctx context.Context, id, action string) error {
 }
 
 func (c *Client) do(ctx context.Context, method, path string, out any) error {
-	req, err := http.NewRequestWithContext(ctx, method, c.base+path, nil)
+	c.mu.Lock()
+	client, base := c.http, c.base
+	c.mu.Unlock()
+	if client == nil {
+		return ErrUnavailable
+	}
+	req, err := http.NewRequestWithContext(ctx, method, base+path, nil)
 	if err != nil {
 		return err
 	}
-	resp, err := c.http.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
-		c.http = nil
+		c.mu.Lock()
+		if c.http == client {
+			c.http = nil
+		}
+		c.mu.Unlock()
 		return fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
 	defer resp.Body.Close()

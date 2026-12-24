@@ -100,7 +100,7 @@ func (m *Manager) install(ctx context.Context, archive io.Reader, size int64) er
 	if err := os.Rename(tmp, dest); err != nil {
 		return err
 	}
-	if err := m.rescan(ctx); err != nil {
+	if err := m.rescan(context.WithoutCancel(ctx)); err != nil {
 		_ = os.RemoveAll(dest)
 		return err
 	}

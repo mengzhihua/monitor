@@ -62,3 +62,34 @@ func TestListAndActionsAgainstMockSocket(t *testing.T) {
 		t.Fatalf("actions: %v", actions)
 	}
 }
+
+func TestConcurrentListDoesNotPanicAfterTransportError(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "docker.sock")
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/version", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"Version":"mock"}`))
+	})
+	mux.HandleFunc("/containers/json", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode([]map[string]any{})
+	})
+	go http.Serve(ln, mux)
+	client := New([]string{socket})
+	if _, err := client.List(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ln.Close()
+	done := make(chan struct{})
+	for i := 0; i < 8; i++ {
+		go func() {
+			defer func() { done <- struct{}{} }()
+			_, _ = client.List(context.Background())
+		}()
+	}
+	for i := 0; i < 8; i++ {
+		<-done
+	}
+}

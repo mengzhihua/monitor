@@ -55,9 +55,18 @@ const {
 })
 const context = computed(() => ({ hub: isHub.value, admin: info.value?.user?.role === 'admin', personal: !!info.value?.user?.personal, authenticated: !!auth.token, functions: functions.value.length, logs: logsAvailable.value, platform: info.value?.platform }))
 const pluginCatalog = shallowRef<PluginCatalog | null>(null)
+const pluginModuleCache = new Map<string, WorkspaceModule>()
 const pluginModules = computed<WorkspaceModule[]>(() => (pluginCatalog.value?.plugins || [])
   .filter(plugin => plugin.manifest?.capabilities.includes('ui') && plugin.manifest.ui?.entry)
-  .map(plugin => pluginUIModule(plugin.manifest!.id, plugin.manifest!.name || plugin.name)))
+  .map(plugin => {
+    const id = plugin.manifest!.id
+    const label = plugin.manifest!.name || plugin.name
+    const cached = pluginModuleCache.get(id)
+    if (cached && cached.label === label) return cached
+    const next = pluginUIModule(id, label)
+    pluginModuleCache.set(id, next)
+    return next
+  }))
 const availableModules = computed(() => [...modules, ...pluginModules.value].filter(module => !module.available || module.available(context.value)))
 async function refreshPluginUIs() {
   if (!context.value.admin || !context.value.personal || !context.value.authenticated || !context.value.platform?.capabilities.includes('plugins.catalog.v1')) {

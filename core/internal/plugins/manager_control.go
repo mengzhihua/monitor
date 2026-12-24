@@ -144,7 +144,9 @@ func (m *Manager) uninstall(ctx context.Context, target *plugin) error {
 	if err := os.RemoveAll(dir); err != nil {
 		return err
 	}
-	return m.rescan(ctx)
+	// The persistent commit already happened. Finish catalog publication even if
+	// the caller disconnects, matching the Apply handoff contract.
+	return m.rescan(context.WithoutCancel(ctx))
 }
 
 // commit persists intent before a handoff, but keeps the public revision at
