@@ -215,3 +215,32 @@ func TestCloudDesktopHTTPUploadCleanup(t *testing.T) {
 		}
 	}
 }
+
+func TestFileTrashSearchAndUsageRequireDesktopAdmin(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "docs"), 0750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "docs", "note.txt"), []byte("hello"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := aiTestServer(t, Options{Files: &hostfiles.Store{Dir: dir}, Users: []User{
+		{Name: "admin", Role: RoleAdmin, Token: "admin-fixture"},
+		{Name: "reader", Role: RoleViewer, Token: "read-fixture"},
+	}})
+	fileRequest(t, s, fileTLS, fileTLS, "admin-fixture", filePlugin, desktopOn, 200)
+	fileRequest(t, s, fileTLS, fileTLS, "read-fixture", "/api/v1/files/search", `{"path":".","query":"note"}`, 403)
+	fileRequest(t, s, fileTLS, fileTLS, "admin-fixture", "/api/v1/files/delete", `{"path":"docs"}`, 200)
+	listed := fileRequest(t, s, fileTLS, fileTLS, "admin-fixture", "/api/v1/files/trash-list", `{"path":"."}`, 200)
+	if !strings.Contains(listed, `"original":"docs"`) {
+		t.Fatalf("trash list: %s", listed)
+	}
+	found := fileRequest(t, s, fileTLS, fileTLS, "admin-fixture", "/api/v1/files/search", `{"path":".","query":"note"}`, 200)
+	if strings.Contains(found, "note.txt") {
+		t.Fatalf("trashed file still searchable: %s", found)
+	}
+	usage := fileRequest(t, s, fileTLS, fileTLS, "admin-fixture", "/api/v1/files/usage", `{"path":"."}`, 200)
+	if !strings.Contains(usage, `"total":`) {
+		t.Fatalf("usage: %s", usage)
+	}
+}

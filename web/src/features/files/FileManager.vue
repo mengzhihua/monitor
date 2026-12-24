@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { hardwareSearch, memoryDetails, memorySize, topology } from '../../hardware'
 import FileDesktop from './FileDesktop.vue'
 import DownloadManifest from './DownloadManifest.vue'
@@ -19,7 +19,11 @@ import { shortcutKey, useDesktopShortcuts, type DesktopShortcut } from './deskto
 const props = defineProps<{ account: string; httpMode: boolean }>()
 const { shortcuts, save } = useDesktopShortcuts(() => props.account)
 defineEmits<{ close: [] }>()
-type Entry = { name: string; kind: 'folder' | 'file' | 'other'; size: number; modified: number }
+type Entry = { name: string; kind: 'folder' | 'file' | 'other'; size: number; modified: number; mode?: string }
+type SearchHit = Entry & { path: string }
+type TrashItem = Entry & { id: string; original: string; deleted: number }
+type Usage = { free: number; total: number }
+type FileStat = Entry & { path: string; files?: number }
 type Place = {
   node: NodeInfo | null
   path: string[]
@@ -27,9 +31,11 @@ type Place = {
   hostStatus: 'all' | 'live' | 'attention'
   typeFilter: 'all' | 'folder' | 'image' | 'doc' | 'archive'
   page: number
+  trash: boolean
+  deep: boolean
 }
-function newPlace(node: NodeInfo | null, path: string[]): Place {
-  return { node, path, filter: '', hostStatus: 'all', typeFilter: 'all', page: 1 }
+function newPlace(node: NodeInfo | null, path: string[], trash = false): Place {
+  return { node, path, filter: '', hostStatus: 'all', typeFilter: 'all', page: 1, trash, deep: false }
 }
 const places = ref<Place[]>([newPlace(null, [])])
 const index = ref(0)
@@ -74,6 +80,10 @@ function rememberDirectory(nodeID: string, path: string[]) {
   recent.value = [{ nodeID, path: [...path] }, ...existing].slice(0, 20)
 }
 const files = ref<Entry[]>([])
+const hits = ref<SearchHit[]>([])
+const trashItems = ref<TrashItem[]>([])
+const usage = ref<Usage>()
+const inspected = ref<FileStat>()
 const picked = ref(new Set<string>())
 let rangeAnchor = ''
 const deleteTargets = ref<string[]>([])
@@ -115,6 +125,7 @@ const windowDialog = ref<HTMLDialogElement>()
 const dialogTitles = {
   mkdir: '新建文件夹', mkfile: '新建文件', rename: '重命名', uploadAs: '换名上传',
   delete: '删除项目', share: '分享', copyPath: '复制路径', replaceDownload: '替换下载任务',
+  purge: '永久删除', emptyTrash: '清空回收站',
 }
 const mode = ref<keyof typeof dialogTitles | 'preview'>('mkdir')
 const copyDialog = computed(() => mode.value === 'share' || mode.value === 'copyPath')
@@ -243,8 +254,13 @@ function kindLabel(entry: Entry) {
   const dot = entry.name.lastIndexOf('.')
   return dot >= 0 && dot < entry.name.length - 1 ? entry.name.slice(dot + 1).toUpperCase() : '文件'
 }
+const listing = computed(() => {
+  if (place.value.trash) return trashItems.value
+  if (place.value.deep && hits.value.length) return hits.value
+  return files.value
+})
 const entries = computed(() =>
-  files.value.filter((f) => matches(f.name) && matchesType(f)).sort((a, b) => {
+  listing.value.filter((f) => (place.value.deep && hits.value.length ? true : matches(f.name)) && matchesType(f)).sort((a, b) => {
     if ((a.kind === 'folder') !== (b.kind === 'folder')) return a.kind === 'folder' ? -1 : 1
     let difference = 0
     if (sort.value === 'size') difference = a.size - b.size
@@ -256,8 +272,8 @@ const entries = computed(() =>
     return sortDesc.value !== numericSort ? -byName : byName
   }),
 )
-const selection = computed(() => entries.value.filter((f) => picked.value.has(f.name)))
-const menuEntry = computed(() => entries.value.find((f) => f.name === menu.value?.name) ?? null)
+const selection = computed(() => entries.value.filter((f) => picked.value.has(entryKey(f))))
+const menuEntry = computed(() => entries.value.find((f) => entryKey(f) === menu.value?.name) ?? null)
 const selected = computed(() => selection.value[0] ?? null)
 const selectedBytes = computed(() => selection.value.reduce((sum, f) => sum + (f.kind === 'file' ? f.size : 0), 0))
 const when = (f: Entry) => (f.modified ? new Date(f.modified * 1000).toLocaleString() : '')
@@ -279,7 +295,8 @@ const conflictDescription = computed(() => {
   if (remote.size !== local.size) return '文件大小不同。'
   return canCompare.value ? `大小均为 ${bytes(remote.size)}，可核对内容。` : ''
 })
-const title = computed(() => place.value.path.at(-1) || place.value.node?.hostname || '我的电脑')
+const title = computed(() => place.value.trash ? '回收站' : place.value.path.at(-1) || place.value.node?.hostname || '我的电脑')
+const previewLimit = 8 * 1024 * 1024
 const currentShortcut = computed(() => {
   const { node, path } = place.value
   return node ? { nodeID: node.id, hostname: node.hostname, path: [...path] } : null
@@ -291,6 +308,36 @@ function setPinned(item: DesktopShortcut, pin: boolean) {
 }
 function filePath(child?: string) {
   return [...place.value.path, ...(child ? [child] : [])].join('/') || '.'
+}
+function searching() {
+  return place.value.deep && hits.value.length > 0
+}
+function entryPath(entry: Entry) {
+  if (searching() && 'path' in entry && (entry as SearchHit).path) return (entry as SearchHit).path
+  return filePath(entry.name)
+}
+function relativeName(full: string) {
+  const root = filePath()
+  if (root === '.') return full
+  return full.startsWith(root + '/') ? full.slice(root.length + 1) : baseName(full)
+}
+function entryKey(entry: Entry) {
+  if (place.value.trash) return (entry as TrashItem).id
+  if ('path' in entry && (entry as SearchHit).path) return (entry as SearchHit).path
+  return entry.name
+}
+function entryLabel(entry: Entry) {
+  if (place.value.trash) return (entry as TrashItem).original
+  if (place.value.deep && hits.value.length) return (entry as SearchHit).path
+  return entry.name
+}
+function parentPath(value: string) {
+  const index = value.lastIndexOf('/')
+  return index < 0 ? '.' : value.slice(0, index)
+}
+function baseName(value: string) {
+  const index = value.lastIndexOf('/')
+  return index < 0 ? value : value.slice(index + 1)
 }
 // A retry can reach a reconnected Agent before the next inventory poll.
 function reconcileConnection(node: NodeInfo) {
@@ -347,6 +394,9 @@ function reset() {
   error.value = ''
   busy.value = false
   files.value = []
+  hits.value = []
+  trashItems.value = []
+  inspected.value = undefined
   dialog.value?.close()
 }
 async function refresh() {
@@ -370,9 +420,27 @@ async function refresh() {
       pushLocation(newPlace(node, path))
       syncLocation()
     }
-    const list = await call<Entry[]>('list', { path: filePath() })
+    if (place.value.trash) {
+      trashItems.value = await call<TrashItem[]>('trash-list', { path: '.' })
+      files.value = []
+      hits.value = []
+    } else {
+      const list = await call<Entry[]>('list', { path: filePath() })
+      if (current !== epoch) return
+      files.value = list
+      if (place.value.deep && place.value.filter.trim()) {
+        hits.value = await call<SearchHit[]>('search', { path: filePath(), query: place.value.filter.trim() })
+      } else hits.value = []
+    }
     if (current !== epoch) return
-    files.value = list
+    const node = place.value.node
+    if (node) {
+      void callOn<Usage>(node, 'usage', { path: '.' }, controller.signal).then(result => {
+        if (current === epoch) usage.value = result
+      }).catch(() => {
+        if (current === epoch) usage.value = undefined
+      })
+    } else usage.value = undefined
     place.value.page = Math.min(place.value.page, Math.max(1, Math.ceil(entries.value.length / 100)))
     rememberDirectory(place.value.node!.id, place.value.path)
     const pick = pendingSavedName ?? pendingShare?.pick
@@ -383,13 +451,13 @@ async function refresh() {
       }
       const position = entries.value.findIndex(entry => entry.name === pick)
       if (position >= 0) {
-        selectOne(pick)
+        selectOne(entryKey(entries.value[position]!))
         place.value.page = Math.floor(position / 100) + 1
         await nextTick()
         if (current !== epoch) return
         windowDialog.value?.querySelector('.pane .item.chosen')?.scrollIntoView({ block: 'nearest' })
       } else if (pendingSavedName) {
-        notice.value = list.some(entry => entry.name === pick)
+        notice.value = files.value.some(entry => entry.name === pick)
           ? `已保存「${pick}」，当前筛选未显示此项`
           : `已保存「${pick}」，重新读取的目录中未找到此项`
       } else {
@@ -412,15 +480,19 @@ function pushLocation(next: Place) {
   places.value.splice(index.value + 1, Infinity, next)
   index.value++
 }
-function go(node: NodeInfo | null, path: string[] = []) {
-  if (node?.id === place.value.node?.id && path.join('/') === place.value.path.join('/')) {
+function go(node: NodeInfo | null, path: string[] = [], trash = false) {
+  if (node?.id === place.value.node?.id && path.join('/') === place.value.path.join('/') && trash === place.value.trash) {
     // Choosing My Computer explicitly cancels a share that's still resolving its host.
     if (!node && pendingShare) readLocation()
     else syncLocation()
     return
   }
-  pushLocation(newPlace(node, path))
+  pushLocation(newPlace(node, path, trash))
   readLocation()
+}
+function openTrash() {
+  if (!place.value.node) return
+  go(place.value.node, [], true)
 }
 function closeFiles() {
   downloads.cancel()
@@ -471,41 +543,42 @@ function selectOne(name: string) {
   rangeAnchor = name
 }
 function toggle(f: Entry) {
-  if (picked.value.delete(f.name)) {
-    if (rangeAnchor === f.name) rangeAnchor = ''
+  const key = entryKey(f)
+  if (picked.value.delete(key)) {
+    if (rangeAnchor === key) rangeAnchor = ''
   } else {
-    picked.value.add(f.name)
-    rangeAnchor = f.name
+    picked.value.add(key)
+    rangeAnchor = key
   }
 }
 function choose(f: Entry, event: MouseEvent) {
   menu.value = null
   if (event.shiftKey && rangeAnchor) {
     const items = entries.value
-    const anchor = items.findIndex(item => item.name === rangeAnchor)
+    const anchor = items.findIndex(item => entryKey(item) === rangeAnchor)
     if (anchor >= 0) {
-      const target = items.findIndex(item => item.name === f.name)
+      const target = items.findIndex(item => entryKey(item) === entryKey(f))
       const range = items.slice(Math.min(anchor, target), Math.max(anchor, target) + 1)
-      picked.value = new Set(range.map(item => item.name))
+      picked.value = new Set(range.map(item => entryKey(item)))
       return
     }
   }
   if (event.ctrlKey || event.metaKey) toggle(f)
-  else selectOne(f.name)
+  else selectOne(entryKey(f))
 }
 function runMenuAction(action: 'rename' | 'download' | 'unzip') {
   const entry = menuEntry.value
   menu.value = null
   if (!entry) return
-  if (action !== 'download') selectOne(entry.name)
+  if (action !== 'download') selectOne(entryKey(entry))
   if (action === 'rename') ask('rename')
   else if (action === 'download') requestDownload()
-  else void act('unzip', { path: filePath(entry.name), dest: filePath() })
+  else void act('unzip', { path: entryPath(entry), dest: parentPath(entryPath(entry)) })
 }
 const menuPanel = ref<HTMLDivElement>()
 async function showMenu(event: MouseEvent, f?: Entry) {
   event.preventDefault()
-  if (f && !picked.value.has(f.name)) selectOne(f.name)
+  if (f && !picked.value.has(entryKey(f))) selectOne(entryKey(f))
   menu.value = { x: event.clientX, y: event.clientY, name: f?.name || '' }
   await nextTick()
   if (!menu.value || !menuPanel.value) return
@@ -536,8 +609,8 @@ function order(key: SortKey) {
   place.value.page = 1
 }
 function selectPage() {
-  for (const item of pageItems.value) picked.value.add(item.name)
-  rangeAnchor = pageItems.value[0]?.name || ''
+  for (const item of pageItems.value) picked.value.add(entryKey(item))
+  rangeAnchor = pageItems.value[0] ? entryKey(pageItems.value[0]) : ''
 }
 function nodeKey() {
   if (!place.value.node) return ''
@@ -547,7 +620,7 @@ function remember(op: 'copy' | 'cut') {
   if (!selection.value.length || !place.value.node) return
   clip.value = {
     op, node: nodeKey(), hostname: place.value.node.hostname,
-    paths: selection.value.map((item) => filePath(item.name)), copiedByDestination: new Map(), pasting: false,
+    paths: selection.value.map(entryPath), copiedByDestination: new Map(), pasting: false,
   }
   notice.value = ''
   menu.value = null
@@ -559,11 +632,11 @@ function paste() {
 }
 function selectRemainingDeletes(paths: string[]) {
   const pending = new Set(paths)
-  const remaining = entries.value.filter(entry => pending.has(filePath(entry.name)))
+  const remaining = entries.value.filter(entry => pending.has(entryPath(entry)))
   const first = remaining[0]
   if (!first) return
-  picked.value = new Set(remaining.map(entry => entry.name))
-  rangeAnchor = first.name
+  picked.value = new Set(remaining.map(entryKey))
+  rangeAnchor = entryKey(first)
   place.value.page = Math.floor(entries.value.indexOf(first) / 100) + 1
 }
 async function runBatch(action: 'move' | 'copy' | 'delete', paths: string[], saved?: FileClipboard) {
@@ -585,7 +658,27 @@ async function runBatch(action: 'move' | 'copy' | 'delete', paths: string[], sav
       await call(action, action === 'delete' ? { path } : { path, dest }, signal)
     }
   } catch (e) {
-    failure = `已完成 ${completed}/${paths.length} 项。「${paths[completed]}」：${fileMessage(e)}`
+    const failed = paths[completed]
+    failure = `已完成 ${completed}/${paths.length} 项。「${failed}」：${fileMessage(e)}`
+    if (action === 'move' && completed > 0) {
+      const moved = paths.slice(0, completed)
+      let restored = 0
+      for (const path of [...moved].reverse()) {
+        const name = baseName(path)
+        const movedPath = dest === '.' ? name : dest + '/' + name
+        try {
+          await call('move', { path: movedPath, dest: parentPath(path) }, signal)
+          restored++
+        } catch (rollbackError) {
+          failure += `；撤回「${path}」失败：${fileMessage(rollbackError)}`
+          break
+        }
+      }
+      if (restored === moved.length) {
+        completed = 0
+        failure = `剪切未完成，已撤回已移动的项目。「${failed}」：${fileMessage(e)}`
+      }
+    }
   } finally {
     if (saved) saved.pasting = false
     if (saved && clip.value === saved && completed > 0) {
@@ -594,6 +687,8 @@ async function runBatch(action: 'move' | 'copy' | 'delete', paths: string[], sav
         else saved.copiedByDestination.set(dest, completed)
       } else if (completed === paths.length) clip.value = null
       else saved.paths = paths.slice(completed)
+    } else if (saved && clip.value === saved && action === 'move' && completed === 0) {
+      saved.paths = paths
     }
     if (current === epoch) {
       const listing = refresh()
@@ -611,7 +706,7 @@ async function pack() {
   const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '')
   await act('zip', {
     path: filePath(),
-    names: JSON.stringify(selection.value.map((item) => item.name)),
+    names: JSON.stringify(selection.value.map((item) => searching() ? relativeName(entryPath(item)) : item.name)),
     name: '归档' + stamp + '.zip',
   })
 }
@@ -630,10 +725,9 @@ async function share() {
   const key = nodeKey()
   url.searchParams.delete('node')
   url.searchParams.set('fileNode', key)
-  const parts = [...place.value.path]
-  if (selection.value.length === 1) parts.push(selection.value[0]!.name)
+  const selectedPath = selection.value.length === 1 ? entryPath(selection.value[0]!) : filePath()
   const directory = selection.value.length !== 1 || selection.value[0]?.kind === 'folder'
-  url.searchParams.set('file', parts.join('/') + (directory ? '/' : ''))
+  url.searchParams.set('file', (selectedPath === '.' ? '' : selectedPath) + (directory ? '/' : ''))
   const current = epoch
   showCopy('share', url.toString())
   if (manualCopy.value) return
@@ -654,10 +748,10 @@ function iconSize(value: 'large' | 'small') {
   icons.value = value
   sessionStorage.setItem('monitor.files.icons', value)
 }
-async function copyPath(name?: string) {
+async function copyPath(entry?: Entry | null) {
   menu.value = null
   const current = epoch
-  const text = name ? '/' + filePath(name).replace(/^\.\//, '') : '/' + place.value.path.join('/')
+  const text = entry ? '/' + entryPath(entry).replace(/^\.\//, '') : '/' + place.value.path.join('/')
   const shown = text === '/' ? '/' : text.replace(/\/+$/, '') || '/'
   try {
     await navigator.clipboard.writeText(shown)
@@ -680,15 +774,67 @@ function view(value: 'grid' | 'list') {
   sessionStorage.setItem('monitor.files.layout', value)
 }
 function open(f: Entry) {
-  selectOne(f.name)
+  selectOne(entryKey(f))
   menu.value = null
+  if (place.value.trash) return
+  if (place.value.deep && hits.value.length) {
+    const hit = f as SearchHit
+    const parts = hit.path.split('/').filter(Boolean)
+    if (f.kind === 'folder') go(place.value.node, parts)
+    else {
+      const parent = parts.slice(0, -1)
+      pushLocation(newPlace(place.value.node, parent))
+      pausedUpload.value = undefined
+      pendingShare = undefined
+      pendingSavedName = f.name
+      syncLocation()
+      void refresh()
+    }
+    return
+  }
   if (f.kind === 'folder') go(place.value.node, [...place.value.path, f.name])
   else if (f.kind === 'file') void read(f, 'preview')
+}
+async function restoreSelected() {
+  if (!selection.value.length || busy.value) return
+  const current = epoch
+  busy.value = true
+  error.value = ''
+  try {
+    for (const item of selection.value) await call('trash-restore', { path: '.', id: (item as TrashItem).id })
+    if (current === epoch) await refresh()
+  } catch (e) {
+    if (current === epoch) error.value = fileMessage(e)
+  } finally {
+    if (current === epoch) busy.value = false
+  }
+}
+async function purgeSelected() {
+  if (!selection.value.length) return
+  const current = epoch
+  busy.value = true
+  error.value = ''
+  try {
+    for (const item of selection.value) await call('trash-purge', { path: '.', id: (item as TrashItem).id })
+    if (current === epoch) await refresh()
+  } catch (e) {
+    if (current === epoch) error.value = fileMessage(e)
+  } finally {
+    if (current === epoch) busy.value = false
+  }
+}
+async function runSearch() {
+  if (!place.value.node || place.value.trash) return
+  place.value.deep = true
+  place.value.page = 1
+  await refresh()
 }
 function ask(action: Exclude<keyof typeof dialogTitles, 'share' | 'copyPath'>) {
   if (busy.value) return
   nameError.value = ''
-  if (action === 'delete') deleteTargets.value = selection.value.map(item => item.name)
+  if (action === 'delete') {
+    deleteTargets.value = selection.value.map(entryPath)
+  }
   mode.value = action
   name.value = ''
   if (action === 'rename') name.value = selected.value?.name || ''
@@ -736,7 +882,17 @@ function submit() {
   }
   if (mode.value === 'delete') {
     dialog.value?.close()
-    void runBatch('delete', deleteTargets.value.map(target => filePath(target)))
+    void runBatch('delete', deleteTargets.value)
+    return
+  }
+  if (mode.value === 'purge') {
+    dialog.value?.close()
+    void purgeSelected()
+    return
+  }
+  if (mode.value === 'emptyTrash') {
+    dialog.value?.close()
+    void act('trash-empty', { path: '.' })
     return
   }
   const n = name.value.trim()
@@ -764,7 +920,7 @@ function submit() {
     void act('upload', { path: filePath(n), data: '' }, n)
     return
   }
-  void act(mode.value, { path: filePath(mode.value === 'mkdir' ? n : selected.value!.name), name: n }, n)
+  void act(mode.value, { path: mode.value === 'mkdir' ? filePath(n) : entryPath(selected.value!), name: n }, n)
 }
 async function upload(event: Event) {
   const input = event.target as HTMLInputElement
@@ -850,17 +1006,19 @@ async function uploadFiles(list: File[], total = list.length, skipped = 0) {
 }
 function requestDownload() {
   void auth.token
-  const { node, path } = place.value
+  const { node } = place.value
   const items = selection.value
   if (!node || !items.length || busy.value || downloading.value) return
-  if (items.some(item => item.kind !== 'file')) {
-    error.value = '打包下载只支持普通文件。如需下载文件夹，请先用「压缩」在主机中生成 ZIP。'
+  const parents = [...new Set(items.map(item => parentPath(entryPath(item))))]
+  if (items.some(item => item.kind !== 'file') || parents.length !== 1) {
+    void downloadSelectionArchive()
     return
   }
   const files = items.map(({ name, size, modified }) => ({ name, size, modified }))
   try { downloadSize(files) }
   catch (e) { error.value = fileMessage(e); return }
-  const source = { node, path: [...path], files }
+  const sourcePath = parents[0] === '.' ? [] : parents[0]!.split('/')
+  const source = { node, path: sourcePath, files }
   notice.value = ''
   error.value = ''
   if (download.value?.state === 'paused') {
@@ -875,6 +1033,34 @@ function requestDownload() {
     return
   }
   downloads.start(source)
+}
+async function downloadSelectionArchive() {
+  const { node, path } = place.value
+  const items = selection.value
+  if (!node || !items.length || busy.value || downloading.value) return
+  const current = epoch
+  busy.value = true
+  error.value = ''
+  try {
+    const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '')
+    const name = await call<string>('zip', {
+      path: filePath(),
+      names: JSON.stringify(items.map(item => searching() ? relativeName(entryPath(item)) : item.name)),
+      name: '下载' + stamp + '.zip',
+    })
+    if (current !== epoch) return
+    const listed = await call<Entry[]>('list', { path: filePath() })
+    if (current !== epoch) return
+    files.value = listed
+    const archive = listed.find(entry => entry.name === name)
+    if (!archive) throw new Error('压缩包已生成，但目录中未找到该文件')
+    busy.value = false
+    downloads.start({ node, path: [...path], files: [{ name: archive.name, size: archive.size, modified: archive.modified }] })
+  } catch (e) {
+    if (current === epoch) error.value = fileMessage(e)
+  } finally {
+    if (current === epoch) busy.value = false
+  }
 }
 function locateDownload() {
   void auth.token
@@ -907,8 +1093,8 @@ async function read(f: Entry, action: 'preview' | 'compare') {
   void auth.token
   const node = place.value.node
   if (!node || busy.value) return
-  if (action === 'preview' && f.size > chunkSize) {
-    error.value = '预览上限为 512 KiB，可选择下载'
+  if (action === 'preview' && f.size > previewLimit) {
+    error.value = '预览上限为 8 MiB，可选择下载'
     return
   }
   const current = epoch
@@ -938,10 +1124,32 @@ async function read(f: Entry, action: 'preview' | 'compare') {
       if (current === epoch && !signal.aborted) comparison.value = same ? 'same' : 'different'
       return
     }
-    const encoded = await call<string>('read', { path: filePath(f.name) })
+    const path = entryPath(f)
+    let data: Uint8Array
+    if (f.size > chunkSize) {
+      const parts: Uint8Array[] = []
+      let offset = 0
+      let revision = ''
+      while (offset < f.size || offset === 0) {
+        const chunk = await call<HostChunk>('read-chunk', { path, offset: String(offset), revision })
+        revision = chunk.revision
+        const bytes = Uint8Array.from(atob(chunk.data), (c) => c.charCodeAt(0))
+        parts.push(bytes)
+        offset += bytes.length
+        if (!bytes.length) break
+      }
+      data = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0))
+      let cursor = 0
+      for (const part of parts) {
+        data.set(part, cursor)
+        cursor += part.length
+      }
+    } else {
+      const encoded = await call<string>('read', { path })
+      data = Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0))
+    }
     void auth.token
     if (current !== epoch || selected.value?.name !== f.name) return
-    const data = Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0))
     const mime = (
       {
         png: 'image/png',
@@ -951,7 +1159,7 @@ async function read(f: Entry, action: 'preview' | 'compare') {
         webp: 'image/webp',
       } as Record<string, string>
     )[f.name.split('.').pop()!.toLowerCase()]
-    const blob = new Blob([data], { type: mime || 'application/octet-stream' })
+    const blob = new Blob([data.slice()], { type: mime || 'application/octet-stream' })
     clearPreview()
     if (mime) imageURL.value = URL.createObjectURL(blob)
     else {
@@ -975,6 +1183,18 @@ async function read(f: Entry, action: 'preview' | 'compare') {
     }
   }
 }
+watch([details, selected, () => place.value.trash], async () => {
+  inspected.value = undefined
+  const entry = selected.value
+  if (!details.value || !entry || !place.value.node || place.value.trash || entry.kind !== 'folder') return
+  const current = epoch
+  try {
+    const stat = await call<FileStat>('stat', { path: entryPath(entry) })
+    if (current === epoch) inspected.value = stat
+  } catch {
+    if (current === epoch) inspected.value = undefined
+  }
+})
 const unsubscribe = auth.onChange(() => {
   downloads.cancel()
   replacement.value = undefined
@@ -1031,11 +1251,14 @@ onBeforeUnmount(() => {
           v-for="n in nodes"
           :key="n.id"
           class="side-host"
-          :class="{ active: place.node?.id === n.id && !place.path.length }"
+          :class="{ active: place.node?.id === n.id && !place.path.length && !place.trash }"
           :disabled="n.status === 'offline'"
           @click="go(n)"
         >
           <AppIcon name="server" :size="15" />{{ n.hostname }}
+        </button>
+        <button v-if="place.node" class="side-host" :class="{ active: place.trash }" @click="openTrash">
+          <AppIcon name="files" :size="15" />回收站
         </button>
         <template v-if="recentHosts.length">
           <p class="group">最近</p>
@@ -1076,18 +1299,29 @@ onBeforeUnmount(() => {
               :placeholder="place.node ? '搜索当前目录' : '搜索主机或硬件'"
               :title="place.node ? undefined : '可组合搜索主机名、系统、处理器和内存，例如 Linux DDR4 3200'"
               @keydown.esc="clearSearch"
+              @keydown.enter.prevent="runSearch"
               aria-label="搜索"
           /></label>
         </header>
         <div class="toolbar">
-          <template v-if="place.node"
-            ><button :disabled="busy" @click="up">上级</button><span class="split" />
-            <button v-if="selection.length > 1 || selected?.kind === 'file'" class="download-action"
+          <template v-if="place.node && place.trash">
+            <button :disabled="busy" @click="go(place.node)">返回目录</button>
+            <button v-if="selection.length" :disabled="busy" @click="restoreSelected">还原</button>
+            <button v-if="selection.length" :disabled="busy" @click="ask('purge')">永久删除</button>
+            <button v-if="trashItems.length" :disabled="busy" @click="ask('emptyTrash')">清空回收站</button>
+          </template>
+          <template v-else-if="place.node"
+            ><button :disabled="busy" @click="up">上级</button>
+            <button :disabled="busy" @click="openTrash">回收站</button>
+            <button :aria-pressed="place.deep" :disabled="busy" @click="place.deep = !place.deep; place.deep ? runSearch() : refresh()">
+              {{ place.deep ? '搜索子目录' : '当前目录' }}
+            </button><span class="split" />
+            <button v-if="selection.length" class="download-action"
               :disabled="busy || downloading"
-              :title="selection.length > 1 ? '打包为一个 ZIP 下载，不在主机上生成文件' : undefined"
+              :title="selection.some(item => item.kind !== 'file') ? '先在主机上压缩所选项目，再下载生成的 ZIP' : selection.length > 1 ? '打包为一个 ZIP 下载，不在主机上生成文件' : undefined"
               @click="requestDownload"
             >
-              <AppIcon name="download" :size="16" />{{ selection.length > 1 ? '打包下载' : '下载' }}
+              <AppIcon name="download" :size="16" />{{ selection.length > 1 || selected?.kind !== 'file' ? '打包下载' : '下载' }}
             </button>
             <button :disabled="busy" @click="ask('mkdir')"><AppIcon name="files" />新建文件夹</button
             ><button :disabled="busy" @click="ask('mkfile')">新建文件</button
@@ -1100,7 +1334,7 @@ onBeforeUnmount(() => {
             <button v-if="selection.length" :disabled="busy" @click="remember('cut')">剪切</button>
             <button v-if="clip && clip.node === nodeKey()" :disabled="busy || clip.pasting" @click="paste">粘贴</button>
             <button v-if="selection.length" :disabled="busy" @click="pack">压缩</button>
-            <button v-if="selection.length === 1 && isZip(selected)" :disabled="busy" @click="act('unzip', { path: filePath(selection[0]!.name), dest: filePath() })">解压</button>
+            <button v-if="selection.length === 1 && isZip(selected)" :disabled="busy" @click="act('unzip', { path: entryPath(selection[0]!), dest: parentPath(entryPath(selection[0]!)) })">解压</button>
             <button :disabled="busy" @click="share">分享</button>
             <template v-if="selection.length"
               ><button :disabled="busy || selection.length !== 1" @click="ask('rename')">重命名</button
@@ -1268,10 +1502,10 @@ onBeforeUnmount(() => {
               </button>
               <button
                 v-for="f in pageItems"
-                :key="f.name"
+                :key="entryKey(f)"
                 class="item"
-                :class="{ chosen: picked.has(f.name), row: layout === 'list' }"
-                :aria-pressed="picked.has(f.name)"
+                :class="{ chosen: picked.has(entryKey(f)), row: layout === 'list' }"
+                :aria-pressed="picked.has(entryKey(f))"
                 @click.stop="choose(f, $event)"
                 @dblclick.stop="open(f)"
                 @contextmenu.stop="showMenu($event, f)"
@@ -1280,13 +1514,13 @@ onBeforeUnmount(() => {
               >
                 <span
                   class="tick"
-                  :class="{ on: picked.has(f.name) }"
+                  :class="{ on: picked.has(entryKey(f)) }"
                   role="checkbox"
-                  :aria-checked="picked.has(f.name)"
-                  :aria-label="'选择 ' + f.name"
+                  :aria-checked="picked.has(entryKey(f))"
+                  :aria-label="'选择 ' + entryLabel(f)"
                   @click.stop="toggle(f)"
                   @dblclick.stop
-                ><AppIcon v-if="picked.has(f.name)" name="check" :size="13" /></span>
+                ><AppIcon v-if="picked.has(entryKey(f))" name="check" :size="13" /></span>
                 <span class="namecell">
                   <span v-if="f.kind === 'folder'" class="folder" /><span
                     v-else
@@ -1295,7 +1529,7 @@ onBeforeUnmount(() => {
                     >{{
                       f.name.includes('.') ? f.name.split('.').pop()?.slice(0, 5).toUpperCase() : 'FILE'
                     }}</span
-                  ><span>{{ f.name }}</span>
+                  ><span>{{ entryLabel(f) }}</span>
                 </span>
                 <template v-if="layout === 'list'">
                   <small>{{ f.kind === 'folder' ? '—' : bytes(f.size) }}</small>
@@ -1314,11 +1548,11 @@ onBeforeUnmount(() => {
               <button v-if="clip && clip.node === nodeKey()" :disabled="busy || clip.pasting" @click="menu = null; paste()">粘贴</button>
               <button v-if="selection.length" :disabled="busy" @click="menu = null; pack()">压缩</button>
               <button v-if="isZip(menuEntry)" :disabled="busy" @click="runMenuAction('unzip')">解压</button>
-              <button v-if="place.node" @click="copyPath(menuEntry?.name)">复制路径</button>
+              <button v-if="place.node" @click="copyPath(menuEntry)">复制路径</button>
               <button v-if="place.node" @click="share">分享</button>
               <button v-if="menuEntry" @click="details = true; menu = null">属性</button>
               <button v-if="menuEntry" :disabled="busy" @click="runMenuAction('rename')">重命名</button>
-              <button v-if="menuEntry && (selection.length > 1 || menuEntry.kind === 'file')" :disabled="busy || downloading" @click="runMenuAction('download')">{{ selection.length > 1 ? '打包下载' : '下载' }}</button>
+              <button v-if="menuEntry && selection.length" :disabled="busy || downloading" @click="runMenuAction('download')">{{ selection.length > 1 || menuEntry.kind !== 'file' ? '打包下载' : '下载' }}</button>
               <button v-if="selection.length" :disabled="busy" @click="menu = null; ask('delete')">删除</button>
             </div>
             <p v-if="!busy && !error && !(place.node ? entries : hosts).length" class="empty">
@@ -1340,15 +1574,19 @@ onBeforeUnmount(() => {
               }}
             </p>
             <p v-if="selected">修改时间<br />{{ when(selected) }}</p>
+            <p v-if="selected?.mode">权限<br />{{ selected.mode }}</p>
+            <p v-if="inspected && selected?.kind === 'folder'">大小<br />{{ bytes(inspected.size) }} · {{ inspected.files }} 项</p>
+            <p v-if="place.trash && selected">原位置<br />/{{ (selected as TrashItem).original }}</p>
             <p v-if="selection.length > 1">已选 {{ selection.length }} 项<br />{{ bytes(selectedBytes) }}</p>
             <p v-if="place.node">所在路径<br />/{{ place.path.join('/') }}</p>
-            <button v-if="place.node" @click="copyPath(selected?.name)">复制路径</button>
+            <button v-if="place.node" @click="copyPath(selected)">复制路径</button>
           </aside>
         </div>
         <footer>
           <span
             >{{ place.node ? entries.length : hosts.length }} {{ place.node ? '个项目' : '台主机'
-            }}<template v-if="selection.length"> · 已选 {{ selection.length }} 项<template v-if="selectedBytes">，{{ bytes(selectedBytes) }}</template></template></span
+            }}<template v-if="selection.length"> · 已选 {{ selection.length }} 项<template v-if="selectedBytes">，{{ bytes(selectedBytes) }}</template></template>
+            <template v-if="usage"> · 可用 {{ bytes(usage.free) }} / {{ bytes(usage.total) }}</template></span
           >
           <div v-if="place.node && entries.length > 100">
             <button :disabled="place.page === 1" @click="place.page--">上一页</button> {{ place.page }} /
@@ -1383,10 +1621,13 @@ onBeforeUnmount(() => {
           <template v-else-if="mode === 'replaceDownload' && download && replacement">
             <p>将清除「{{ sourceLabel }} / {{ download.name }}」已接收的 {{ bytes(download.received) }}，开始下载新选择的 {{ replacement.files.length }} 个文件。</p>
           </template>
+          <template v-else-if="mode === 'purge' || mode === 'emptyTrash'">
+            <p>{{ mode === 'emptyTrash' ? '清空回收站？其中的项目将永久删除。' : '永久删除选中的回收站项目？此操作不能还原。' }}</p>
+          </template>
           <template v-else-if="mode === 'delete'">
-            <p>{{ deleteTargets.length > 1 ? '删除选中的 ' + deleteTargets.length + ' 项？' : '删除「' + deleteTargets[0] + '」？' }}仅可删除文件或空目录。</p>
+            <p>{{ deleteTargets.length > 1 ? '将选中的 ' + deleteTargets.length + ' 项移到回收站？' : '将「' + baseName(deleteTargets[0] || '') + '」移到回收站？' }}文件夹会连同其中的内容一起移入，之后可以还原。</p>
             <ul v-if="deleteTargets.length > 1" class="delete-targets" aria-label="待删除项目">
-              <li v-for="target in deleteTargets" :key="target">{{ target }}</li>
+              <li v-for="target in deleteTargets" :key="target">{{ baseName(target) }}</li>
             </ul>
           </template>
           <template v-else>
@@ -1398,7 +1639,7 @@ onBeforeUnmount(() => {
           <div>
             <button type="button" @click="dialog?.close()">{{ mode === 'preview' || copyDialog || busy ? '关闭' : '取消' }}</button
             ><button v-if="mode !== 'preview' && !copyDialog" class="primary" :disabled="busy">
-              {{ mode === 'delete' ? '确认删除' : mode === 'replaceDownload' ? '替换并下载' : busy ? '保存中…' : '确定' }}
+              {{ mode === 'delete' || mode === 'purge' || mode === 'emptyTrash' ? '确认删除' : mode === 'replaceDownload' ? '替换并下载' : busy ? '保存中…' : '确定' }}
             </button>
           </div>
         </form>
