@@ -64,6 +64,19 @@ func (s *Store) Run(action string, args map[string]string) (json.RawMessage, err
 	if s == nil {
 		return nil, errors.New("此主机未启用文件管理")
 	}
+	// Disk space does not read or write host files. Keep it off the exclusive
+	// operation lock so a listing can refresh usage during a download or upload.
+	if action == "usage" {
+		if s.Dir == "" {
+			return nil, errors.New("此主机未配置文件目录")
+		}
+		if s.Create {
+			if err := os.MkdirAll(s.Dir, 0700); err != nil {
+				return nil, err
+			}
+		}
+		return s.usage()
+	}
 	if !s.mu.TryLock() {
 		return nil, errors.New("文件操作进行中，请重试")
 	}
@@ -104,8 +117,6 @@ func (s *Store) Run(action string, args map[string]string) (json.RawMessage, err
 		return s.transfer(root, action, path, args)
 	case "search":
 		return s.search(root, filepath.ToSlash(path), args["query"])
-	case "usage":
-		return s.usage()
 	case "stat":
 		return s.stat(root, path)
 	case "trash-list":
