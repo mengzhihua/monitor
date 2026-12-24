@@ -15,6 +15,7 @@ import (
 
 	"github.com/mengzhihua/monitor/core/internal/audit"
 	"github.com/mengzhihua/monitor/core/internal/collect"
+	"github.com/mengzhihua/monitor/core/internal/containers"
 	"github.com/mengzhihua/monitor/core/internal/health"
 	"github.com/mengzhihua/monitor/core/internal/hostfiles"
 	"github.com/mengzhihua/monitor/core/internal/hostshell"
@@ -22,6 +23,7 @@ import (
 	"github.com/mengzhihua/monitor/core/internal/ingest"
 	"github.com/mengzhihua/monitor/core/internal/operations"
 	"github.com/mengzhihua/monitor/core/internal/registry"
+	"github.com/mengzhihua/monitor/core/internal/scheduler"
 	"github.com/mengzhihua/monitor/core/internal/sla"
 	"github.com/mengzhihua/monitor/core/internal/stream"
 	"github.com/mengzhihua/monitor/core/internal/tsdb"
@@ -30,8 +32,11 @@ import (
 type Options struct {
 	Files         *hostfiles.Store
 	Shell         hostshell.Config
+	DataDir       string // service data directory for scheduler jobs; empty keeps jobs in memory
 	OperationsDir string // persistent operations, personal views and AI state; empty for ephemeral tests
-	TicketWebhook string // POST handling JSON after a successful save; empty = off
+	// ContainerSockets overrides Docker/Podman sockets. Empty uses the defaults.
+	ContainerSockets []string
+	TicketWebhook    string // POST handling JSON after a successful save; empty = off
 	// ConfigPath is this process's monitor.yaml. Empty means the file API is read-only/unavailable.
 	ConfigPath string
 	// RequestRestart asks monitord to shut down and re-exec. Nil means restart is unavailable.
@@ -117,6 +122,10 @@ type Server struct {
 	audit              *audit.Log
 	saml               *samlState
 	catalog            *sla.Catalog
+	jobs               *scheduler.Store
+	containers         *containers.Client
+	uiTickets          map[string]uiTicket
+	uiTicketMu         sync.Mutex
 }
 
 func New(reg *registry.Registry, db *tsdb.Store, sched *collect.Scheduler, opt Options) (*Server, error) {
@@ -195,6 +204,47 @@ func New(reg *registry.Registry, db *tsdb.Store, sched *collect.Scheduler, opt O
 		return nil, fmt.Errorf("open service catalog: %w", err)
 	}
 	s.shell = newShellState()
+	jobPath := ""
+	if opt.DataDir != "" {
+		jobPath = filepath.Join(opt.DataDir, "scheduler", "jobs.json")
+	}
+	s.jobs, err = scheduler.Open(scheduler.Options{
+		Path: jobPath,
+		Functions: func() []string {
+			var names []string
+			for _, fn := range s.functions() {
+				names = append(names, fn.Name)
+			}
+			return names
+		},
+		Call: func(ctx context.Context, name string, args map[string]string) error {
+			for _, fn := range s.functions() {
+				if fn.Name == name {
+					_, err := fn.Run(ctx, args)
+					return err
+				}
+			}
+			return scheduler.ErrDenied
+		},
+		Commands: func() []string {
+			var names []string
+			for _, cmd := range s.opt.Commands {
+				names = append(names, cmd.Name)
+			}
+			return names
+		},
+		RunCommand: s.runAllowedCommand,
+		Notify: func(job, reason string) {
+			if s.opt.Health != nil {
+				_ = s.opt.Health.QueueJobFailure(job, reason)
+			}
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("open scheduler: %w", err)
+	}
+	s.containers = containers.New(opt.ContainerSockets)
+	s.uiTickets = map[string]uiTicket{}
 	s.live = newLiveHub(reg, s.log)
 	s.live.cloudDesktop = s.views.CloudDesktop
 	s.routes()

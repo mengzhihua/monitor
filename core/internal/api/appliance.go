@@ -1,0 +1,168 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"os/exec"
+	"strings"
+	"time"
+
+	"github.com/mengzhihua/monitor/core/internal/containers"
+	"github.com/mengzhihua/monitor/core/internal/scheduler"
+)
+
+func (s *Server) registerApplianceRoutes(m *http.ServeMux) {
+	m.HandleFunc("GET /api/v1/scheduler/jobs", s.handleSchedulerJobs)
+	m.HandleFunc("POST /api/v1/scheduler/jobs", s.handleSchedulerJobs)
+	m.HandleFunc("DELETE /api/v1/scheduler/jobs/{id}", s.handleSchedulerDelete)
+	m.HandleFunc("POST /api/v1/scheduler/jobs/{id}/run", s.handleSchedulerRun)
+	m.HandleFunc("GET /api/v1/containers", s.handleContainers)
+	m.HandleFunc("POST /api/v1/containers/{id}/{action}", s.handleContainerAction)
+}
+
+func (s *Server) allowAppliance(w http.ResponseWriter, r *http.Request) bool {
+	w.Header().Set("Cache-Control", "no-store")
+	if node := r.URL.Query().Get("node"); node != "" && node != "local" {
+		http.Error(w, "this service is local only", http.StatusBadRequest)
+		return false
+	}
+	if !shellPersonalAdmin(userOf(r)) {
+		http.Error(w, "this service requires a personal administrator", http.StatusForbidden)
+		return false
+	}
+	return true
+}
+
+func (s *Server) handleSchedulerJobs(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	if r.Method == http.MethodGet {
+		writeJSON(w, map[string]any{"jobs": s.jobs.List(), "functions": s.schedulerFunctions(), "commands": s.schedulerCommands()})
+		return
+	}
+	var job scheduler.Job
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&job) != nil || decoder.Decode(new(any)) != io.EOF {
+		http.Error(w, "invalid scheduled job", http.StatusBadRequest)
+		return
+	}
+	saved, err := s.jobs.Put(job)
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, scheduler.ErrDenied) {
+			status = http.StatusForbidden
+		}
+		http.Error(w, err.Error(), status)
+		return
+	}
+	writeJSON(w, saved)
+}
+
+func (s *Server) handleSchedulerDelete(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	if err := s.jobs.Delete(r.PathValue("id")); err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleSchedulerRun(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	job, err := s.jobs.RunNow(ctx, r.PathValue("id"))
+	if err != nil && job.ID == "" {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	writeJSON(w, job)
+}
+
+func (s *Server) handleContainers(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	if err := s.containers.Available(); err != nil {
+		writeJSON(w, map[string]any{"available": false, "reason": err.Error(), "containers": []containers.Container{}})
+		return
+	}
+	list, err := s.containers.List(r.Context())
+	if err != nil {
+		writeJSON(w, map[string]any{"available": false, "reason": err.Error(), "containers": []containers.Container{}})
+		return
+	}
+	writeJSON(w, map[string]any{"available": true, "containers": list})
+}
+
+func (s *Server) handleContainerAction(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	if err := s.containers.Act(r.Context(), r.PathValue("id"), r.PathValue("action")); err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, containers.ErrUnavailable) {
+			status = http.StatusServiceUnavailable
+		}
+		http.Error(w, err.Error(), status)
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (s *Server) schedulerFunctions() []string {
+	var names []string
+	for _, fn := range s.functions() {
+		if strings.HasPrefix(fn.Name, "plugin.") {
+			names = append(names, fn.Name)
+		}
+	}
+	return names
+}
+
+func (s *Server) schedulerCommands() []string {
+	names := make([]string, 0, len(s.opt.Commands))
+	for _, cmd := range s.opt.Commands {
+		names = append(names, cmd.Name)
+	}
+	return names
+}
+
+func (s *Server) runAllowedCommand(ctx context.Context, name string) error {
+	var argv []string
+	var timeout time.Duration
+	for _, cmd := range s.opt.Commands {
+		if cmd.Name == name {
+			argv = append([]string(nil), cmd.Argv...)
+			timeout = cmd.Timeout
+			break
+		}
+	}
+	if err := validateArgv(argv); err != nil {
+		return scheduler.ErrDenied
+	}
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		msg := strings.TrimSpace(string(out))
+		if msg == "" {
+			msg = err.Error()
+		}
+		return errors.New(msg)
+	}
+	return nil
+}

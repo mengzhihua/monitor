@@ -129,7 +129,7 @@ export function usePlugins(context: PluginContext) {
       // Pausing reads while hidden must not discard an already submitted action.
       if (!currentSession(token) || current.signal.aborted || actionRequest !== current) return
       accept(next)
-      notice.value = action === 'rescan' ? '已重新扫描本机插件目录。' : '操作请求已接受，实际运行状态以目录中的最新状态为准。'
+      notice.value = action === 'rescan' ? '已重新扫描本机插件目录。' : action === 'uninstall' ? '插件已卸载，历史指标仍保留。' : '操作请求已接受，实际运行状态以目录中的最新状态为准。'
     } catch (reason) {
       if (!currentSession(token) || (current.signal.aborted && !deadline.expired()) || actionRequest !== current) return
       if (reason instanceof ApiError && reason.status === 403) {
@@ -166,6 +166,31 @@ export function usePlugins(context: PluginContext) {
     actionRequest?.abort()
   })
 
-  return { catalog, loading, busy, stale, error, notice, denied, updatedAt, canWrite, refresh, act,
+  async function installPackage(file: File) {
+    if (disposed) return
+    if (syncSession()) { void refresh(); return }
+    if (!auth.token || !canWrite.value) return
+    cancelRead()
+    const token = auth.token
+    const current = actionRequest = new AbortController()
+    const deadline = requestDeadline(current)
+    busy.value = true
+    error.value = ''
+    notice.value = ''
+    try {
+      const next = await pluginsApi.install(file, current.signal)
+      if (!currentSession(token) || current.signal.aborted || actionRequest !== current) return
+      accept(next)
+      notice.value = '插件包已安装并重新扫描。'
+    } catch (reason) {
+      if (!currentSession(token) || (current.signal.aborted && !deadline.expired()) || actionRequest !== current) return
+      failed(deadline.expired() ? new Error('插件安装超时，请刷新目录核对结果。') : reason)
+    } finally {
+      deadline.clear()
+      if (actionRequest === current) { actionRequest = undefined; busy.value = false }
+    }
+  }
+
+  return { catalog, loading, busy, stale, error, notice, denied, updatedAt, canWrite, refresh, act, installPackage,
     canLeave: () => !busy.value }
 }

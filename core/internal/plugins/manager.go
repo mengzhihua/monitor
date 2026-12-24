@@ -317,6 +317,15 @@ func (m *Manager) startWorker(p *plugin) {
 	}
 	ctx, cancel := context.WithCancel(m.runCtx)
 	p.cancel, p.done = cancel, make(chan struct{})
+	if p.spec.Manifest != nil && p.spec.Command == "" && p.spec.Manifest.allowsUI() && !p.spec.Manifest.needsProcess() {
+		go func() {
+			defer close(p.done)
+			m.set(p, StateRunning, "")
+			<-ctx.Done()
+			m.set(p, StateStopped, "")
+		}()
+		return
+	}
 	go func() { defer close(p.done); m.supervise(ctx, p) }()
 }
 

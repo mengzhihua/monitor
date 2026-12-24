@@ -8,7 +8,13 @@ import { usePlugins } from './usePlugins'
 
 const props = defineProps<{ role: string; authenticated: boolean; platform?: PlatformInfo; hostname: string }>()
 const emit = defineEmits<{ close: []; desktopChanged: [enabled: boolean, allowHTTP?: boolean]; openDesktop: [] }>()
-const { catalog, loading, busy, stale, error, notice, denied, updatedAt, canWrite, refresh, act, canLeave: canLeaveCatalog } = usePlugins(props)
+const { catalog, loading, busy, stale, error, notice, denied, updatedAt, canWrite, refresh, act, installPackage, canLeave: canLeaveCatalog } = usePlugins(props)
+async function install(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (file) await installPackage(file)
+}
 const query = ref('')
 const shown = computed(() => {
   const needle = query.value.trim().toLocaleLowerCase()
@@ -46,6 +52,7 @@ defineExpose({ canLeave })
         <label>筛选插件<input v-model="query" type="search" placeholder="名称、标识或说明" /></label>
         <button :disabled="loading || busy || denied" @click="refresh"><AppIcon name="refresh" :size="16" />刷新目录</button>
         <button :disabled="!canWrite" @click="act('rescan')">重新扫描</button>
+        <label class="upload">上传安装<input type="file" accept=".zip,application/zip" :disabled="!canWrite" @change="install" /></label>
         <span v-if="catalog" class="dim">{{ catalog.plugins.length }} 个插件 · 目录版本 {{ catalog.revision }}</span>
       </div>
       <p class="dim">支持协议：{{ platform?.plugin_protocols.join('、') || '暂无' }}。清单插件包通过 plugin.json 描述身份和能力；重新扫描会读取服务器上已部署的插件。</p>
@@ -106,6 +113,7 @@ defineExpose({ canLeave })
             <button v-if="plugin.enabled" :disabled="!canWrite || !allowsPluginAction(catalog, 'disable', plugin.name)" @click="act('disable', plugin.name)">停用</button>
             <button v-else :disabled="!canWrite || !allowsPluginAction(catalog, 'enable', plugin.name)" @click="act('enable', plugin.name)">启用</button>
             <button :disabled="!canWrite || !allowsPluginAction(catalog, 'restart', plugin.name)" @click="act('restart', plugin.name)">重启</button>
+            <button :disabled="!canWrite || !allowsPluginAction(catalog, 'uninstall', plugin.name)" @click="act('uninstall', plugin.name)">卸载</button>
           </div>
         </article>
       </div>
@@ -114,7 +122,7 @@ defineExpose({ canLeave })
 </template>
 
 <style scoped>
-.stderr-summary > span { display:block; line-height:1.8; }
+.stderr-summary > span { display:block; line-height:1.8; } .upload { display:flex; flex-direction:column; gap:6px; font-size:12px; }
 .plugins-workspace { color:#cbd5e1; min-width:0; }.panel-heading,.panel-heading h2,.toolbar,.actions { display:flex; align-items:center; gap:10px; }.panel-heading { justify-content:space-between; align-items:flex-start; }.panel-heading h2 { margin:0; font-size:20px; }.panel-heading p,.dim { color:#94a3b8; font-size:12px; line-height:1.7; }.panel-heading p { margin:8px 0 16px; }.toolbar { flex-wrap:wrap; align-items:flex-end; }.toolbar label { display:flex; flex-direction:column; gap:6px; font-size:12px; flex:1; min-width:min(200px,100%); }
 button,input { border:1px solid #475569; border-radius:7px; background:#111e30; color:#e2e8f0; font:inherit; padding:8px 11px; box-sizing:border-box; }button { cursor:pointer; display:inline-flex; gap:6px; align-items:center; justify-content:center; font-size:13px; flex-shrink:0; }button:disabled { opacity:.45; cursor:default; }button:focus-visible,input:focus-visible,summary:focus-visible { outline:2px solid #5eead4; outline-offset:3px; }input { width:100%; min-width:0; }.plugin-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(380px,100%),1fr)); gap:14px; margin-top:16px; }.plugin-card { border:1px solid #334155; border-radius:10px; background:#0f172a; padding:16px; min-width:0; overflow-wrap:anywhere; }.plugin-card>header { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; }.plugin-card h3 { margin:0 0 5px; font-size:16px; }.plugin-card p { font-size:13px; line-height:1.7; }code { font-size:12px; color:#94a3b8; overflow-wrap:anywhere; }.state { color:#5eead4; font-size:12px; white-space:nowrap; padding:4px 7px; border:1px solid #2c5251; border-radius:6px; }.state.issue,.warning { color:#fcd34d; }.metadata { display:grid; grid-template-columns:1fr 1fr; gap:10px; }.metadata div { min-width:0; }dt { color:#94a3b8; font-size:12px; margin-bottom:3px; }dd { margin:0; font-size:13px; overflow-wrap:anywhere; }.metrics { display:flex; flex-wrap:wrap; gap:12px; padding-block:10px; font-size:12px; }.metrics b { color:#e2e8f0; }.actions { margin-top:12px; }.error { color:#fca5a5; overflow-wrap:anywhere; }.notice { color:#5eead4; }.diagnostics { border:1px solid #7c5425; border-radius:8px; background:#2c251b; padding:12px; font-size:13px; overflow-wrap:anywhere; }.diagnostics h3 { margin:0; }.diagnostics ul { padding-left:20px; }.diagnostics li span { display:block; color:#fcd34d; margin-block:5px 10px; }.empty { padding:18px; border:1px dashed #475569; border-radius:8px; color:#94a3b8; line-height:1.8; }details { font-size:12px; color:#94a3b8; }summary { cursor:pointer; }details dd { margin-bottom:8px; }
 @media(max-width:760px) { button,input,summary { min-height:44px; }input { font-size:16px; }.plugin-card { padding:12px; }.metadata { gap:12px; }.panel-heading>button { font-size:12px; }summary { display:flex; align-items:center; }.toolbar label { flex-basis:100%; } }

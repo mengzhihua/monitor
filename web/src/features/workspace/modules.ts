@@ -4,7 +4,7 @@ import type { PlatformInfo } from '../../api/plugins/types'
 import { canOpenDesktop, pluginAccess } from '../plugins/model/pluginPolicy'
 import type { WorkspaceScope } from './model/workspaceScope'
 
-export type WorkspaceId = 'setup' | 'operations' | 'charts' | 'services' | 'alarms' | 'rules' | 'functions' | 'logs' | 'files' | 'shell' | 'ai' | 'weights' | 'contexts' | 'nodes' | 'hub' | 'cloud' | 'templates' | 'config' | 'plugins'
+export type WorkspaceId = 'setup' | 'operations' | 'charts' | 'services' | 'alarms' | 'rules' | 'functions' | 'logs' | 'files' | 'shell' | 'ai' | 'weights' | 'contexts' | 'nodes' | 'hub' | 'cloud' | 'templates' | 'config' | 'plugins' | 'backups' | 'scheduler' | 'containers' | `appui-${string}`
 export interface ModuleContext { hub: boolean; admin: boolean; personal: boolean; authenticated: boolean; functions: number; logs: boolean; platform?: PlatformInfo }
 export interface WorkspaceModule {
   id: WorkspaceId; label: string; title: string; description: string
@@ -37,9 +37,21 @@ export const modules: WorkspaceModule[] = [
   { id: 'cloud', scope: 'global', label: 'Cloud', title: 'Cloud 控制台', description: '云节点控制台', group: '管理', available: c => c.hub, component: lazyModule(() => import('../../components/CloudPanel.vue')) },
   { id: 'templates', scope: 'global', label: '模板', title: 'Zabbix 模板 / 主机组 / 资产', description: '主机组与资产模板', group: '管理', available: c => c.hub, component: lazyModule(() => import('../../components/TemplatesPanel.vue')) },
   { id: 'plugins', scope: 'local', label: '插件管理', title: '本机插件管理', description: '插件目录、运行状态与启停', group: '管理', available: c => (c.admin && c.personal && c.authenticated && typeof c.platform?.cloud_desktop === 'boolean') || pluginAccess(c.platform, c.admin ? 'admin' : 'viewer', c.authenticated).read, component: lazyModule(() => import('../plugins/PluginsWorkspace.vue')) },
+  { id: 'backups', scope: 'local', label: '文件备份', title: '文件备份与恢复', description: '备份文件根目录中的文件夹', group: '管理', available: c => c.admin && c.personal && c.authenticated && canOpenDesktop(c.platform), component: lazyModule(() => import('../appliance/BackupWorkspace.vue')) },
+  { id: 'scheduler', scope: 'local', label: '任务计划', title: '本机任务计划', description: '按间隔运行插件函数或白名单命令', group: '管理', available: c => c.admin && c.personal && c.authenticated, component: lazyModule(() => import('../appliance/SchedulerWorkspace.vue')) },
+  { id: 'containers', scope: 'local', label: '容器', title: '本机容器', description: '查看并启停 Docker 或 Podman 容器', group: '管理', available: c => c.admin && c.personal && c.authenticated, component: lazyModule(() => import('../appliance/ContainersWorkspace.vue')) },
   { id: 'config', scope: 'local', label: '配置', title: '配置：本机与节点', description: '采集器、设备与节点配置', group: '管理', available: c => c.admin, component: lazyModule(() => import('../../components/ConfigPanel.vue')) },
 ]
 
 export function resolveWorkspace(value: string | null): WorkspaceId {
+  if (value?.startsWith('appui-') && /^appui-[a-z][a-z0-9_-]{0,63}$/.test(value)) return value as WorkspaceId
   return modules.find(module => module.id === value)?.id ?? 'operations'
+}
+
+export function pluginUIModule(id: string, label: string): WorkspaceModule {
+  return {
+    id: `appui-${id}`, scope: 'local', label, title: label, description: '已安装插件的工作区界面', group: '管理',
+    available: c => c.admin && c.personal && c.authenticated,
+    component: lazyModule(() => import('../plugins/PluginFrame.vue')),
+  }
 }

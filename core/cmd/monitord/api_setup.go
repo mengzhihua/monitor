@@ -22,6 +22,7 @@ func serverOptions(cfg *config.Config, cfgPath string, eng *health.Engine, pm *p
 	apiOpt := api.Options{
 		Shell:         cfg.Shell,
 		Audit:         auditLog,
+		DataDir:       cfg.Global.DataDir,
 		OperationsDir: filepath.Join(cfg.Global.DataDir, "operations"),
 		TicketWebhook: cfg.Web.TicketWebhook,
 		Version:       version,

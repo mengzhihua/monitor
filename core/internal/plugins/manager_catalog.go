@@ -34,6 +34,10 @@ func cloneSpec(sp Spec) Spec {
 		manifest := *sp.Manifest
 		manifest.Args = append([]string(nil), manifest.Args...)
 		manifest.Capabilities = append([]string(nil), manifest.Capabilities...)
+		if manifest.UI != nil {
+			ui := *manifest.UI
+			manifest.UI = &ui
+		}
 		sp.Manifest = &manifest
 	}
 	return sp
@@ -60,17 +64,19 @@ func (m *Manager) discoverCatalog(ctx context.Context) ([]*plugin, []Diagnostic,
 		sp = cloneSpec(sp)
 		sp.Source = source
 		timingErr := normalizePluginTiming(&sp, m.reg.Host.UpdateEvery)
-		if !filepath.IsAbs(sp.Command) && m.opt.Dir != "" {
-			if _, err := os.Stat(filepath.Join(m.opt.Dir, sp.Command)); err == nil {
-				sp.Command = filepath.Join(m.opt.Dir, sp.Command)
+		if sp.Command != "" {
+			if !filepath.IsAbs(sp.Command) && m.opt.Dir != "" {
+				if _, err := os.Stat(filepath.Join(m.opt.Dir, sp.Command)); err == nil {
+					sp.Command = filepath.Join(m.opt.Dir, sp.Command)
+				}
 			}
-		}
-		if strings.ContainsAny(sp.Command, `/\`) {
-			if abs, err := filepath.Abs(sp.Command); err == nil {
-				sp.Command = abs
+			if strings.ContainsAny(sp.Command, `/\`) {
+				if abs, err := filepath.Abs(sp.Command); err == nil {
+					sp.Command = abs
+				}
+			} else if path, err := exec.LookPath(sp.Command); err == nil {
+				sp.Command = path
 			}
-		} else if path, err := exec.LookPath(sp.Command); err == nil {
-			sp.Command = path
 		}
 		locked := sp.Disabled || disabled[sp.Name]
 		p := &plugin{spec: sp, locked: locked, enabled: !locked && !m.disabled[sp.Name], state: StateStarting, parser: m.parserFor(sp), stderr: &stderrState{}, call: make(chan struct{}, 1)}

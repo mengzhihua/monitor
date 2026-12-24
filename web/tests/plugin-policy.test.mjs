@@ -5,9 +5,10 @@ import { workspaceKey, workspaceScopeLabel } from '../src/features/workspace/mod
 
 const platform = { api_version: 1, scope: 'local', capabilities: ['plugins.catalog.v1', 'plugins.control.v1'], plugin_protocols: ['plugins.d/v1'] }
 const catalog = { schema_version: 1, revision: 1, running: true, plugins: [
-  { name: 'active', enabled: true, locked: false },
-  { name: 'off', enabled: false, locked: false },
-  { name: 'locked', enabled: false, locked: true },
+  { name: 'active', enabled: true, locked: false, source: 'legacy' },
+  { name: 'off', enabled: false, locked: false, source: 'legacy' },
+  { name: 'locked', enabled: false, locked: true, source: 'configured' },
+  { name: 'pack', enabled: true, locked: false, source: 'manifest' },
 ], diagnostics: [] }
 
 test('plugin access requires authentication, admin and an explicit supported local capability', () => {
@@ -52,6 +53,8 @@ test('process actions respect enablement and configuration locks', () => {
   for (const action of ['enable', 'disable', 'restart']) assert.equal(allowsPluginAction(catalog, action, 'locked'), false)
   assert.equal(allowsPluginAction(catalog, 'rescan'), true)
   assert.equal(allowsPluginAction(catalog, 'enable', 'unknown'), false)
+  assert.equal(allowsPluginAction(catalog, 'uninstall', 'pack'), true)
+  assert.equal(allowsPluginAction(catalog, 'uninstall', 'active'), false)
 })
 
 test('presentation distinguishes protocol/runtime states and tolerates future values', () => {

@@ -19,6 +19,9 @@ func (s *Server) startBackground() {
 	if s.opt.Elector != nil {
 		s.backgroundWG.Go(func() { s.electLeader(ctx) })
 	}
+	if s.jobs != nil {
+		s.backgroundWG.Go(func() { s.jobs.Loop(ctx) })
+	}
 }
 
 func (s *Server) electLeader(ctx context.Context) {

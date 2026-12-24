@@ -11,6 +11,7 @@ export interface PlatformInfo {
 export interface PluginManifest {
   api_version: number; id: string; name: string; version: string; description: string
   protocol: string; capabilities: string[]
+  ui?: { entry: string }
 }
 
 export interface PluginStatus {
@@ -38,5 +39,5 @@ export interface PluginCatalog {
   diagnostics: { path: string; error: string }[]
 }
 
-export type PluginAction = 'enable' | 'disable' | 'restart' | 'rescan'
+export type PluginAction = 'enable' | 'disable' | 'restart' | 'rescan' | 'uninstall'
 export interface PluginActionRequest { name?: string; action: PluginAction; if_revision: number }

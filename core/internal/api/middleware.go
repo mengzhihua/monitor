@@ -32,6 +32,13 @@ func (s *Server) guard(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		if pluginUIPath(r.URL.Path) {
+			if u, ok := s.authenticate(r); ok {
+				r = r.WithContext(context.WithValue(r.Context(), userKey{}, u))
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
 		if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/metrics" || strings.HasPrefix(r.URL.Path, "/v1/") || isPprofPath(r.URL.Path) {
 			u, ok := s.authenticate(r)
 			if !ok {
