@@ -6,10 +6,23 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
 )
+
+// Windows AF_UNIX paths are limited to 108 bytes, so mock sockets cannot live
+// under the long per-test TempDir names.
+func shortUnixSocket(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return filepath.Join(dir, "d.sock")
+}
 
 func TestUnavailableWithoutSocket(t *testing.T) {
 	client := New([]string{filepath.Join(t.TempDir(), "missing.sock")})
@@ -22,7 +35,7 @@ func TestUnavailableWithoutSocket(t *testing.T) {
 }
 
 func TestListAndActionsAgainstMockSocket(t *testing.T) {
-	socket := filepath.Join(t.TempDir(), "docker.sock")
+	socket := shortUnixSocket(t)
 	ln, err := net.Listen("unix", socket)
 	if err != nil {
 		t.Fatal(err)
@@ -64,7 +77,7 @@ func TestListAndActionsAgainstMockSocket(t *testing.T) {
 }
 
 func TestConcurrentListDoesNotPanicAfterTransportError(t *testing.T) {
-	socket := filepath.Join(t.TempDir(), "docker.sock")
+	socket := shortUnixSocket(t)
 	ln, err := net.Listen("unix", socket)
 	if err != nil {
 		t.Fatal(err)
