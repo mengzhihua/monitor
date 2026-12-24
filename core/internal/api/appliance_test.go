@@ -1,0 +1,187 @@
+package api
+
+import (
+	"archive/zip"
+	"bytes"
+	"encoding/json"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/mengzhihua/monitor/core/internal/hostfiles"
+	"github.com/mengzhihua/monitor/core/internal/plugins"
+	"github.com/mengzhihua/monitor/core/internal/registry"
+)
+
+func TestPluginInstallUninstallAndUIAuthorization(t *testing.T) {
+	dir := t.TempDir()
+	reg := registry.New(&registry.Host{ID: "id", Hostname: "test", OS: "linux", UpdateEvery: 1}, nil)
+	manager := plugins.New(reg, nil, plugins.Options{Dir: dir})
+	ctxDone := make(chan struct{})
+	go func() { manager.Run(t.Context()); close(ctxDone) }()
+	t.Cleanup(func() { <-ctxDone })
+	for i := 0; i < 50 && !manager.Catalog().Running; i++ {
+		time.Sleep(20 * time.Millisecond)
+	}
+	ts, _ := newTestServer(t, Options{
+		Plugins: manager,
+		Users: []User{
+			{Name: "alice", Token: "alice-admin", Role: RoleAdmin},
+			{Name: "reader", Token: "reader-fixture", Role: RoleViewer},
+		},
+		Token: "shared-admin",
+	})
+	archive := pluginZip(t)
+	if code, _ := pluginUpload(t, ts.URL+"/api/v1/plugins/install", "reader-fixture", archive); code != http.StatusForbidden {
+		t.Fatalf("viewer install: %d", code)
+	}
+	if code, _ := pluginUpload(t, ts.URL+"/api/v1/plugins/install", "shared-admin", archive); code != http.StatusForbidden {
+		t.Fatalf("shared admin install: %d", code)
+	}
+	if code, _ := pluginUpload(t, ts.URL+"/api/v1/plugins/install?node=remote", "alice-admin", archive); code != http.StatusBadRequest {
+		t.Fatalf("remote install: %d", code)
+	}
+	code, body := pluginUpload(t, ts.URL+"/api/v1/plugins/install", "alice-admin", archive)
+	if code != http.StatusOK {
+		t.Fatalf("install: %d %s", code, body)
+	}
+	var catalog plugins.Catalog
+	if json.Unmarshal([]byte(body), &catalog) != nil || len(catalog.Plugins) != 1 || catalog.Plugins[0].Name != "panel" {
+		t.Fatalf("install catalog: %s", body)
+	}
+	if code, body := pluginRequest(t, ts.URL+"/api/v1/plugins/panel/ui/index.html", "reader-fixture", ""); code != http.StatusForbidden {
+		t.Fatalf("viewer ui: %d %s", code, body)
+	}
+	if code, body := pluginRequest(t, ts.URL+"/api/v1/plugins/panel/ui/index.html", "alice-admin", ""); code != http.StatusOK || body == "" {
+		t.Fatalf("admin ui: %d %s", code, body)
+	}
+	code, body = pluginRequest(t, ts.URL+"/api/v1/plugins/actions", "alice-admin", `{"name":"panel","action":"uninstall","if_revision":`+revisionJSON(catalog.Revision)+`}`)
+	if code != http.StatusOK {
+		t.Fatalf("uninstall: %d %s", code, body)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "panel")); !os.IsNotExist(err) {
+		t.Fatal("uninstall left package directory")
+	}
+}
+
+func TestBackupSchedulerAndContainersAPI(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "docs"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "docs", "a.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ts, _ := newTestServer(t, Options{
+		Files:            &hostfiles.Store{Dir: root},
+		DataDir:          t.TempDir(),
+		ContainerSockets: []string{filepath.Join(t.TempDir(), "missing.sock")},
+		Commands:         []Command{{Name: "echo-ok", Argv: []string{"/bin/echo", "ok"}}},
+		Users:            []User{{Name: "alice", Token: "alice-admin", Role: RoleAdmin}, {Name: "reader", Token: "reader-fixture", Role: RoleViewer}},
+		OperationsDir:    t.TempDir(),
+	})
+	enableDesktop(t, ts.URL, "alice-admin")
+	if code, _ := pluginRequest(t, ts.URL+"/api/v1/containers", "reader-fixture", ""); code != http.StatusForbidden {
+		t.Fatalf("viewer containers: %d", code)
+	}
+	code, body := pluginRequest(t, ts.URL+"/api/v1/containers", "alice-admin", "")
+	var containers struct {
+		Available bool   `json:"available"`
+		Reason    string `json:"reason"`
+	}
+	if code != 200 || json.Unmarshal([]byte(body), &containers) != nil || containers.Available || containers.Reason == "" {
+		t.Fatalf("unavailable containers: %d %s", code, body)
+	}
+	code, body = pluginRequest(t, ts.URL+"/api/v1/scheduler/jobs", "alice-admin", `{"name":"bad","interval":10,"enabled":true,"action":{"kind":"command","name":"rm-rf"}}`)
+	if code != http.StatusForbidden {
+		t.Fatalf("unknown command: %d %s", code, body)
+	}
+	code, body = pluginRequest(t, ts.URL+"/api/v1/scheduler/jobs", "alice-admin", `{"name":"echo","interval":30,"enabled":true,"action":{"kind":"command","name":"echo-ok"}}`)
+	if code != 200 {
+		t.Fatalf("create job: %d %s", code, body)
+	}
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/files/backup-create", bytes.NewReader([]byte(`{"path":"docs"}`)))
+	req.Header.Set("Authorization", "Bearer alice-admin")
+	req.Header.Set("Origin", ts.URL)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		b, _ := io.ReadAll(resp.Body)
+		t.Fatalf("backup: %d %s", resp.StatusCode, b)
+	}
+}
+
+func pluginZip(t *testing.T) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, body := range map[string]string{
+		"plugin.json":   `{"api_version":1,"id":"panel","name":"Panel","version":"1.0.0","protocol":"plugins.d/v1","capabilities":["ui"],"ui":{"entry":"ui/index.html"}}`,
+		"ui/index.html": "<!doctype html><title>panel</title>",
+	} {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func pluginUpload(t *testing.T, url, token string, archive []byte) (int, string) {
+	t.Helper()
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	part, err := mw.CreateFormFile("package", "panel.zip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write(archive); err != nil {
+		t.Fatal(err)
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest(http.MethodPost, url, &body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(b)
+}
+
+func revisionJSON(v uint64) string {
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
+func enableDesktop(t *testing.T, base, token string) {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodPost, base+"/api/v1/plugins/cloud-desktop", bytes.NewReader([]byte(`{"enabled":true}`)))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Origin", base)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+}

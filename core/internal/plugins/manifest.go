@@ -32,6 +32,13 @@ type Manifest struct {
 	UpdateEvery  int               `json:"update_every,omitempty"`
 	Timeout      int               `json:"timeout,omitempty"`
 	Resources    *PackageResources `json:"resources,omitempty"`
+	UI           *PackageUI        `json:"ui,omitempty"`
+}
+
+// PackageUI is the optional workspace entry for a package that declares ui.
+// Entry is a package-relative path under the ui/ directory.
+type PackageUI struct {
+	Entry string `json:"entry"`
 }
 
 // PackageResources is the optional ceiling a package declares for itself.
@@ -54,7 +61,8 @@ func (m Manifest) MarshalJSON() ([]byte, error) {
 		Protocol     string            `json:"protocol"`
 		Capabilities []string          `json:"capabilities"`
 		Resources    *PackageResources `json:"resources,omitempty"`
-	}{m.APIVersion, m.ID, m.Name, m.Version, m.Description, m.Protocol, m.Capabilities, m.Resources})
+		UI           *PackageUI        `json:"ui,omitempty"`
+	}{m.APIVersion, m.ID, m.Name, m.Version, m.Description, m.Protocol, m.Capabilities, m.Resources, m.UI})
 }
 
 type Diagnostic struct {
@@ -170,6 +178,15 @@ func readManifest(ctx context.Context, path, id string) (*Manifest, string, erro
 			return nil, "", errors.New("invalid plugin argument")
 		}
 	}
+	if err := manifest.validateUI(filepath.Dir(path)); err != nil {
+		return nil, "", err
+	}
+	if manifest.Command == "" {
+		if manifest.needsProcess() {
+			return nil, "", errors.New("command must be a relative file inside the package")
+		}
+		return &manifest, "", nil
+	}
 	command, err := packageCommand(filepath.Dir(path), manifest.Command)
 	if err != nil {
 		return nil, "", err
@@ -206,17 +223,93 @@ func packageCommand(dir, command string) (string, error) {
 }
 
 func validateCapabilities(capabilities []string) error {
-	if len(capabilities) == 0 || len(capabilities) > 2 {
-		return errors.New("v1 packages must declare metrics, functions, or both")
+	if len(capabilities) == 0 || len(capabilities) > 3 {
+		return errors.New("v1 packages must declare metrics, functions, ui, or a combination")
 	}
 	seen := map[string]bool{}
 	for _, capability := range capabilities {
-		if capability != "metrics" && capability != "functions" || seen[capability] {
-			return errors.New("v1 packages must declare metrics, functions, or both")
+		if capability != "metrics" && capability != "functions" && capability != "ui" || seen[capability] {
+			return errors.New("v1 packages must declare metrics, functions, ui, or a combination")
 		}
 		seen[capability] = true
 	}
 	return nil
+}
+
+func (m *Manifest) allowsUI() bool {
+	if m == nil {
+		return false
+	}
+	for _, capability := range m.Capabilities {
+		if capability == "ui" {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Manifest) needsProcess() bool {
+	if m == nil {
+		return true
+	}
+	for _, capability := range m.Capabilities {
+		if capability == "metrics" || capability == "functions" {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Manifest) validateUI(dir string) error {
+	if m == nil {
+		return nil
+	}
+	if !m.allowsUI() {
+		if m.UI != nil {
+			return errors.New("ui metadata requires the ui capability")
+		}
+		return nil
+	}
+	if m.UI == nil || strings.TrimSpace(m.UI.Entry) == "" {
+		return errors.New("ui packages must declare ui.entry")
+	}
+	_, err := packageUIFile(dir, m.UI.Entry)
+	return err
+}
+
+// packageUIFile resolves a package-relative UI path. The file must stay inside
+// the package ui/ directory and must not cross a symlink.
+func packageUIFile(dir, rel string) (string, error) {
+	if rel == "" || strings.ContainsAny(rel, "\\\x00") || !filepath.IsLocal(rel) {
+		return "", errors.New("ui.entry must be a relative file inside the package")
+	}
+	clean := filepath.ToSlash(filepath.Clean(rel))
+	if clean == "ui" || !strings.HasPrefix(clean, "ui/") {
+		return "", errors.New("ui.entry must stay inside the package ui directory")
+	}
+	root, err := filepath.Abs(dir)
+	if err != nil {
+		return "", errors.New("cannot resolve package directory")
+	}
+	path := root
+	parts := strings.Split(clean, "/")
+	for i, part := range parts {
+		if part == "" || part == "." || part == ".." {
+			return "", errors.New("ui.entry must be a relative file inside the package")
+		}
+		path = filepath.Join(path, part)
+		info, err := os.Lstat(path)
+		if err != nil || info.Mode()&os.ModeSymlink != 0 {
+			return "", errors.New("ui.entry is missing or crosses a symlink")
+		}
+		if i < len(parts)-1 && !info.IsDir() {
+			return "", errors.New("ui.entry parent is not a directory")
+		}
+		if i == len(parts)-1 && !info.Mode().IsRegular() {
+			return "", errors.New("ui.entry must be a regular file")
+		}
+	}
+	return path, nil
 }
 
 func (m *Manifest) allowsFunctions() bool {

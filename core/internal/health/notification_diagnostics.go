@@ -254,3 +254,32 @@ func (e *Engine) QueueNotificationTest(channel string) error {
 		return ErrNotificationUnavailable
 	}
 }
+
+// QueueJobFailure records a scheduled-job failure on the existing notification
+// queue. It does not create or change an alarm.
+func (e *Engine) QueueJobFailure(job, reason string) error {
+	if e == nil {
+		return ErrNotificationUnavailable
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.closed {
+		return ErrNotificationUnavailable
+	}
+	entry := LogEntry{Name: "任务计划失败", Chart: "monitor.scheduler", Hostname: e.opt.Hostname,
+		When: e.now().Unix(), Status: StatusWarning, OldStatus: StatusClear,
+		Info: job + ": " + reason}
+	if len(e.notifiersFor("")) == 0 {
+		e.diagnostics.Unrouted++
+		e.addNotificationResultLocked(entry, "", "unrouted", "no_channel", 0, 0)
+		return nil
+	}
+	select {
+	case e.notifyCh <- entry:
+		e.diagnostics.Enqueued++
+		return nil
+	default:
+		e.diagnostics.Dropped++
+		return ErrNotificationUnavailable
+	}
+}

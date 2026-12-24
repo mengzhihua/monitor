@@ -22,6 +22,7 @@ export function allowsPluginAction(catalog: PluginCatalog | null, action: Plugin
   const plugin = catalog.plugins.find(plugin => plugin.name === name)
   if (!plugin) return false
   if (action === 'disable') return plugin.enabled
+  if (action === 'uninstall') return plugin.source === 'manifest' && !plugin.locked
   if (plugin.locked) return false
   return action === 'enable' ? !plugin.enabled : plugin.enabled
 }

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"reflect"
 )
 
@@ -52,7 +54,7 @@ func (m *Manager) apply(ctx context.Context, req ControlRequest) error {
 		}
 		return m.rescan(ctx)
 	}
-	if req.Name == "" || req.Action != "enable" && req.Action != "disable" && req.Action != "restart" {
+	if req.Name == "" || req.Action != "enable" && req.Action != "disable" && req.Action != "restart" && req.Action != "uninstall" {
 		return ErrInvalid
 	}
 	var target *plugin
@@ -64,6 +66,9 @@ func (m *Manager) apply(ctx context.Context, req ControlRequest) error {
 	}
 	if target == nil {
 		return ErrNotFound
+	}
+	if req.Action == "uninstall" {
+		return m.uninstall(ctx, target)
 	}
 	if target.locked && req.Action != "disable" {
 		return ErrPolicy
@@ -109,6 +114,39 @@ func (m *Manager) apply(ctx context.Context, req ControlRequest) error {
 	m.revision, m.disabled = revision, disabled
 	m.mu.Unlock()
 	return nil
+}
+
+func (m *Manager) uninstall(ctx context.Context, target *plugin) error {
+	if target.spec.Source != "manifest" || m.opt.Dir == "" {
+		return fmt.Errorf("%w: only installed manifest packages can be uninstalled", ErrPolicy)
+	}
+	if target.locked {
+		return ErrPolicy
+	}
+	dir := filepath.Join(m.opt.Dir, target.spec.Name)
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return ErrNotFound
+	}
+	disabled := make(map[string]bool, len(m.disabled))
+	for name, value := range m.disabled {
+		if name != target.spec.Name {
+			disabled[name] = value
+		}
+	}
+	if _, err := m.commit(ctx, disabled); err != nil {
+		return err
+	}
+	m.stopWorker(target)
+	m.mu.Lock()
+	m.disabled = disabled
+	m.mu.Unlock()
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	// The persistent commit already happened. Finish catalog publication even if
+	// the caller disconnects, matching the Apply handoff contract.
+	return m.rescan(context.WithoutCancel(ctx))
 }
 
 // commit persists intent before a handoff, but keeps the public revision at

@@ -41,7 +41,7 @@ func (s *Store) Close() {
 }
 
 func reservedName(name string) bool {
-	return name == trashName || strings.HasPrefix(name, stagePrefix)
+	return name == trashName || name == backupName || strings.HasPrefix(name, stagePrefix)
 }
 
 func valid(path string) bool {
@@ -55,7 +55,7 @@ func valid(path string) bool {
 
 func allowsRoot(action string) bool {
 	switch action {
-	case "list", "zip", "search", "usage", "stat", "trash-list", "trash-empty", "trash-restore", "trash-purge":
+	case "list", "zip", "search", "usage", "stat", "trash-list", "trash-empty", "trash-restore", "trash-purge", "backup-list", "backup-restore", "backup-delete":
 		return true
 	}
 	return false
@@ -116,6 +116,14 @@ func (s *Store) Run(action string, args map[string]string) (json.RawMessage, err
 		return nil, s.purgeTrash(root, args["id"])
 	case "trash-empty":
 		return nil, s.emptyTrash(root)
+	case "backup-create":
+		return s.createBackup(root, path)
+	case "backup-list":
+		return s.listBackups(root)
+	case "backup-restore":
+		return s.restoreBackup(root, args["id"])
+	case "backup-delete":
+		return nil, s.deleteBackup(root, args["id"])
 	case "list":
 		st, err := root.Stat(path)
 		if err != nil {

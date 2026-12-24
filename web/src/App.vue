@@ -6,7 +6,9 @@ import type { Problem } from './api/operations/types'
 import type { AIProblemSelection } from './ai'
 import { needsDesktopHTTPConsent } from './features/plugins/model/pluginPolicy'
 import { useMonitorSession } from './features/monitoring/useMonitorSession'
-import { modules, resolveWorkspace, type WorkspaceId } from './features/workspace/modules'
+import { modules, pluginUIModule, resolveWorkspace, type WorkspaceId, type WorkspaceModule } from './features/workspace/modules'
+import { pluginsApi } from './api/plugins/client'
+import type { PluginCatalog } from './api/plugins/types'
 import WorkspaceHeader from './features/workspace/WorkspaceHeader.vue'
 import WorkspaceModuleHost from './features/workspace/WorkspaceModuleHost.vue'
 import type { WorkspaceModuleHandle } from './features/workspace/contracts'
@@ -52,7 +54,28 @@ const {
   onNodeChange: () => { aiProblem.value = null },
 })
 const context = computed(() => ({ hub: isHub.value, admin: info.value?.user?.role === 'admin', personal: !!info.value?.user?.personal, authenticated: !!auth.token, functions: functions.value.length, logs: logsAvailable.value, platform: info.value?.platform }))
-const availableModules = computed(() => modules.filter(module => !module.available || module.available(context.value)))
+const pluginCatalog = shallowRef<PluginCatalog | null>(null)
+const pluginModuleCache = new Map<string, WorkspaceModule>()
+const pluginModules = computed<WorkspaceModule[]>(() => (pluginCatalog.value?.plugins || [])
+  .filter(plugin => plugin.manifest?.capabilities.includes('ui') && plugin.manifest.ui?.entry)
+  .map(plugin => {
+    const id = plugin.manifest!.id
+    const label = plugin.manifest!.name || plugin.name
+    const cached = pluginModuleCache.get(id)
+    if (cached && cached.label === label) return cached
+    const next = pluginUIModule(id, label)
+    pluginModuleCache.set(id, next)
+    return next
+  }))
+const availableModules = computed(() => [...modules, ...pluginModules.value].filter(module => !module.available || module.available(context.value)))
+async function refreshPluginUIs() {
+  if (!context.value.admin || !context.value.personal || !context.value.authenticated || !context.value.platform?.capabilities.includes('plugins.catalog.v1')) {
+    pluginCatalog.value = null
+    return
+  }
+  try { pluginCatalog.value = await pluginsApi.catalog() }
+  catch { pluginCatalog.value = null }
+}
 const activeModule = computed(() => availableModules.value.find(module => module.id === workspace.value))
 const desktopGate = computed(() => {
   const { admin, personal, authenticated, platform } = context.value
@@ -153,7 +176,7 @@ const moduleProps = computed(() => {
     case 'nodes': return { nodes: nodes.value, canManage: role === 'admin' }
     case 'plugins': return { role, authenticated: !!auth.token, platform: info.value?.platform, hostname: info.value?.host.hostname || '' }
     case 'config': return { canManage: role === 'admin', isHub: isHub.value }
-    default: return {}
+    default: return workspace.value.startsWith('appui-') ? { pluginId: workspace.value.slice(6) } : {}
   }
 })
 function desktopChanged(enabled: boolean, allowHTTP?: boolean) {
@@ -209,8 +232,10 @@ function popstate(event: PopStateEvent) {
   if (node !== selectedNode.value) void selectNode(node)
   writeURL()
 }
-onMounted(() => { history.replaceState(historyState(), '', location.href); currentURL = location.href; media.addEventListener('change', syncMobile); window.addEventListener('popstate', popstate) })
-onBeforeUnmount(() => { media.removeEventListener('change', syncMobile); window.removeEventListener('popstate', popstate) })
+watch(() => `${context.value.admin}:${context.value.personal}:${context.value.authenticated}:${context.value.platform?.capabilities.join(',')}`, () => { void refreshPluginUIs() }, { immediate: true })
+let pluginUITimer = 0
+onMounted(() => { history.replaceState(historyState(), '', location.href); currentURL = location.href; media.addEventListener('change', syncMobile); window.addEventListener('popstate', popstate); pluginUITimer = window.setInterval(() => { void refreshPluginUIs() }, 5000) })
+onBeforeUnmount(() => { media.removeEventListener('change', syncMobile); window.removeEventListener('popstate', popstate); window.clearInterval(pluginUITimer) })
 </script>
 
 <template>
