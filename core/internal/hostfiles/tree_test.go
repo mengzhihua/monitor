@@ -69,8 +69,12 @@ func TestCopyMoveZipAndExtract(t *testing.T) {
 	if _, err = store.Run("move", map[string]string{"path": "docs", "dest": "docs/inner"}); err == nil {
 		t.Fatal("moved a directory into itself")
 	}
-	if _, err = store.Run("zip", map[string]string{"path": "box", "names": `["note.txt"]`, "name": "notes.zip"}); err != nil {
+	zipped, err := store.Run("zip", map[string]string{"path": "box", "names": `["note.txt"]`, "name": "notes.zip"})
+	if err != nil {
 		t.Fatal(err)
+	}
+	if string(zipped) != `"notes.zip"` {
+		t.Fatalf("zip name: %s", zipped)
 	}
 	if _, err = store.Run("unzip", map[string]string{"path": "box/notes.zip", "dest": "."}); err != nil {
 		t.Fatal(err)

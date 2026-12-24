@@ -20,6 +20,7 @@ type Entry struct {
 	Kind     string `json:"kind"`
 	Size     int64  `json:"size"`
 	Modified int64  `json:"modified"`
+	Mode     string `json:"mode,omitempty"`
 }
 type Store struct {
 	Dir    string
@@ -39,13 +40,25 @@ func (s *Store) Close() {
 	}
 }
 
+func reservedName(name string) bool {
+	return name == trashName || strings.HasPrefix(name, stagePrefix)
+}
+
 func valid(path string) bool {
 	for _, part := range strings.Split(path, "/") {
-		if strings.HasPrefix(part, stagePrefix) {
+		if reservedName(part) {
 			return false
 		}
 	}
 	return fs.ValidPath(path) && !strings.ContainsAny(path, "\\:\x00") && filepath.IsLocal(filepath.FromSlash(path))
+}
+
+func allowsRoot(action string) bool {
+	switch action {
+	case "list", "zip", "search", "usage", "stat", "trash-list", "trash-empty", "trash-restore", "trash-purge":
+		return true
+	}
+	return false
 }
 func (s *Store) Run(action string, args map[string]string) (json.RawMessage, error) {
 	if s == nil {
@@ -79,13 +92,30 @@ func (s *Store) Run(action string, args map[string]string) (json.RawMessage, err
 	}
 	defer root.Close()
 	path := args["path"]
-	if !valid(path) || path == "." && action != "list" && action != "zip" {
+	if path == "" {
+		path = "."
+	}
+	if !valid(path) || path == "." && !allowsRoot(action) {
 		return nil, errors.New("无效路径")
 	}
 	path = filepath.FromSlash(path)
 	switch action {
 	case "read-chunk", "upload-start", "upload-chunk", "upload-finish", "upload-cancel":
 		return s.transfer(root, action, path, args)
+	case "search":
+		return s.search(root, filepath.ToSlash(path), args["query"])
+	case "usage":
+		return s.usage()
+	case "stat":
+		return s.stat(root, path)
+	case "trash-list":
+		return s.listTrash(root)
+	case "trash-restore":
+		return nil, s.restoreTrash(root, args["id"])
+	case "trash-purge":
+		return nil, s.purgeTrash(root, args["id"])
+	case "trash-empty":
+		return nil, s.emptyTrash(root)
 	case "list":
 		st, err := root.Stat(path)
 		if err != nil {
@@ -108,20 +138,14 @@ func (s *Store) Run(action string, args map[string]string) (json.RawMessage, err
 		}
 		entries := make([]Entry, 0, len(items))
 		for _, item := range items {
-			if strings.HasPrefix(item.Name(), stagePrefix) {
+			if reservedName(item.Name()) {
 				continue
 			}
 			info, err := item.Info()
 			if err != nil {
 				continue
 			}
-			kind := "other"
-			if info.IsDir() {
-				kind = "folder"
-			} else if info.Mode().IsRegular() {
-				kind = "file"
-			}
-			entries = append(entries, Entry{info.Name(), kind, info.Size(), info.ModTime().Unix()})
+			entries = append(entries, entryFrom(info))
 		}
 		return json.Marshal(entries)
 	case "read":
@@ -175,11 +199,16 @@ func (s *Store) Run(action string, args map[string]string) (json.RawMessage, err
 		}
 		err = root.Rename(path, dst)
 	case "delete":
-		err = root.Remove(path)
+		return nil, s.trash(root, path)
 	case "copy", "move":
 		return nil, s.relocate(root, action, path, args["dest"])
 	case "zip":
-		return nil, s.archive(root, path, args["name"], args["names"])
+		var name string
+		name, err = s.archive(root, path, args["name"], args["names"])
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(name)
 	case "unzip":
 		return nil, s.extract(root, path, args["dest"])
 	default:

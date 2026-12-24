@@ -41,6 +41,10 @@ func (s *Store) relocate(root *os.Root, action, src, destDir string) error {
 		return errors.New("不能把目录放进自身")
 	}
 	name := filepath.Base(src)
+	srcSlash := filepath.ToSlash(src)
+	if action == "move" && path.Dir(srcSlash) == path.Clean(destDir) {
+		return nil
+	}
 	if action == "copy" {
 		name, err = availableName(root, destDir, name)
 		if err != nil {
@@ -66,38 +70,38 @@ func (s *Store) relocate(root *os.Root, action, src, destDir string) error {
 	return nil
 }
 
-func (s *Store) archive(root *os.Root, dir, name, rawNames string) error {
+func (s *Store) archive(root *os.Root, dir, name, rawNames string) (string, error) {
 	dir = filepath.ToSlash(dir)
 	if dir == "" {
 		dir = "."
 	}
 	if !valid(dir) {
-		return errors.New("无效路径")
+		return "", errors.New("无效路径")
 	}
 	var names []string
 	if err := json.Unmarshal([]byte(rawNames), &names); err != nil || len(names) == 0 || len(names) > 256 {
-		return errors.New("请选择要压缩的项目")
+		return "", errors.New("请选择要压缩的项目")
 	}
 	if name == "" {
 		name = "归档.zip"
 	}
 	if !valid(name) || strings.Contains(name, "/") || !strings.HasSuffix(strings.ToLower(name), ".zip") {
-		return errors.New("无效名称")
+		return "", errors.New("无效名称")
 	}
 	name, err := availableName(root, dir, name)
 	if err != nil {
-		return err
+		return "", err
 	}
 	dst := filepath.FromSlash(joinSlash(dir, name))
 	file, err := root.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
-		return err
+		return "", err
 	}
 	zw := zip.NewWriter(file)
 	var budget treeBudget
 	writeErr := error(nil)
 	for _, item := range names {
-		if !valid(item) || strings.Contains(item, "/") {
+		if !valid(item) || item == "." {
 			writeErr = errors.New("无效名称")
 			break
 		}
@@ -125,8 +129,9 @@ func (s *Store) archive(root *os.Root, dir, name, rawNames string) error {
 	}
 	if writeErr != nil {
 		_ = root.Remove(dst)
+		return "", writeErr
 	}
-	return writeErr
+	return name, nil
 }
 
 func (s *Store) extract(root *os.Root, src, destDir string) error {

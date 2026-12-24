@@ -22,7 +22,7 @@ const readLogs = (page: Page) => {
     if (action === 'read-chunk') {
       const { path, offset, revision } = req.postDataJSON()
       calls.push({ node: url.searchParams.get('node'), path, offset: Number(offset), revision })
-    } else if (action && !['list', 'read'].includes(action)) writes.push(action)
+    } else if (action && !['list', 'read', 'usage', 'stat', 'search', 'trash-list'].includes(action)) writes.push(action)
   })
   return { calls, saved, writes }
 }
@@ -190,15 +190,16 @@ test('grid checkboxes and the context menu download the same visible selection i
   await expect(page.locator('.grid .item.chosen')).toHaveCount(2)
 })
 
-test('a mixed selection never silently drops a folder or writes to the host', async ({ page, source }) => {
+test('a mixed selection archives folders on the host and downloads the ZIP', async ({ page, source }) => {
   await selectFiles(page, { 'x.txt': Buffer.from(source) })
   await tool(page, '全选').click()
-  const { calls, writes, saved } = readLogs(page)
+  const { writes, saved } = readLogs(page)
+  const done = page.waitForEvent('download')
   await tool(page, '打包下载').click()
-  await expect(page.locator('.pane [role=alert]')).toContainText('只支持普通文件')
-  expect(calls).toEqual([])
-  expect(writes).toEqual([])
-  expect(saved).toEqual([])
+  const archive = unzipSync(await readFile((await (await done).path())!))
+  expect(Object.keys(archive).some(name => name === 'x.txt' || name.endsWith('/x.txt'))).toBe(true)
+  expect(writes).toContain('zip')
+  expect(saved).toHaveLength(1)
 })
 
 test('the source directory and diagnostics remain tied to the paused download even from My Computer', async ({ page, source }) => {
