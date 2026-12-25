@@ -244,6 +244,18 @@ func TestBackupSchedulerAndContainersAPI(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("firewall: %d %s", code, body)
 	}
+	code, body = pluginRequest(t, ts.URL+"/api/v1/snmp", "alice-admin", "")
+	if code != 200 {
+		t.Fatalf("snmp: %d %s", code, body)
+	}
+	code, body = pluginRequest(t, ts.URL+"/api/v1/rsync", "alice-admin", "")
+	if code != 200 {
+		t.Fatalf("rsync: %d %s", code, body)
+	}
+	code, body = pluginRequest(t, ts.URL+"/api/v1/vpn", "alice-admin", "")
+	if code != 200 {
+		t.Fatalf("vpn: %d %s", code, body)
+	}
 }
 
 func pluginZip(t *testing.T) []byte {

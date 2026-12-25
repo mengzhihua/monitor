@@ -4,7 +4,7 @@ import type { PlatformInfo } from '../../api/plugins/types'
 import { canOpenDesktop, pluginAccess } from '../plugins/model/pluginPolicy'
 import type { WorkspaceScope } from './model/workspaceScope'
 
-export type WorkspaceId = 'setup' | 'operations' | 'charts' | 'services' | 'alarms' | 'rules' | 'functions' | 'logs' | 'files' | 'shell' | 'ai' | 'weights' | 'contexts' | 'nodes' | 'hub' | 'cloud' | 'templates' | 'config' | 'plugins' | 'backups' | 'scheduler' | 'containers' | 'storage' | 'shares' | 'downloads' | 'network' | 'advisor' | 'photos' | 'media' | 'usb' | 'info' | 'ups' | 'snapshots' | 'resources' | 'accounts' | 'ddns' | 'proxy' | 'iscsi' | 'firewall' | `appui-${string}`
+export type WorkspaceId = 'setup' | 'operations' | 'charts' | 'services' | 'alarms' | 'rules' | 'functions' | 'logs' | 'files' | 'shell' | 'ai' | 'weights' | 'contexts' | 'nodes' | 'hub' | 'cloud' | 'templates' | 'config' | 'plugins' | 'backups' | 'scheduler' | 'containers' | 'storage' | 'shares' | 'downloads' | 'network' | 'advisor' | 'photos' | 'media' | 'usb' | 'info' | 'ups' | 'snapshots' | 'resources' | 'accounts' | 'ddns' | 'proxy' | 'iscsi' | 'firewall' | 'snmp' | 'rsync' | 'vpn' | `appui-${string}`
 export interface ModuleContext { hub: boolean; admin: boolean; personal: boolean; authenticated: boolean; functions: number; logs: boolean; platform?: PlatformInfo }
 export interface WorkspaceModule {
   id: WorkspaceId; label: string; title: string; description: string
@@ -57,6 +57,9 @@ export const modules: WorkspaceModule[] = [
   { id: 'proxy', scope: 'local', label: '反向代理', title: '本机反向代理', description: 'nginx 与 Caddy 站点', group: '管理', available: c => c.admin && c.personal && c.authenticated, component: lazyModule(() => import('../appliance/ProxyWorkspace.vue')) },
   { id: 'iscsi', scope: 'local', label: 'iSCSI', title: '本机 iSCSI', description: 'LIO 目标与 LUN', group: '管理', available: c => c.admin && c.personal && c.authenticated, component: lazyModule(() => import('../appliance/IscsiWorkspace.vue')) },
   { id: 'firewall', scope: 'local', label: '防火墙', title: '本机防火墙', description: 'ufw、firewalld 与 iptables 规则', group: '管理', available: c => c.admin && c.personal && c.authenticated, component: lazyModule(() => import('../appliance/FirewallWorkspace.vue')) },
+  { id: 'snmp', scope: 'local', label: 'SNMP', title: '本机 SNMP', description: '监听状态、位置与联系人', group: '管理', available: c => c.admin && c.personal && c.authenticated, component: lazyModule(() => import('../appliance/SnmpWorkspace.vue')) },
+  { id: 'rsync', scope: 'local', label: 'rsync', title: '本机 rsync', description: 'rsync 守护进程模块', group: '管理', available: c => c.admin && c.personal && c.authenticated, component: lazyModule(() => import('../appliance/RsyncWorkspace.vue')) },
+  { id: 'vpn', scope: 'local', label: 'VPN', title: '本机 VPN', description: 'WireGuard 与 OpenVPN 配置', group: '管理', available: c => c.admin && c.personal && c.authenticated, component: lazyModule(() => import('../appliance/VpnWorkspace.vue')) },
   { id: 'config', scope: 'local', label: '配置', title: '配置：本机与节点', description: '采集器、设备与节点配置', group: '管理', available: c => c.admin, component: lazyModule(() => import('../../components/ConfigPanel.vue')) },
 ]
 

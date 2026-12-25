@@ -62,6 +62,9 @@ export interface FirewallSnapshot {
   rules: { source: string; text: string }[]
   reason?: string
 }
+export interface SnmpSnapshot { listening: boolean; location?: string; contact?: string; reason?: string }
+export interface RsyncSnapshot { modules: { name: string; path?: string }[]; reason?: string }
+export interface VpnSnapshot { tunnels: { name: string; kind: string; source?: string }[]; reason?: string }
 export interface ShareSnapshot {
   file_root: string
   services: ShareService[]
@@ -101,4 +104,7 @@ export const applianceApi = {
   reverseProxy: (signal?: AbortSignal) => get<ProxySnapshot>('/api/v1/reverse-proxy', signal),
   iscsi: (signal?: AbortSignal) => get<IscsiSnapshot>('/api/v1/iscsi', signal),
   firewall: (signal?: AbortSignal) => get<FirewallSnapshot>('/api/v1/firewall', signal),
+  snmp: (signal?: AbortSignal) => get<SnmpSnapshot>('/api/v1/snmp', signal),
+  rsync: (signal?: AbortSignal) => get<RsyncSnapshot>('/api/v1/rsync', signal),
+  vpn: (signal?: AbortSignal) => get<VpnSnapshot>('/api/v1/vpn', signal),
 }
