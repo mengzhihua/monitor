@@ -232,6 +232,18 @@ func TestBackupSchedulerAndContainersAPI(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("ddns: %d %s", code, body)
 	}
+	code, body = pluginRequest(t, ts.URL+"/api/v1/reverse-proxy", "alice-admin", "")
+	if code != 200 {
+		t.Fatalf("reverse proxy: %d %s", code, body)
+	}
+	code, body = pluginRequest(t, ts.URL+"/api/v1/iscsi", "alice-admin", "")
+	if code != 200 {
+		t.Fatalf("iscsi: %d %s", code, body)
+	}
+	code, body = pluginRequest(t, ts.URL+"/api/v1/firewall", "alice-admin", "")
+	if code != 200 {
+		t.Fatalf("firewall: %d %s", code, body)
+	}
 }
 
 func pluginZip(t *testing.T) []byte {
