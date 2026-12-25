@@ -173,6 +173,8 @@ SAML-only 配置不再创建额外的默认管理员密码。SAML 会话的身�
 - **文件备份。** 在云桌面文件根目录内，把选中目录打成 zip，存到该根下的 `.monitor-backups`。可列出和恢复。路径校验与现有文件管理相同，拒绝越出根目录和符号链接。不做整盘快照。接口沿用 `POST /api/v1/files/backup-create|backup-list|backup-restore`。
 - **任务计划。** 任务保存在数据目录 `scheduler/jobs.json`：名称、间隔、动作。动作只允许当前已注册的插件函数，或 `commands` 配置里的白名单。到期执行；失败写入现有通知队列。不执行任意 shell。接口：`GET/POST /api/v1/scheduler/jobs`。
 - **容器。** 通过本机 Docker 或 Podman 套接字列出容器，并支持启动、停止、重启。套接字不存在时返回不可用及原因。不安装运行时。接口：`GET /api/v1/containers`，`POST /api/v1/containers/{id}/start|stop|restart`。
+- **存储管理。** 列出本机磁盘、挂载卷和 Linux mdadm 阵列。若系统有 `smartctl`，读取最多 8 块磁盘的 SMART 健康和温度。不创建阵列，也不做磁盘擦除。接口：`GET /api/v1/storage`。
+- **共享与安全。** 显示文件根目录，探测本机 SMB/NFS/FTP/WebDAV 端口是否监听，读取 `smb.conf` 与 `/etc/exports` 中的共享，列出本地账号角色，并显示已配置 HTTPS 证书的到期天数。不改写系统共享配置。接口：`GET /api/v1/shares`。
 
 上述接口仅本机、已认证的个人管理员可用，并拒绝远端 `node` 参数。
 

@@ -9,6 +9,19 @@ export interface SchedulerJob {
 export interface SchedulerSnapshot { jobs: SchedulerJob[]; functions: string[]; commands: string[] }
 export interface ContainerInfo { id: string; name: string; image: string; state: string; status: string }
 export interface ContainerSnapshot { available: boolean; reason?: string; containers: ContainerInfo[] }
+export interface StorageDisk { name: string; model?: string; size: number; rotational?: boolean; smart?: string; temperature?: number }
+export interface StorageVolume { mount: string; device: string; fstype: string; total: number; free: number; used: number }
+export interface StorageArray { name: string; level?: string; state?: string; devices?: string[]; detail?: string }
+export interface StorageSnapshot { disks: StorageDisk[]; volumes: StorageVolume[]; arrays: StorageArray[]; smart_available: boolean; smart_reason?: string }
+export interface ShareService { name: string; port: number; listening: boolean }
+export interface ShareSnapshot {
+  file_root: string
+  services: ShareService[]
+  smb_shares: { name: string; path?: string }[]
+  nfs_exports: { path: string; clients?: string }[]
+  users: { name: string; role: string }[]
+  certificate: { configured: boolean; subject?: string; not_after?: number; days_left?: number; error?: string }
+}
 
 export const applianceApi = {
   backup: (action: string, args: Record<string, string>, signal?: AbortSignal) =>
@@ -20,4 +33,6 @@ export const applianceApi = {
   containers: (signal?: AbortSignal) => get<ContainerSnapshot>('/api/v1/containers', signal),
   containerAction: (id: string, action: 'start' | 'stop' | 'restart', signal?: AbortSignal) =>
     send<{ ok: boolean }>('POST', `/api/v1/containers/${id}/${action}`, {}, signal),
+  storage: (signal?: AbortSignal) => get<StorageSnapshot>('/api/v1/storage', signal),
+  shares: (signal?: AbortSignal) => get<ShareSnapshot>('/api/v1/shares', signal),
 }

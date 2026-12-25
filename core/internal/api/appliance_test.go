@@ -78,6 +78,7 @@ func TestBackupSchedulerAndContainersAPI(t *testing.T) {
 	}
 	ts, _ := newTestServer(t, Options{
 		Files:            &hostfiles.Store{Dir: root},
+		FileRoot:         root,
 		DataDir:          t.TempDir(),
 		ContainerSockets: []string{filepath.Join(t.TempDir(), "missing.sock")},
 		Commands:         []Command{{Name: "echo-ok", Argv: []string{"/bin/echo", "ok"}}},
@@ -115,6 +116,35 @@ func TestBackupSchedulerAndContainersAPI(t *testing.T) {
 	if resp.StatusCode != 200 {
 		b, _ := io.ReadAll(resp.Body)
 		t.Fatalf("backup: %d %s", resp.StatusCode, b)
+	}
+	if code, _ := pluginRequest(t, ts.URL+"/api/v1/storage", "reader-fixture", ""); code != http.StatusForbidden {
+		t.Fatalf("viewer storage: %d", code)
+	}
+	code, body = pluginRequest(t, ts.URL+"/api/v1/storage?node=remote", "alice-admin", "")
+	if code != http.StatusBadRequest {
+		t.Fatalf("remote storage: %d %s", code, body)
+	}
+	code, body = pluginRequest(t, ts.URL+"/api/v1/storage", "alice-admin", "")
+	var storage struct {
+		Volumes []struct {
+			Mount string `json:"mount"`
+		} `json:"volumes"`
+	}
+	if code != 200 || json.Unmarshal([]byte(body), &storage) != nil || len(storage.Volumes) == 0 {
+		t.Fatalf("storage: %d %s", code, body)
+	}
+	code, body = pluginRequest(t, ts.URL+"/api/v1/shares", "alice-admin", "")
+	var shares struct {
+		FileRoot string `json:"file_root"`
+		Services []struct {
+			Name string `json:"name"`
+		} `json:"services"`
+		Users []struct {
+			Name string `json:"name"`
+		} `json:"users"`
+	}
+	if code != 200 || json.Unmarshal([]byte(body), &shares) != nil || shares.FileRoot != root || len(shares.Services) != 4 {
+		t.Fatalf("shares: %d %s", code, body)
 	}
 }
 

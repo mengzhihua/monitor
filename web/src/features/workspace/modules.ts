@@ -4,7 +4,7 @@ import type { PlatformInfo } from '../../api/plugins/types'
 import { canOpenDesktop, pluginAccess } from '../plugins/model/pluginPolicy'
 import type { WorkspaceScope } from './model/workspaceScope'
 
-export type WorkspaceId = 'setup' | 'operations' | 'charts' | 'services' | 'alarms' | 'rules' | 'functions' | 'logs' | 'files' | 'shell' | 'ai' | 'weights' | 'contexts' | 'nodes' | 'hub' | 'cloud' | 'templates' | 'config' | 'plugins' | 'backups' | 'scheduler' | 'containers' | `appui-${string}`
+export type WorkspaceId = 'setup' | 'operations' | 'charts' | 'services' | 'alarms' | 'rules' | 'functions' | 'logs' | 'files' | 'shell' | 'ai' | 'weights' | 'contexts' | 'nodes' | 'hub' | 'cloud' | 'templates' | 'config' | 'plugins' | 'backups' | 'scheduler' | 'containers' | 'storage' | 'shares' | `appui-${string}`
 export interface ModuleContext { hub: boolean; admin: boolean; personal: boolean; authenticated: boolean; functions: number; logs: boolean; platform?: PlatformInfo }
 export interface WorkspaceModule {
   id: WorkspaceId; label: string; title: string; description: string
@@ -40,6 +40,8 @@ export const modules: WorkspaceModule[] = [
   { id: 'backups', scope: 'local', label: '文件备份', title: '文件备份与恢复', description: '备份文件根目录中的文件夹', group: '管理', available: c => c.admin && c.personal && c.authenticated && canOpenDesktop(c.platform), component: lazyModule(() => import('../appliance/BackupWorkspace.vue')) },
   { id: 'scheduler', scope: 'local', label: '任务计划', title: '本机任务计划', description: '按间隔运行插件函数或白名单命令', group: '管理', available: c => c.admin && c.personal && c.authenticated, component: lazyModule(() => import('../appliance/SchedulerWorkspace.vue')) },
   { id: 'containers', scope: 'local', label: '容器', title: '本机容器', description: '查看并启停 Docker 或 Podman 容器', group: '管理', available: c => c.admin && c.personal && c.authenticated, component: lazyModule(() => import('../appliance/ContainersWorkspace.vue')) },
+  { id: 'storage', scope: 'local', label: '存储管理', title: '本机存储管理', description: '磁盘、存储卷、RAID 与 SMART', group: '管理', available: c => c.admin && c.personal && c.authenticated, component: lazyModule(() => import('../appliance/StorageWorkspace.vue')) },
+  { id: 'shares', scope: 'local', label: '共享与安全', title: '共享文件夹与安全', description: 'SMB/NFS、本机账号与证书', group: '管理', available: c => c.admin && c.personal && c.authenticated, component: lazyModule(() => import('../appliance/SharesWorkspace.vue')) },
   { id: 'config', scope: 'local', label: '配置', title: '配置：本机与节点', description: '采集器、设备与节点配置', group: '管理', available: c => c.admin, component: lazyModule(() => import('../../components/ConfigPanel.vue')) },
 ]
 
