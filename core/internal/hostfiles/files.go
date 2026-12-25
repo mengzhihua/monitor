@@ -41,7 +41,7 @@ func (s *Store) Close() {
 }
 
 func reservedName(name string) bool {
-	return name == trashName || name == backupName || strings.HasPrefix(name, stagePrefix)
+	return name == trashName || name == backupName || name == versionName || strings.HasPrefix(name, stagePrefix)
 }
 
 func valid(path string) bool {
@@ -55,7 +55,7 @@ func valid(path string) bool {
 
 func allowsRoot(action string) bool {
 	switch action {
-	case "list", "zip", "search", "usage", "stat", "trash-list", "trash-empty", "trash-restore", "trash-purge", "backup-list", "backup-restore", "backup-delete":
+	case "list", "zip", "search", "usage", "stat", "trash-list", "trash-empty", "trash-restore", "trash-purge", "backup-list", "backup-restore", "backup-delete", "versions-restore":
 		return true
 	}
 	return false
@@ -124,6 +124,12 @@ func (s *Store) Run(action string, args map[string]string) (json.RawMessage, err
 		return s.restoreBackup(root, args["id"])
 	case "backup-delete":
 		return nil, s.deleteBackup(root, args["id"])
+	case "chmod":
+		return nil, s.chmod(root, path, args["mode"])
+	case "versions-list":
+		return s.listVersions(root, filepath.ToSlash(path))
+	case "versions-restore":
+		return s.restoreVersion(root, args["id"])
 	case "list":
 		st, err := root.Stat(path)
 		if err != nil {
@@ -183,6 +189,12 @@ func (s *Store) Run(action string, args map[string]string) (json.RawMessage, err
 		data, e := base64.StdEncoding.DecodeString(args["data"])
 		if e != nil || len(data) > MaxBytes {
 			return nil, errors.New("上传无效或超过 512 KiB")
+		}
+		if args["overwrite"] == "1" {
+			if err = s.replaceFile(root, filepath.ToSlash(path), data); err != nil {
+				return nil, err
+			}
+			break
 		}
 		f, e := root.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 		if e != nil {

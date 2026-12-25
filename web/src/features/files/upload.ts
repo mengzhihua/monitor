@@ -12,7 +12,7 @@ function encodeChunk(data: Uint8Array) {
   return btoa(binary)
 }
 
-export async function uploadHostFile(node: string, path: string, file: File, signal: AbortSignal, progress: (percent: number) => void) {
+export async function uploadHostFile(node: string, path: string, file: File, signal: AbortSignal, progress: (percent: number) => void, overwrite = false) {
   if (file.size > maxTransfer) throw new Error('单个文件上限为 128 MiB')
   const token = auth.token
   const endpoint = (action: string) => '/api/v1/files/' + action + '?node=' + encodeURIComponent(node)
@@ -40,7 +40,7 @@ export async function uploadHostFile(node: string, path: string, file: File, sig
       // slot. Aborting the start request could discard the only cancellation ID.
       if (file.size > chunkSize) {
         const started = await call<string | { id: string; receipt: string }>('upload-start', {
-          size: String(file.size), cleanup_receipt: '1',
+          size: String(file.size), cleanup_receipt: '1', ...(overwrite ? { overwrite: '1' } : {}),
         })
         if (typeof started === 'string') id = started
         else { id = started.id; receipt = started.receipt }
@@ -51,7 +51,7 @@ export async function uploadHostFile(node: string, path: string, file: File, sig
         signal.throwIfAborted()
         const data = encodeChunk(new Uint8Array(chunk))
         if (id) await call('upload-chunk', { id, offset: String(offset), data })
-        else await call('upload', { data })
+        else await call('upload', { data, ...(overwrite ? { overwrite: '1' } : {}) })
         // A staged upload is not complete until upload-finish acknowledges it.
         if (!signal.aborted) progress(id ? Math.min(99, Math.round(100 * (offset + chunk.byteLength) / file.size)) : 100)
       }
