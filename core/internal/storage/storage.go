@@ -121,21 +121,43 @@ func parseTemperature(text string) *int {
 		if !strings.Contains(lower, "temperature") {
 			continue
 		}
-		fields := strings.Fields(line)
-		for i := len(fields) - 1; i >= 0; i-- {
-			n := 0
-			ok := true
-			for _, c := range fields[i] {
-				if c < '0' || c > '9' {
-					ok = false
-					break
-				}
-				n = n*10 + int(c-'0')
-			}
-			if ok && n > 0 && n < 120 {
-				return &n
+		if _, raw, ok := strings.Cut(line, " - "); ok {
+			if n := firstInt(raw); n != nil {
+				return n
 			}
 		}
+		fields := strings.Fields(line)
+		for i := 0; i < len(fields); i++ {
+			if n := atoiTemp(fields[i]); n != nil {
+				return n
+			}
+		}
+	}
+	return nil
+}
+
+func firstInt(raw string) *int {
+	for _, field := range strings.Fields(raw) {
+		if n := atoiTemp(strings.Trim(field, "(),")); n != nil {
+			return n
+		}
+	}
+	return nil
+}
+
+func atoiTemp(raw string) *int {
+	n := 0
+	if raw == "" {
+		return nil
+	}
+	for _, c := range raw {
+		if c < '0' || c > '9' {
+			return nil
+		}
+		n = n*10 + int(c-'0')
+	}
+	if n > 0 && n < 120 {
+		return &n
 	}
 	return nil
 }

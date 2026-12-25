@@ -15,10 +15,12 @@ func parseMDStat(raw string) []Array {
 			continue
 		}
 		item := Array{Name: fields[0], State: fields[2]}
-		if len(fields) > 3 {
+		start := 3
+		if len(fields) > 3 && raidLevel(fields[3]) {
 			item.Level = fields[3]
+			start = 4
 		}
-		for _, field := range fields[4:] {
+		for _, field := range fields[start:] {
 			name := field
 			if cut := strings.IndexByte(name, '['); cut > 0 {
 				name = name[:cut]
@@ -31,4 +33,8 @@ func parseMDStat(raw string) []Array {
 		out = append(out, item)
 	}
 	return out
+}
+
+func raidLevel(token string) bool {
+	return strings.HasPrefix(token, "raid") || token == "linear" || token == "multipath" || token == "faulty"
 }
