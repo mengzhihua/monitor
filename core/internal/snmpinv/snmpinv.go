@@ -59,17 +59,27 @@ func udpListening(port int) bool {
 		scanner := bufio.NewScanner(strings.NewReader(string(raw)))
 		if scanner.Scan() {
 		}
-		want := strings.ToUpper(strconv.FormatInt(int64(port), 16))
 		for scanner.Scan() {
 			fields := strings.Fields(scanner.Text())
 			if len(fields) < 2 {
 				continue
 			}
-			_, portHex, ok := strings.Cut(fields[1], ":")
-			if ok && strings.EqualFold(portHex, want) {
+			if udpPort(fields[1]) == port {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+func udpPort(local string) int {
+	_, portHex, ok := strings.Cut(local, ":")
+	if !ok {
+		return -1
+	}
+	port, err := strconv.ParseInt(portHex, 16, 32)
+	if err != nil {
+		return -1
+	}
+	return int(port)
 }

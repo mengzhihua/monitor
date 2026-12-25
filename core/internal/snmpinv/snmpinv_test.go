@@ -18,3 +18,9 @@ func TestParseSNMPDOmitsCommunity(t *testing.T) {
 func TestInspectDoesNotPanic(t *testing.T) {
 	_ = Inspect()
 }
+
+func TestUDPPortParsesPaddedHex(t *testing.T) {
+	if udpPort("00000000:00A1") != 161 || udpPort("00000000000000000000000000000000:00A1") != 161 {
+		t.Fatal("padded SNMP port was not recognized")
+	}
+}
