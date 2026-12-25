@@ -16,6 +16,7 @@ import (
 	"github.com/mengzhihua/monitor/core/internal/audit"
 	"github.com/mengzhihua/monitor/core/internal/collect"
 	"github.com/mengzhihua/monitor/core/internal/containers"
+	"github.com/mengzhihua/monitor/core/internal/downloads"
 	"github.com/mengzhihua/monitor/core/internal/health"
 	"github.com/mengzhihua/monitor/core/internal/hostfiles"
 	"github.com/mengzhihua/monitor/core/internal/hostshell"
@@ -126,6 +127,7 @@ type Server struct {
 	catalog            *sla.Catalog
 	jobs               *scheduler.Store
 	containers         *containers.Client
+	downloads          *downloads.Store
 	uiTickets          map[string]uiTicket
 	uiTicketMu         sync.Mutex
 }
@@ -246,6 +248,11 @@ func New(reg *registry.Registry, db *tsdb.Store, sched *collect.Scheduler, opt O
 		return nil, fmt.Errorf("open scheduler: %w", err)
 	}
 	s.containers = containers.New(opt.ContainerSockets)
+	fileRoot := opt.FileRoot
+	if fileRoot == "" && opt.Files != nil {
+		fileRoot = opt.Files.Dir
+	}
+	s.downloads = downloads.New(fileRoot)
 	s.uiTickets = map[string]uiTicket{}
 	s.live = newLiveHub(reg, s.log)
 	s.live.cloudDesktop = s.views.CloudDesktop

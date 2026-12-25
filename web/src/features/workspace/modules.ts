@@ -4,7 +4,7 @@ import type { PlatformInfo } from '../../api/plugins/types'
 import { canOpenDesktop, pluginAccess } from '../plugins/model/pluginPolicy'
 import type { WorkspaceScope } from './model/workspaceScope'
 
-export type WorkspaceId = 'setup' | 'operations' | 'charts' | 'services' | 'alarms' | 'rules' | 'functions' | 'logs' | 'files' | 'shell' | 'ai' | 'weights' | 'contexts' | 'nodes' | 'hub' | 'cloud' | 'templates' | 'config' | 'plugins' | 'backups' | 'scheduler' | 'containers' | 'storage' | 'shares' | `appui-${string}`
+export type WorkspaceId = 'setup' | 'operations' | 'charts' | 'services' | 'alarms' | 'rules' | 'functions' | 'logs' | 'files' | 'shell' | 'ai' | 'weights' | 'contexts' | 'nodes' | 'hub' | 'cloud' | 'templates' | 'config' | 'plugins' | 'backups' | 'scheduler' | 'containers' | 'storage' | 'shares' | 'downloads' | 'network' | 'advisor' | `appui-${string}`
 export interface ModuleContext { hub: boolean; admin: boolean; personal: boolean; authenticated: boolean; functions: number; logs: boolean; platform?: PlatformInfo }
 export interface WorkspaceModule {
   id: WorkspaceId; label: string; title: string; description: string
@@ -42,6 +42,9 @@ export const modules: WorkspaceModule[] = [
   { id: 'containers', scope: 'local', label: '容器', title: '本机容器', description: '查看并启停 Docker 或 Podman 容器', group: '管理', available: c => c.admin && c.personal && c.authenticated, component: lazyModule(() => import('../appliance/ContainersWorkspace.vue')) },
   { id: 'storage', scope: 'local', label: '存储管理', title: '本机存储管理', description: '磁盘、存储卷、RAID 与 SMART', group: '管理', available: c => c.admin && c.personal && c.authenticated, component: lazyModule(() => import('../appliance/StorageWorkspace.vue')) },
   { id: 'shares', scope: 'local', label: '共享与安全', title: '共享文件夹与安全', description: 'SMB/NFS、本机账号与证书', group: '管理', available: c => c.admin && c.personal && c.authenticated, component: lazyModule(() => import('../appliance/SharesWorkspace.vue')) },
+  { id: 'downloads', scope: 'local', label: '下载中心', title: '本机下载中心', description: '把 HTTP 或 HTTPS 文件下载到文件根目录', group: '管理', available: c => c.admin && c.personal && c.authenticated, component: lazyModule(() => import('../appliance/DownloadWorkspace.vue')) },
+  { id: 'network', scope: 'local', label: '网络', title: '本机网络', description: '网卡、网关与 DNS', group: '管理', available: c => c.admin && c.personal && c.authenticated, component: lazyModule(() => import('../appliance/NetworkWorkspace.vue')) },
+  { id: 'advisor', scope: 'local', label: '安全顾问', title: '本机安全顾问', description: '监听端口、SSH 与防火墙', group: '管理', available: c => c.admin && c.personal && c.authenticated, component: lazyModule(() => import('../appliance/AdvisorWorkspace.vue')) },
   { id: 'config', scope: 'local', label: '配置', title: '配置：本机与节点', description: '采集器、设备与节点配置', group: '管理', available: c => c.admin, component: lazyModule(() => import('../../components/ConfigPanel.vue')) },
 ]
 

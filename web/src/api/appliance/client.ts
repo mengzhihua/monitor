@@ -14,6 +14,9 @@ export interface StorageVolume { mount: string; device: string; fstype: string; 
 export interface StorageArray { name: string; level?: string; state?: string; devices?: string[]; detail?: string }
 export interface StorageSnapshot { disks: StorageDisk[]; volumes: StorageVolume[]; arrays: StorageArray[]; smart_available: boolean; smart_reason?: string }
 export interface ShareService { name: string; port: number; listening: boolean }
+export interface DownloadJob { id: string; url: string; path: string; state: string; error?: string; size?: number; written: number }
+export interface NetworkSnapshot { interfaces: { name: string; mac?: string; flags?: string[]; addrs: string[]; mtu?: number }[]; gateway?: string; dns: string[] }
+export interface AdvisorSnapshot { listeners: { address: string; port: number }[]; checks: { name: string; status: string; detail?: string }[] }
 export interface ShareSnapshot {
   file_root: string
   services: ShareService[]
@@ -35,4 +38,9 @@ export const applianceApi = {
     send<{ ok: boolean }>('POST', `/api/v1/containers/${id}/${action}`, {}, signal),
   storage: (signal?: AbortSignal) => get<StorageSnapshot>('/api/v1/storage', signal),
   shares: (signal?: AbortSignal) => get<ShareSnapshot>('/api/v1/shares', signal),
+  downloads: (signal?: AbortSignal) => get<{ jobs: DownloadJob[] }>('/api/v1/downloads', signal),
+  startDownload: (url: string, path: string, signal?: AbortSignal) => send<DownloadJob>('POST', '/api/v1/downloads', { url, path }, signal),
+  cancelDownload: (id: string, signal?: AbortSignal) => send<{ ok: boolean }>('DELETE', `/api/v1/downloads/${id}`, undefined, signal),
+  network: (signal?: AbortSignal) => get<NetworkSnapshot>('/api/v1/network', signal),
+  advisor: (signal?: AbortSignal) => get<AdvisorSnapshot>('/api/v1/advisor', signal),
 }

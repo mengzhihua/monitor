@@ -22,6 +22,8 @@ export const iconPaths = {
   containers: 'M4 8h16v11H4z M8 8V5h8v3 M8 12h3 M13 12h3',
   storage: 'M4 6h16v4H4z M4 14h16v4H4z M7 8h.01 M7 16h.01',
   shares: 'M4 7h10v10H4z M10 7V5h10v10h-6',
+  downloads: 'M12 3v12 M7 10l5 5 5-5 M4 16v5h16v-5',
+  advisor: 'M12 3 3 6v6c0 5 9 9 9 9s9-4 9-9V6Z M8 12l3 3 5-6',
   config: 'M4 7h10 M18 7h2 M4 17h2 M10 17h10 M14 4h4v6h-4z M6 14h4v6H6z',
   weights: 'M3 12h4l3-8 4 16 3-8h4',
   contexts: 'M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M14 14h6v6h-6z M7 10v4 M17 10v4 M10 7h4 M10 17h4',
