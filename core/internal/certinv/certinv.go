@@ -14,7 +14,7 @@ type Cert struct {
 	Path     string `json:"path"`
 	Subject  string `json:"subject,omitempty"`
 	NotAfter int64  `json:"not_after,omitempty"`
-	DaysLeft int    `json:"days_left,omitempty"`
+	DaysLeft int    `json:"days_left"`
 }
 
 type Snapshot struct {

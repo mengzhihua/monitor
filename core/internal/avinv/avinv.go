@@ -2,6 +2,7 @@
 package avinv
 
 import (
+	"net"
 	"os"
 	"strconv"
 	"strings"
@@ -33,10 +34,8 @@ func Inspect() Snapshot {
 	if out.DatabaseDir != "" {
 		out.SignatureTime = newestSignature(out.DatabaseDir)
 	}
-	if out.Socket != "" {
-		if _, err := os.Stat(out.Socket); err == nil {
-			out.Listening = true
-		}
+	if out.Socket != "" && unixListening(out.Socket) {
+		out.Listening = true
 	}
 	if out.Port > 0 && tcpListening(out.Port) {
 		out.Listening = true
@@ -105,6 +104,15 @@ func newestSignature(dir string) int64 {
 		return 0
 	}
 	return newest.Unix()
+}
+
+func unixListening(path string) bool {
+	conn, err := net.DialTimeout("unix", path, 200*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
 }
 
 func firstExisting(paths []string) string {

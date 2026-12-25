@@ -23,7 +23,7 @@ onMounted(() => { void refresh() })
     <ul v-if="snap?.certificates.length">
       <li v-for="item in snap.certificates" :key="item.path">
         <b>{{ item.subject || item.path }}</b>
-        <span>{{ item.path }} · 剩余 {{ item.days_left }} 天</span>
+        <span>{{ item.path }} · 剩余 {{ item.days_left ?? 0 }} 天</span>
       </li>
     </ul>
   </section>

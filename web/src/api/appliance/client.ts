@@ -88,7 +88,7 @@ export interface WebdavSnapshot { listening_http: boolean; listening_https: bool
 export interface SshSnapshot { listening: boolean; port: number; password_auth: boolean; pubkey_auth: boolean; permit_root_login?: string; sftp: boolean; reason?: string }
 export interface TelnetSnapshot { listening: boolean; port: number; engine?: string; enabled: boolean; reason?: string }
 export interface AntivirusSnapshot { listening: boolean; socket?: string; port?: number; database_dir?: string; signature_time?: number; reason?: string }
-export interface CertificateSnapshot { certificates: { path: string; subject?: string; not_after?: number; days_left?: number }[]; reason?: string }
+export interface CertificateSnapshot { certificates: { path: string; subject?: string; not_after?: number; days_left: number }[]; reason?: string }
 export interface LockoutSnapshot { enabled: boolean; engine?: string; deny?: number; unlock_time?: number; fail_interval?: number; reason?: string }
 export interface ShareSnapshot {
   file_root: string

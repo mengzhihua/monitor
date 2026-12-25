@@ -1,6 +1,7 @@
 package certinv
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -19,5 +20,15 @@ func TestParseCertPathsSkipsPrivateKeys(t *testing.T) {
 func TestInspectReturnsSlice(t *testing.T) {
 	if Inspect().Certificates == nil {
 		t.Fatal("nil certificates")
+	}
+}
+
+func TestCertJSONKeepsZeroDaysLeft(t *testing.T) {
+	raw, err := json.Marshal(Cert{Path: "/tmp/cert.pem", DaysLeft: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"days_left":0`) {
+		t.Fatalf("json: %s", raw)
 	}
 }

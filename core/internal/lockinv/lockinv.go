@@ -17,16 +17,28 @@ type Snapshot struct {
 }
 
 func Inspect() Snapshot {
+	return inspectPaths(
+		"/etc/security/faillock.conf",
+		[]string{"/etc/pam.d/common-auth", "/etc/pam.d/system-auth", "/etc/pam.d/sshd"},
+	)
+}
+
+func inspectPaths(faillockPath string, pamPaths []string) Snapshot {
 	out := Snapshot{}
-	if raw, err := os.ReadFile("/etc/security/faillock.conf"); err == nil {
+	if raw, err := os.ReadFile(faillockPath); err == nil {
 		out.Engine = "faillock"
 		parseFaillock(string(raw), &out)
 	}
-	if pamEnabled("/etc/pam.d/common-auth") || pamEnabled("/etc/pam.d/system-auth") || pamEnabled("/etc/pam.d/sshd") {
+	engine, args := scanPAM(pamPaths)
+	if engine != "" {
 		out.Enabled = true
-		if out.Engine == "" {
-			out.Engine = pamEngine()
+		if out.Engine != "" && out.Engine != engine {
+			out.Deny = 0
+			out.UnlockTime = 0
+			out.FailInterval = 0
 		}
+		out.Engine = engine
+		applyPAMArgs(args, &out)
 	}
 	if !out.Enabled && out.Engine == "" {
 		out.Reason = "未检测到本机账号保护"
@@ -42,9 +54,6 @@ func parseFaillock(raw string, out *Snapshot) {
 		}
 		key, value, ok := strings.Cut(line, "=")
 		if !ok {
-			if strings.EqualFold(strings.TrimSpace(line), "even_deny_root") {
-				continue
-			}
 			continue
 		}
 		n, err := strconv.Atoi(strings.TrimSpace(value))
@@ -62,28 +71,86 @@ func parseFaillock(raw string, out *Snapshot) {
 	}
 }
 
-func pamEnabled(path string) bool {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return false
-	}
-	text := strings.ToLower(string(raw))
-	return strings.Contains(text, "pam_faillock.so") || strings.Contains(text, "pam_tally2.so")
-}
-
-func pamEngine() string {
-	for _, path := range []string{"/etc/pam.d/common-auth", "/etc/pam.d/system-auth", "/etc/pam.d/sshd"} {
+func scanPAM(paths []string) (string, map[string]int) {
+	for _, path := range paths {
 		raw, err := os.ReadFile(path)
 		if err != nil {
 			continue
 		}
-		text := strings.ToLower(string(raw))
-		if strings.Contains(text, "pam_faillock.so") {
-			return "faillock"
-		}
-		if strings.Contains(text, "pam_tally2.so") {
-			return "tally2"
+		if engine, args := parsePAM(string(raw)); engine != "" {
+			return engine, args
 		}
 	}
-	return ""
+	return "", nil
+}
+
+func parsePAM(raw string) (string, map[string]int) {
+	args := map[string]int{}
+	engine := ""
+	for _, line := range activePAMLines(raw) {
+		fields := strings.Fields(line)
+		module := ""
+		for _, field := range fields {
+			base := strings.ToLower(field)
+			if strings.HasSuffix(base, "pam_faillock.so") {
+				module = "faillock"
+				break
+			}
+			if strings.HasSuffix(base, "pam_tally2.so") {
+				module = "tally2"
+				break
+			}
+		}
+		if module == "" {
+			continue
+		}
+		if engine == "" {
+			engine = module
+		}
+		if engine != module {
+			continue
+		}
+		for _, field := range fields {
+			key, value, ok := strings.Cut(field, "=")
+			if !ok {
+				continue
+			}
+			n, err := strconv.Atoi(value)
+			if err != nil {
+				continue
+			}
+			switch strings.ToLower(key) {
+			case "deny", "unlock_time", "fail_interval":
+				args[strings.ToLower(key)] = n
+			}
+		}
+	}
+	return engine, args
+}
+
+func activePAMLines(raw string) []string {
+	out := make([]string, 0)
+	for _, line := range strings.Split(raw, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		out = append(out, line)
+	}
+	return out
+}
+
+func applyPAMArgs(args map[string]int, out *Snapshot) {
+	if args == nil {
+		return
+	}
+	if n, ok := args["deny"]; ok {
+		out.Deny = n
+	}
+	if n, ok := args["unlock_time"]; ok {
+		out.UnlockTime = n
+	}
+	if n, ok := args["fail_interval"]; ok {
+		out.FailInterval = n
+	}
 }
