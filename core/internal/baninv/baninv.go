@@ -4,6 +4,7 @@ package baninv
 import (
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -19,34 +20,42 @@ type Snapshot struct {
 	Reason    string `json:"reason,omitempty"`
 }
 
+type parsedJail struct {
+	Jail
+	enabledSet bool
+}
+
 func Inspect() Snapshot {
+	return loadJails("/etc/fail2ban")
+}
+
+func loadJails(root string) Snapshot {
 	out := Snapshot{Jails: []Jail{}}
-	files := []string{"/etc/fail2ban/jail.conf", "/etc/fail2ban/jail.local"}
-	if entries, err := os.ReadDir("/etc/fail2ban/jail.d"); err == nil {
-		for _, entry := range entries {
-			if entry.IsDir() {
-				continue
-			}
-			name := entry.Name()
-			if strings.HasSuffix(name, ".conf") || strings.HasSuffix(name, ".local") {
-				files = append(files, filepath.Join("/etc/fail2ban/jail.d", name))
-			}
-		}
-	}
 	seen := map[string]int{}
-	for _, path := range files {
+	parsed := make([]parsedJail, 0)
+	var defaultEnabled *bool
+	for _, path := range configFiles(root) {
 		raw, err := os.ReadFile(path)
 		if err != nil {
 			continue
 		}
 		out.Available = true
-		for _, jail := range parseJails(string(raw), path) {
+		jails, fileDefault := parseJails(string(raw), path)
+		if fileDefault != nil {
+			defaultEnabled = fileDefault
+		}
+		for _, jail := range jails {
+			if !jail.enabledSet && defaultEnabled != nil {
+				jail.Enabled = *defaultEnabled
+			}
 			if index, ok := seen[jail.Name]; ok {
-				out.Jails[index] = jail
+				parsed[index] = mergeJail(parsed[index], jail)
+				out.Jails[index] = parsed[index].Jail
 				continue
 			}
-			seen[jail.Name] = len(out.Jails)
-			out.Jails = append(out.Jails, jail)
+			seen[jail.Name] = len(parsed)
+			parsed = append(parsed, jail)
+			out.Jails = append(out.Jails, jail.Jail)
 		}
 	}
 	if !out.Available {
@@ -55,37 +64,105 @@ func Inspect() Snapshot {
 	return out
 }
 
-func parseJails(raw, source string) []Jail {
-	out := make([]Jail, 0)
-	var current *Jail
+func configFiles(root string) []string {
+	files := make([]string, 0)
+	if path := filepath.Join(root, "jail.conf"); fileExists(path) {
+		files = append(files, path)
+	}
+	files = append(files, jailDirFiles(root, ".conf")...)
+	if path := filepath.Join(root, "jail.local"); fileExists(path) {
+		files = append(files, path)
+	}
+	files = append(files, jailDirFiles(root, ".local")...)
+	return files
+}
+
+func jailDirFiles(root, suffix string) []string {
+	dir := filepath.Join(root, "jail.d")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	names := make([]string, 0)
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if strings.HasSuffix(name, suffix) {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	out := make([]string, 0, len(names))
+	for _, name := range names {
+		out = append(out, filepath.Join(dir, name))
+	}
+	return out
+}
+
+func fileExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
+}
+
+func mergeJail(existing, next parsedJail) parsedJail {
+	merged := existing
+	merged.Source = next.Source
+	if next.enabledSet {
+		merged.Enabled = next.Enabled
+		merged.enabledSet = true
+		return merged
+	}
+	if !merged.enabledSet {
+		merged.Enabled = next.Enabled
+	}
+	return merged
+}
+
+func parseJails(raw, source string) ([]parsedJail, *bool) {
+	out := make([]parsedJail, 0)
+	var current *parsedJail
+	var defaultEnabled *bool
+	inDefault := false
+	flush := func() {
+		if current == nil {
+			return
+		}
+		out = append(out, *current)
+		current = nil
+	}
 	for _, line := range strings.Split(raw, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
 			continue
 		}
 		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
-			if current != nil {
-				out = append(out, *current)
-			}
+			flush()
 			name := strings.TrimSpace(line[1 : len(line)-1])
-			current = nil
-			if name != "" && !strings.EqualFold(name, "DEFAULT") && !strings.EqualFold(name, "INCLUDES") {
-				current = &Jail{Name: name, Source: source}
+			inDefault = strings.EqualFold(name, "DEFAULT")
+			if name != "" && !inDefault && !strings.EqualFold(name, "INCLUDES") {
+				current = &parsedJail{Jail: Jail{Name: name, Source: source}}
 			}
+			continue
+		}
+		key, value, ok := strings.Cut(line, "=")
+		if !ok || !strings.EqualFold(strings.TrimSpace(key), "enabled") {
+			continue
+		}
+		enabled := truthy(value)
+		if inDefault {
+			defaultEnabled = &enabled
 			continue
 		}
 		if current == nil {
 			continue
 		}
-		key, value, ok := strings.Cut(line, "=")
-		if ok && strings.EqualFold(strings.TrimSpace(key), "enabled") {
-			current.Enabled = truthy(value)
-		}
+		current.Enabled = enabled
+		current.enabledSet = true
 	}
-	if current != nil {
-		out = append(out, *current)
-	}
-	return out
+	flush()
+	return out, defaultEnabled
 }
 
 func truthy(value string) bool {
