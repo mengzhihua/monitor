@@ -22,7 +22,7 @@ export interface UsbDevice { name: string; model?: string; size: number; mounts:
 export interface InfoCenter {
   hostname: string; os: string; platform?: string; kernel?: string; arch: string
   uptime: number; boot_time?: number; timezone: string; now: number
-  cpu_model?: string; cpu_cores: number; memory_total: number; version?: string
+  cpu_model?: string; cpu_cores: number; logical_cpus?: number; memory_total: number; version?: string
   ntp: { enabled: boolean; synchronized: boolean; timezone?: string; detail?: string }
 }
 export interface UpsSnapshot {
@@ -33,6 +33,21 @@ export interface UpsSnapshot {
 export interface SnapshotInventory {
   available: boolean; reason?: string
   items: { name: string; kind: string; source?: string; created?: string }[]
+}
+export interface ResourceSnapshot {
+  cpu_percent: number; memory_used: number; memory_total: number; memory_percent: number
+  disks: { name: string; read: number; write: number }[]
+  networks: { name: string; recv: number; sent: number }[]
+  processes: { pid: number; name: string; cpu: number; memory: number }[]
+}
+export interface AccountSnapshot {
+  users: { name: string; uid: string; gid: string; home?: string; shell?: string }[]
+  groups: { name: string; gid: string; members: string[] }[]
+  reason?: string
+}
+export interface DdnsSnapshot {
+  clients: { name: string; path: string; provider?: string; hosts: string[] }[]
+  reason?: string
 }
 export interface ShareSnapshot {
   file_root: string
@@ -62,8 +77,12 @@ export const applianceApi = {
   advisor: (signal?: AbortSignal) => get<AdvisorSnapshot>('/api/v1/advisor', signal),
   library: (kind: 'photo' | 'media', signal?: AbortSignal) => get<{ items: LibraryItem[] }>('/api/v1/library?kind=' + kind, signal),
   libraryContent: async (path: string, signal?: AbortSignal) => (await download('/api/v1/library/content?path=' + encodeURIComponent(path), signal)).blob(),
+  libraryThumb: async (path: string, signal?: AbortSignal) => (await download('/api/v1/library/thumb?path=' + encodeURIComponent(path), signal)).blob(),
   usb: (signal?: AbortSignal) => get<{ devices: UsbDevice[] }>('/api/v1/usb', signal),
   infoCenter: (signal?: AbortSignal) => get<InfoCenter>('/api/v1/info-center', signal),
   ups: (signal?: AbortSignal) => get<UpsSnapshot>('/api/v1/ups', signal),
   snapshots: (signal?: AbortSignal) => get<SnapshotInventory>('/api/v1/snapshots', signal),
+  resources: (signal?: AbortSignal) => get<ResourceSnapshot>('/api/v1/resource-monitor', signal),
+  accounts: (signal?: AbortSignal) => get<AccountSnapshot>('/api/v1/accounts', signal),
+  ddns: (signal?: AbortSignal) => get<DdnsSnapshot>('/api/v1/ddns', signal),
 }

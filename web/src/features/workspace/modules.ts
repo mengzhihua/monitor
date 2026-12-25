@@ -4,7 +4,7 @@ import type { PlatformInfo } from '../../api/plugins/types'
 import { canOpenDesktop, pluginAccess } from '../plugins/model/pluginPolicy'
 import type { WorkspaceScope } from './model/workspaceScope'
 
-export type WorkspaceId = 'setup' | 'operations' | 'charts' | 'services' | 'alarms' | 'rules' | 'functions' | 'logs' | 'files' | 'shell' | 'ai' | 'weights' | 'contexts' | 'nodes' | 'hub' | 'cloud' | 'templates' | 'config' | 'plugins' | 'backups' | 'scheduler' | 'containers' | 'storage' | 'shares' | 'downloads' | 'network' | 'advisor' | 'photos' | 'media' | 'usb' | 'info' | 'ups' | 'snapshots' | `appui-${string}`
+export type WorkspaceId = 'setup' | 'operations' | 'charts' | 'services' | 'alarms' | 'rules' | 'functions' | 'logs' | 'files' | 'shell' | 'ai' | 'weights' | 'contexts' | 'nodes' | 'hub' | 'cloud' | 'templates' | 'config' | 'plugins' | 'backups' | 'scheduler' | 'containers' | 'storage' | 'shares' | 'downloads' | 'network' | 'advisor' | 'photos' | 'media' | 'usb' | 'info' | 'ups' | 'snapshots' | 'resources' | 'accounts' | 'ddns' | `appui-${string}`
 export interface ModuleContext { hub: boolean; admin: boolean; personal: boolean; authenticated: boolean; functions: number; logs: boolean; platform?: PlatformInfo }
 export interface WorkspaceModule {
   id: WorkspaceId; label: string; title: string; description: string
@@ -51,6 +51,9 @@ export const modules: WorkspaceModule[] = [
   { id: 'info', scope: 'local', label: '信息中心', title: '本机信息中心', description: '主机名、系统、运行时间与 NTP', group: '管理', available: c => c.admin && c.personal && c.authenticated, component: lazyModule(() => import('../appliance/InfoWorkspace.vue')) },
   { id: 'ups', scope: 'local', label: 'UPS', title: '本机 UPS', description: '电池、电源与 UPS 服务状态', group: '管理', available: c => c.admin && c.personal && c.authenticated, component: lazyModule(() => import('../appliance/UpsWorkspace.vue')) },
   { id: 'snapshots', scope: 'local', label: '快照', title: '本机快照', description: 'btrfs 与 ZFS 快照清单', group: '管理', available: c => c.admin && c.personal && c.authenticated, component: lazyModule(() => import('../appliance/SnapshotWorkspace.vue')) },
+  { id: 'resources', scope: 'local', label: '资源监视器', title: '本机资源监视器', description: 'CPU、内存、磁盘、网络与进程', group: '管理', available: c => c.admin && c.personal && c.authenticated, component: lazyModule(() => import('../appliance/ResourceWorkspace.vue')) },
+  { id: 'accounts', scope: 'local', label: '用户与群组', title: '本机用户与群组', description: '本地用户和群组成员', group: '管理', available: c => c.admin && c.personal && c.authenticated, component: lazyModule(() => import('../appliance/AccountsWorkspace.vue')) },
+  { id: 'ddns', scope: 'local', label: 'DDNS', title: '本机 DDNS', description: 'ddclient 与 inadyn 配置', group: '管理', available: c => c.admin && c.personal && c.authenticated, component: lazyModule(() => import('../appliance/DdnsWorkspace.vue')) },
   { id: 'config', scope: 'local', label: '配置', title: '配置：本机与节点', description: '采集器、设备与节点配置', group: '管理', available: c => c.admin, component: lazyModule(() => import('../../components/ConfigPanel.vue')) },
 ]
 

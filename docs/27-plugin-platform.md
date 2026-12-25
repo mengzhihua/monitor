@@ -178,11 +178,14 @@ SAML-only 配置不再创建额外的默认管理员密码。SAML 会话的身�
 - **下载中心。** 把 HTTP 或 HTTPS 地址下载到文件根目录，单文件上限 128 MiB。拒绝其他协议和越出根目录的路径。接口：`GET/POST /api/v1/downloads`，`DELETE /api/v1/downloads/{id}`。
 - **网络。** 列出本机网卡、地址、默认网关和 DNS。不改网络配置。接口：`GET /api/v1/network`。
 - **安全顾问。** 只读列出监听端口，并检查本机 SSH 与 ufw/firewalld 状态。接口：`GET /api/v1/advisor`。
-- **照片 / 影音。** 扫描文件根目录中的图片、音频和视频，最多 500 项。可在页面中预览或播放，单文件上限 128 MiB。接口：`GET /api/v1/library?kind=photo|media`，`GET /api/v1/library/content?path=`。
+- **照片 / 影音。** 扫描文件根目录中的图片、音频和视频，最多 500 项。照片列表显示缩略图，可在页面中预览或播放，单文件上限 128 MiB。接口：`GET /api/v1/library?kind=photo|media`，`GET /api/v1/library/content?path=`，`GET /api/v1/library/thumb?path=`。
 - **USB 设备。** 列出可移动或 USB 磁盘及其挂载点。不弹出、不格式化。接口：`GET /api/v1/usb`。
 - **信息中心。** 显示主机名、系统、内核、运行时间、处理器、内存、时区和 NTP 同步状态。不改系统设置。接口：`GET /api/v1/info-center`。
 - **UPS。** 读取本机电源、电池，以及可用时的 NUT 或 apcupsd 状态。不关机、不校准。接口：`GET /api/v1/ups`。
 - **快照。** 列出 btrfs 与 ZFS 快照。不创建、不删除、不回滚。接口：`GET /api/v1/snapshots`。
+- **资源监视器。** 显示 CPU、内存、磁盘与网络累计流量，以及占用最高的进程。不结束进程。接口：`GET /api/v1/resource-monitor`。
+- **用户与群组。** 列出本机 `/etc/passwd` 与 `/etc/group`。不创建或修改账号。接口：`GET /api/v1/accounts`。
+- **DDNS。** 读取 ddclient 或 inadyn 配置中的服务商和主机名。不返回密码，也不改配置。接口：`GET /api/v1/ddns`。
 
 上述接口仅本机、已认证的个人管理员可用，并拒绝远端 `node` 参数。
 

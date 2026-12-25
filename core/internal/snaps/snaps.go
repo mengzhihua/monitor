@@ -3,6 +3,7 @@ package snaps
 
 import (
 	"context"
+	"fmt"
 	"os/exec"
 	"strings"
 	"time"
@@ -29,11 +30,24 @@ func Inspect() Snapshot {
 	zfs, zfsErr := listZFS()
 	out.Items = append(out.Items, btrfs...)
 	out.Items = append(out.Items, zfs...)
-	if len(out.Items) > 0 || btrfsErr == nil || zfsErr == nil {
-		out.Available = btrfsErr == nil || zfsErr == nil
-	}
-	if !out.Available {
+	btrfsMissing := missingTool(btrfsErr, "btrfs")
+	zfsMissing := missingTool(zfsErr, "zfs")
+	switch {
+	case btrfsErr == nil || zfsErr == nil || len(out.Items) > 0:
+		out.Available = true
+		if btrfsErr != nil && !btrfsMissing {
+			out.Reason = "btrfs 快照读取失败：" + btrfsErr.Error()
+		}
+		if zfsErr != nil && !zfsMissing {
+			if out.Reason != "" {
+				out.Reason += "；"
+			}
+			out.Reason += "ZFS 快照读取失败：" + zfsErr.Error()
+		}
+	case btrfsMissing && zfsMissing:
 		out.Reason = "未找到 btrfs 或 zfs 工具，无法列出快照"
+	default:
+		out.Reason = firstError(btrfsErr, zfsErr)
 	}
 	return out
 }
@@ -44,10 +58,11 @@ func listBtrfs() ([]Item, error) {
 	}
 	parts, err := disk.Partitions(false)
 	if err != nil {
-		return []Item{}, nil
+		return nil, err
 	}
 	seen := map[string]bool{}
 	out := make([]Item, 0)
+	var first error
 	for _, part := range parts {
 		if part.Fstype != "btrfs" || part.Mountpoint == "" || seen[part.Mountpoint] {
 			continue
@@ -57,11 +72,17 @@ func listBtrfs() ([]Item, error) {
 		raw, err := exec.CommandContext(ctx, "btrfs", "subvolume", "list", "-s", part.Mountpoint).Output()
 		cancel()
 		if err != nil {
+			if first == nil {
+				first = fmt.Errorf("%s: %w", part.Mountpoint, err)
+			}
 			continue
 		}
 		out = append(out, parseBtrfs(part.Mountpoint, string(raw))...)
 	}
-	return out, nil
+	if first != nil && len(out) == 0 {
+		return out, first
+	}
+	return out, first
 }
 
 func listZFS() ([]Item, error) {
@@ -72,7 +93,7 @@ func listZFS() ([]Item, error) {
 	defer cancel()
 	raw, err := exec.CommandContext(ctx, "zfs", "list", "-H", "-t", "snapshot", "-o", "name,creation").Output()
 	if err != nil {
-		return []Item{}, nil
+		return nil, err
 	}
 	return parseZFS(string(raw)), nil
 }
@@ -120,4 +141,17 @@ func parseZFS(raw string) []Item {
 		out = append(out, Item{Name: name, Kind: "zfs", Created: strings.TrimSpace(created)})
 	}
 	return out
+}
+
+func missingTool(err error, name string) bool {
+	return err != nil && strings.Contains(err.Error(), name) && (strings.Contains(err.Error(), "executable file not found") || strings.Contains(err.Error(), "not found"))
+}
+
+func firstError(errs ...error) string {
+	for _, err := range errs {
+		if err != nil {
+			return "无法列出快照：" + err.Error()
+		}
+	}
+	return "无法列出快照"
 }

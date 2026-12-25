@@ -10,11 +10,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mengzhihua/monitor/core/internal/accounts"
 	"github.com/mengzhihua/monitor/core/internal/advisor"
 	"github.com/mengzhihua/monitor/core/internal/containers"
+	"github.com/mengzhihua/monitor/core/internal/ddns"
 	"github.com/mengzhihua/monitor/core/internal/hostinfo"
 	"github.com/mengzhihua/monitor/core/internal/library"
 	"github.com/mengzhihua/monitor/core/internal/netinfo"
+	"github.com/mengzhihua/monitor/core/internal/resmon"
 	"github.com/mengzhihua/monitor/core/internal/scheduler"
 	"github.com/mengzhihua/monitor/core/internal/sharesvc"
 	"github.com/mengzhihua/monitor/core/internal/snaps"
@@ -38,10 +41,14 @@ func (s *Server) registerApplianceRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/v1/advisor", s.handleAdvisor)
 	m.HandleFunc("GET /api/v1/library", s.handleLibrary)
 	m.HandleFunc("GET /api/v1/library/content", s.handleLibraryContent)
+	m.HandleFunc("GET /api/v1/library/thumb", s.handleLibraryThumb)
 	m.HandleFunc("GET /api/v1/usb", s.handleUSB)
 	m.HandleFunc("GET /api/v1/info-center", s.handleInfoCenter)
 	m.HandleFunc("GET /api/v1/ups", s.handleUPS)
 	m.HandleFunc("GET /api/v1/snapshots", s.handleSnapshots)
+	m.HandleFunc("GET /api/v1/resource-monitor", s.handleResourceMonitor)
+	m.HandleFunc("GET /api/v1/accounts", s.handleAccounts)
+	m.HandleFunc("GET /api/v1/ddns", s.handleDDNS)
 }
 
 func (s *Server) allowAppliance(w http.ResponseWriter, r *http.Request) bool {
@@ -265,7 +272,7 @@ func (s *Server) handleInfoCenter(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{
 		"hostname": snap.Hostname, "os": snap.OS, "platform": snap.Platform, "kernel": snap.Kernel,
 		"arch": snap.Arch, "uptime": snap.Uptime, "boot_time": snap.BootTime, "timezone": snap.Timezone,
-		"now": snap.Now, "cpu_model": snap.CPUModel, "cpu_cores": snap.CPUCores, "memory_total": snap.MemoryTotal,
+		"now": snap.Now, "cpu_model": snap.CPUModel, "cpu_cores": snap.CPUCores, "logical_cpus": snap.LogicalCPUs, "memory_total": snap.MemoryTotal,
 		"ntp": snap.NTP, "version": s.opt.Version,
 	})
 }
@@ -282,6 +289,41 @@ func (s *Server) handleSnapshots(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, snaps.Inspect())
+}
+
+func (s *Server) handleLibraryThumb(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	raw, ctype, err := library.Thumb(s.fileRoot(), r.URL.Query().Get("path"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", ctype)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, _ = w.Write(raw)
+}
+
+func (s *Server) handleResourceMonitor(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	writeJSON(w, resmon.Inspect())
+}
+
+func (s *Server) handleAccounts(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	writeJSON(w, accounts.Inspect())
+}
+
+func (s *Server) handleDDNS(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	writeJSON(w, ddns.Inspect())
 }
 
 func (s *Server) schedulerFunctions() []string {
