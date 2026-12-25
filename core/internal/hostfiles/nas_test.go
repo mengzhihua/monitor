@@ -158,6 +158,24 @@ func TestZipAcceptsNestedRelativeNames(t *testing.T) {
 	}
 }
 
+func TestUsageDoesNotTakeTheFileLock(t *testing.T) {
+	dir := t.TempDir()
+	store := &Store{Dir: dir}
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	raw, err := store.Run("usage", map[string]string{"path": "."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var usage Usage
+	if err = json.Unmarshal(raw, &usage); err != nil || usage.Total == 0 || usage.Free > usage.Total {
+		t.Fatalf("usage while locked: %+v %v", usage, err)
+	}
+	if _, err = store.Run("list", map[string]string{"path": "."}); err == nil || !strings.Contains(err.Error(), "进行中") {
+		t.Fatalf("list should still wait for the file lock: %v", err)
+	}
+}
+
 func TestZipReturnsArchiveName(t *testing.T) {
 	dir := t.TempDir()
 	store := &Store{Dir: dir}
