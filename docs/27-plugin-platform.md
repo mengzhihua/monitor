@@ -178,6 +178,8 @@ SAML-only 配置不再创建额外的默认管理员密码。SAML 会话的身�
 - **下载中心。** 把 HTTP 或 HTTPS 地址下载到文件根目录，单文件上限 128 MiB。拒绝其他协议和越出根目录的路径。接口：`GET/POST /api/v1/downloads`，`DELETE /api/v1/downloads/{id}`。
 - **网络。** 列出本机网卡、地址、默认网关和 DNS。不改网络配置。接口：`GET /api/v1/network`。
 - **安全顾问。** 只读列出监听端口，并检查本机 SSH 与 ufw/firewalld 状态。接口：`GET /api/v1/advisor`。
+- **照片 / 影音。** 扫描文件根目录中的图片、音频和视频，最多 500 项。可在页面中预览或播放，单文件上限 128 MiB。接口：`GET /api/v1/library?kind=photo|media`，`GET /api/v1/library/content?path=`。
+- **USB 设备。** 列出可移动或 USB 磁盘及其挂载点。不弹出、不格式化。接口：`GET /api/v1/usb`。
 
 上述接口仅本机、已认证的个人管理员可用，并拒绝远端 `node` 参数。
 

@@ -171,6 +171,36 @@ func TestBackupSchedulerAndContainersAPI(t *testing.T) {
 	if code != http.StatusBadRequest {
 		t.Fatalf("file download: %d %s", code, body)
 	}
+	if err := os.WriteFile(filepath.Join(root, "shot.jpg"), []byte("jpeg"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, body = pluginRequest(t, ts.URL+"/api/v1/library?kind=photo", "alice-admin", "")
+	var library struct {
+		Items []struct {
+			Path string `json:"path"`
+		} `json:"items"`
+	}
+	if code != 200 || json.Unmarshal([]byte(body), &library) != nil || len(library.Items) != 1 || library.Items[0].Path != "shot.jpg" {
+		t.Fatalf("library: %d %s", code, body)
+	}
+	code, body = pluginRequest(t, ts.URL+"/api/v1/usb", "alice-admin", "")
+	if code != 200 {
+		t.Fatalf("usb: %d %s", code, body)
+	}
+	contentReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/v1/library/content?path=shot.jpg", nil)
+	contentReq.Header.Set("Authorization", "Bearer alice-admin")
+	contentResp, err := http.DefaultClient.Do(contentReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer contentResp.Body.Close()
+	payload, _ := io.ReadAll(contentResp.Body)
+	if contentResp.StatusCode != 200 || string(payload) != "jpeg" {
+		t.Fatalf("library content: %d %s", contentResp.StatusCode, payload)
+	}
+	if code, _ := pluginRequest(t, ts.URL+"/api/v1/library?kind=photo&node=remote", "alice-admin", ""); code != http.StatusBadRequest {
+		t.Fatalf("remote library: %d", code)
+	}
 }
 
 func pluginZip(t *testing.T) []byte {

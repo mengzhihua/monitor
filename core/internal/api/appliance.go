@@ -12,6 +12,7 @@ import (
 
 	"github.com/mengzhihua/monitor/core/internal/advisor"
 	"github.com/mengzhihua/monitor/core/internal/containers"
+	"github.com/mengzhihua/monitor/core/internal/library"
 	"github.com/mengzhihua/monitor/core/internal/netinfo"
 	"github.com/mengzhihua/monitor/core/internal/scheduler"
 	"github.com/mengzhihua/monitor/core/internal/sharesvc"
@@ -32,6 +33,9 @@ func (s *Server) registerApplianceRoutes(m *http.ServeMux) {
 	m.HandleFunc("DELETE /api/v1/downloads/{id}", s.handleDownloadCancel)
 	m.HandleFunc("GET /api/v1/network", s.handleNetwork)
 	m.HandleFunc("GET /api/v1/advisor", s.handleAdvisor)
+	m.HandleFunc("GET /api/v1/library", s.handleLibrary)
+	m.HandleFunc("GET /api/v1/library/content", s.handleLibraryContent)
+	m.HandleFunc("GET /api/v1/usb", s.handleUSB)
 }
 
 func (s *Server) allowAppliance(w http.ResponseWriter, r *http.Request) bool {
@@ -201,6 +205,50 @@ func (s *Server) handleAdvisor(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, advisor.Inspect())
+}
+
+func (s *Server) fileRoot() string {
+	if s.opt.FileRoot != "" {
+		return s.opt.FileRoot
+	}
+	if s.opt.Files != nil {
+		return s.opt.Files.Dir
+	}
+	return ""
+}
+
+func (s *Server) handleLibrary(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	items, err := library.Scan(s.fileRoot(), r.URL.Query().Get("kind"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, map[string]any{"items": items})
+}
+
+func (s *Server) handleLibraryContent(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	file, info, ctype, err := library.Open(s.fileRoot(), r.URL.Query().Get("path"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	defer file.Close()
+	w.Header().Set("Content-Type", ctype)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	http.ServeContent(w, r, info.Name(), info.ModTime(), file)
+}
+
+func (s *Server) handleUSB(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	writeJSON(w, map[string]any{"devices": storage.USB()})
 }
 
 func (s *Server) schedulerFunctions() []string {

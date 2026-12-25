@@ -1,4 +1,4 @@
-import { get, send } from '../transport'
+import { download, get, send } from '../transport'
 
 export interface BackupItem { id: string; name: string; path: string; created: number; size: number }
 export interface SchedulerJob {
@@ -17,6 +17,8 @@ export interface ShareService { name: string; port: number; listening: boolean }
 export interface DownloadJob { id: string; url: string; path: string; state: string; error?: string; size?: number; written: number }
 export interface NetworkSnapshot { interfaces: { name: string; mac?: string; flags?: string[]; addrs: string[]; mtu?: number }[]; gateway?: string; dns: string[] }
 export interface AdvisorSnapshot { listeners: { address: string; port: number }[]; checks: { name: string; status: string; detail?: string }[] }
+export interface LibraryItem { path: string; name: string; kind: string; size: number; modified: number }
+export interface UsbDevice { name: string; model?: string; size: number; mounts: string[] }
 export interface ShareSnapshot {
   file_root: string
   services: ShareService[]
@@ -43,4 +45,7 @@ export const applianceApi = {
   cancelDownload: (id: string, signal?: AbortSignal) => send<{ ok: boolean }>('DELETE', `/api/v1/downloads/${id}`, undefined, signal),
   network: (signal?: AbortSignal) => get<NetworkSnapshot>('/api/v1/network', signal),
   advisor: (signal?: AbortSignal) => get<AdvisorSnapshot>('/api/v1/advisor', signal),
+  library: (kind: 'photo' | 'media', signal?: AbortSignal) => get<{ items: LibraryItem[] }>('/api/v1/library?kind=' + kind, signal),
+  libraryContent: async (path: string, signal?: AbortSignal) => (await download('/api/v1/library/content?path=' + encodeURIComponent(path), signal)).blob(),
+  usb: (signal?: AbortSignal) => get<{ devices: UsbDevice[] }>('/api/v1/usb', signal),
 }
