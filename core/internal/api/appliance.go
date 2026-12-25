@@ -26,7 +26,9 @@ import (
 	"github.com/mengzhihua/monitor/core/internal/iscsi"
 	"github.com/mengzhihua/monitor/core/internal/ldapinv"
 	"github.com/mengzhihua/monitor/core/internal/library"
+	"github.com/mengzhihua/monitor/core/internal/mailinv"
 	"github.com/mengzhihua/monitor/core/internal/netinfo"
+	"github.com/mengzhihua/monitor/core/internal/ntpinv"
 	"github.com/mengzhihua/monitor/core/internal/proxyinv"
 	"github.com/mengzhihua/monitor/core/internal/quotainv"
 	"github.com/mengzhihua/monitor/core/internal/resmon"
@@ -36,6 +38,7 @@ import (
 	"github.com/mengzhihua/monitor/core/internal/snaps"
 	"github.com/mengzhihua/monitor/core/internal/snmpinv"
 	"github.com/mengzhihua/monitor/core/internal/storage"
+	"github.com/mengzhihua/monitor/core/internal/sysloginv"
 	"github.com/mengzhihua/monitor/core/internal/ups"
 	"github.com/mengzhihua/monitor/core/internal/vpninv"
 )
@@ -79,6 +82,9 @@ func (s *Server) registerApplianceRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/v1/printers", s.handlePrinters)
 	m.HandleFunc("GET /api/v1/dlna", s.handleDLNA)
 	m.HandleFunc("GET /api/v1/autoblock", s.handleAutoBlock)
+	m.HandleFunc("GET /api/v1/mail", s.handleMail)
+	m.HandleFunc("GET /api/v1/ntp-server", s.handleNTPServer)
+	m.HandleFunc("GET /api/v1/syslog", s.handleSyslog)
 }
 
 func (s *Server) allowAppliance(w http.ResponseWriter, r *http.Request) bool {
@@ -459,6 +465,27 @@ func (s *Server) handleAutoBlock(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, baninv.Inspect())
+}
+
+func (s *Server) handleMail(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	writeJSON(w, mailinv.Inspect())
+}
+
+func (s *Server) handleNTPServer(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	writeJSON(w, ntpinv.Inspect())
+}
+
+func (s *Server) handleSyslog(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	writeJSON(w, sysloginv.Inspect())
 }
 
 func (s *Server) schedulerFunctions() []string {
