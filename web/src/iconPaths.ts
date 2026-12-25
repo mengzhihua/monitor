@@ -20,6 +20,8 @@ export const iconPaths = {
   backups: 'M4 7h16v12H4z M8 7V5h8v2 M8 12h8',
   scheduler: 'M12 3a9 9 0 1 0 9 9 M12 7v5l3 2 M16 3h5v5',
   containers: 'M4 8h16v11H4z M8 8V5h8v3 M8 12h3 M13 12h3',
+  storage: 'M4 6h16v4H4z M4 14h16v4H4z M7 8h.01 M7 16h.01',
+  shares: 'M4 7h10v10H4z M10 7V5h10v10h-6',
   config: 'M4 7h10 M18 7h2 M4 17h2 M10 17h10 M14 4h4v6h-4z M6 14h4v6H6z',
   weights: 'M3 12h4l3-8 4 16 3-8h4',
   contexts: 'M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M14 14h6v6h-6z M7 10v4 M17 10v4 M10 7h4 M10 17h4',

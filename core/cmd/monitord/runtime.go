@@ -239,6 +239,8 @@ func runDaemonRuntime(parent context.Context, cfg *config.Config, cfgPath string
 	apiOpt := serverOptions(cfg, cfgPath, eng, pm, sc, auditLog, log)
 
 	apiOpt.Files = files
+	apiOpt.FileRoot = files.Dir
+	apiOpt.TLSCert = cfg.Web.TLSCert
 	var srv *api.Server
 	nodes, cluster, err := configureHub(cfg, db, &apiOpt, &srv, log)
 	if err != nil {

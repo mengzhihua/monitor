@@ -31,6 +31,8 @@ import (
 
 type Options struct {
 	Files         *hostfiles.Store
+	FileRoot      string
+	TLSCert       string
 	Shell         hostshell.Config
 	DataDir       string // service data directory for scheduler jobs; empty keeps jobs in memory
 	OperationsDir string // persistent operations, personal views and AI state; empty for ephemeral tests

@@ -12,6 +12,8 @@ import (
 
 	"github.com/mengzhihua/monitor/core/internal/containers"
 	"github.com/mengzhihua/monitor/core/internal/scheduler"
+	"github.com/mengzhihua/monitor/core/internal/sharesvc"
+	"github.com/mengzhihua/monitor/core/internal/storage"
 )
 
 func (s *Server) registerApplianceRoutes(m *http.ServeMux) {
@@ -21,6 +23,8 @@ func (s *Server) registerApplianceRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/v1/scheduler/jobs/{id}/run", s.handleSchedulerRun)
 	m.HandleFunc("GET /api/v1/containers", s.handleContainers)
 	m.HandleFunc("POST /api/v1/containers/{id}/{action}", s.handleContainerAction)
+	m.HandleFunc("GET /api/v1/storage", s.handleStorage)
+	m.HandleFunc("GET /api/v1/shares", s.handleShares)
 }
 
 func (s *Server) allowAppliance(w http.ResponseWriter, r *http.Request) bool {
@@ -117,6 +121,28 @@ func (s *Server) handleContainerAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleStorage(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	writeJSON(w, storage.Inspect(r.Context()))
+}
+
+func (s *Server) handleShares(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	root := s.opt.FileRoot
+	if root == "" && s.opt.Files != nil {
+		root = s.opt.Files.Dir
+	}
+	users := make([]sharesvc.User, 0, len(s.opt.Users))
+	for _, user := range s.opt.Users {
+		users = append(users, sharesvc.User{Name: user.Name, Role: string(user.Role)})
+	}
+	writeJSON(w, sharesvc.Inspect(root, s.opt.TLSCert, users))
 }
 
 func (s *Server) schedulerFunctions() []string {
