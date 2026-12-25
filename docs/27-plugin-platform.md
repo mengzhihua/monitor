@@ -189,6 +189,9 @@ SAML-only 配置不再创建额外的默认管理员密码。SAML 会话的身�
 - **反向代理。** 读取 nginx 与 Caddy 的站点名、监听端口和上游。不改写配置。接口：`GET /api/v1/reverse-proxy`。
 - **iSCSI。** 列出本机 LIO iSCSI 目标及其 LUN。不创建或删除目标。接口：`GET /api/v1/iscsi`。
 - **防火墙。** 列出 ufw、firewalld 或 iptables 规则。不添加或删除规则。接口：`GET /api/v1/firewall`。
+- **SNMP。** 检查本机 161 端口是否监听，并读取 `snmpd.conf` 中的位置和联系人。不返回团体名。接口：`GET /api/v1/snmp`。
+- **rsync。** 列出 `/etc/rsyncd.conf` 中的模块和路径。不改配置。接口：`GET /api/v1/rsync`。
+- **VPN。** 列出 WireGuard 与 OpenVPN 配置名称。不显示密钥，也不启停隧道。接口：`GET /api/v1/vpn`。
 
 上述接口仅本机、已认证的个人管理员可用，并拒绝远端 `node` 参数。
 

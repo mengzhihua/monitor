@@ -21,11 +21,14 @@ import (
 	"github.com/mengzhihua/monitor/core/internal/netinfo"
 	"github.com/mengzhihua/monitor/core/internal/proxyinv"
 	"github.com/mengzhihua/monitor/core/internal/resmon"
+	"github.com/mengzhihua/monitor/core/internal/rsyncd"
 	"github.com/mengzhihua/monitor/core/internal/scheduler"
 	"github.com/mengzhihua/monitor/core/internal/sharesvc"
 	"github.com/mengzhihua/monitor/core/internal/snaps"
+	"github.com/mengzhihua/monitor/core/internal/snmpinv"
 	"github.com/mengzhihua/monitor/core/internal/storage"
 	"github.com/mengzhihua/monitor/core/internal/ups"
+	"github.com/mengzhihua/monitor/core/internal/vpninv"
 )
 
 func (s *Server) registerApplianceRoutes(m *http.ServeMux) {
@@ -55,6 +58,9 @@ func (s *Server) registerApplianceRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/v1/reverse-proxy", s.handleReverseProxy)
 	m.HandleFunc("GET /api/v1/iscsi", s.handleISCSI)
 	m.HandleFunc("GET /api/v1/firewall", s.handleFirewall)
+	m.HandleFunc("GET /api/v1/snmp", s.handleSNMP)
+	m.HandleFunc("GET /api/v1/rsync", s.handleRsync)
+	m.HandleFunc("GET /api/v1/vpn", s.handleVPN)
 }
 
 func (s *Server) allowAppliance(w http.ResponseWriter, r *http.Request) bool {
@@ -351,6 +357,27 @@ func (s *Server) handleFirewall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, firewall.Inspect())
+}
+
+func (s *Server) handleSNMP(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	writeJSON(w, snmpinv.Inspect())
+}
+
+func (s *Server) handleRsync(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	writeJSON(w, rsyncd.Inspect())
+}
+
+func (s *Server) handleVPN(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	writeJSON(w, vpninv.Inspect())
 }
 
 func (s *Server) schedulerFunctions() []string {

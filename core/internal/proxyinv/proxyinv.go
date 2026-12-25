@@ -101,17 +101,31 @@ func parseNginx(source, raw string) []Site {
 func parseCaddy(source, raw string) []Site {
 	out := make([]Site, 0)
 	var current *Site
+	depth := 0
 	for _, line := range strings.Split(raw, "\n") {
 		line = strings.TrimSpace(strings.Split(line, "#")[0])
 		if line == "" {
 			continue
 		}
-		if strings.HasSuffix(line, "{") {
-			if current != nil {
-				out = append(out, *current)
+		if line == "}" {
+			if depth > 0 {
+				depth--
 			}
-			name := strings.TrimSpace(strings.TrimSuffix(line, "{"))
-			current = &Site{Name: name, Listen: []string{}, Upstream: []string{}, Source: source}
+			if depth == 0 && current != nil {
+				out = append(out, *current)
+				current = nil
+			}
+			continue
+		}
+		if strings.HasSuffix(line, "{") {
+			if depth == 0 {
+				if current != nil {
+					out = append(out, *current)
+				}
+				name := strings.TrimSpace(strings.TrimSuffix(line, "{"))
+				current = &Site{Name: name, Listen: []string{}, Upstream: []string{}, Source: source}
+			}
+			depth++
 			continue
 		}
 		if current == nil {

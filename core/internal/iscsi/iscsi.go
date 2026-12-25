@@ -36,17 +36,34 @@ func listLIO() []Target {
 		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), "iqn.") {
 			continue
 		}
-		item := Target{IQN: entry.Name(), LUNs: []string{}}
-		lunRoot := filepath.Join(root, entry.Name(), "tpgt_1", "lun")
-		luns, err := os.ReadDir(lunRoot)
-		if err == nil {
-			for _, lun := range luns {
-				if lun.IsDir() {
-					item.LUNs = append(item.LUNs, lun.Name())
-				}
-			}
-		}
+		item := Target{IQN: entry.Name(), LUNs: listLUNs(filepath.Join(root, entry.Name()))}
 		out = append(out, item)
+	}
+	return out
+}
+
+func listLUNs(targetDir string) []string {
+	out := make([]string, 0)
+	groups, err := os.ReadDir(targetDir)
+	if err != nil {
+		return out
+	}
+	seen := map[string]bool{}
+	for _, group := range groups {
+		if !group.IsDir() || !strings.HasPrefix(group.Name(), "tpgt_") {
+			continue
+		}
+		luns, err := os.ReadDir(filepath.Join(targetDir, group.Name(), "lun"))
+		if err != nil {
+			continue
+		}
+		for _, lun := range luns {
+			if !lun.IsDir() || seen[lun.Name()] {
+				continue
+			}
+			seen[lun.Name()] = true
+			out = append(out, lun.Name())
+		}
 	}
 	return out
 }
