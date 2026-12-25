@@ -14,9 +14,12 @@ import (
 	"github.com/mengzhihua/monitor/core/internal/advisor"
 	"github.com/mengzhihua/monitor/core/internal/afpinv"
 	"github.com/mengzhihua/monitor/core/internal/avahi"
+	"github.com/mengzhihua/monitor/core/internal/baninv"
 	"github.com/mengzhihua/monitor/core/internal/containers"
+	"github.com/mengzhihua/monitor/core/internal/cupsinv"
 	"github.com/mengzhihua/monitor/core/internal/ddns"
 	"github.com/mengzhihua/monitor/core/internal/dhcpinv"
+	"github.com/mengzhihua/monitor/core/internal/dlnainv"
 	"github.com/mengzhihua/monitor/core/internal/dnsd"
 	"github.com/mengzhihua/monitor/core/internal/firewall"
 	"github.com/mengzhihua/monitor/core/internal/hostinfo"
@@ -73,6 +76,9 @@ func (s *Server) registerApplianceRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/v1/ldap", s.handleLDAPInventory)
 	m.HandleFunc("GET /api/v1/quotas", s.handleQuotas)
 	m.HandleFunc("GET /api/v1/afp", s.handleAFP)
+	m.HandleFunc("GET /api/v1/printers", s.handlePrinters)
+	m.HandleFunc("GET /api/v1/dlna", s.handleDLNA)
+	m.HandleFunc("GET /api/v1/autoblock", s.handleAutoBlock)
 }
 
 func (s *Server) allowAppliance(w http.ResponseWriter, r *http.Request) bool {
@@ -432,6 +438,27 @@ func (s *Server) handleAFP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, afpinv.Inspect())
+}
+
+func (s *Server) handlePrinters(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	writeJSON(w, cupsinv.Inspect())
+}
+
+func (s *Server) handleDLNA(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	writeJSON(w, dlnainv.Inspect())
+}
+
+func (s *Server) handleAutoBlock(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	writeJSON(w, baninv.Inspect())
 }
 
 func (s *Server) schedulerFunctions() []string {

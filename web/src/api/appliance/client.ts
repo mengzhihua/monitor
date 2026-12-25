@@ -75,6 +75,9 @@ export interface BonjourSnapshot { enabled: boolean; services: { name: string; f
 export interface LdapSnapshot { listening_ldap: boolean; listening_ldaps: boolean; suffixes: string[]; reason?: string }
 export interface QuotaSnapshot { available: boolean; entries: { user: string; used?: string; soft?: string; hard?: string; mount?: string }[]; reason?: string }
 export interface AfpSnapshot { listening: boolean; shares: { name: string; path?: string }[]; reason?: string }
+export interface PrinterSnapshot { listening: boolean; printers: { name: string; uri?: string; info?: string; default?: boolean }[]; reason?: string }
+export interface DlnaSnapshot { listening: boolean; name?: string; port: number; media_dirs: string[]; reason?: string }
+export interface AutoBlockSnapshot { available: boolean; jails: { name: string; enabled: boolean; source?: string }[]; reason?: string }
 export interface ShareSnapshot {
   file_root: string
   services: ShareService[]
@@ -123,4 +126,7 @@ export const applianceApi = {
   ldap: (signal?: AbortSignal) => get<LdapSnapshot>('/api/v1/ldap', signal),
   quotas: (signal?: AbortSignal) => get<QuotaSnapshot>('/api/v1/quotas', signal),
   afp: (signal?: AbortSignal) => get<AfpSnapshot>('/api/v1/afp', signal),
+  printers: (signal?: AbortSignal) => get<PrinterSnapshot>('/api/v1/printers', signal),
+  dlna: (signal?: AbortSignal) => get<DlnaSnapshot>('/api/v1/dlna', signal),
+  autoblock: (signal?: AbortSignal) => get<AutoBlockSnapshot>('/api/v1/autoblock', signal),
 }
