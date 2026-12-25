@@ -20,7 +20,8 @@ onMounted(() => { void refresh() })
     <button @click="refresh">刷新</button>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <p v-if="snap && !snap.available" class="empty">{{ snap.reason }}</p>
-    <p v-else-if="snap && !snap.items.length" class="empty">当前没有可显示的快照。</p>
+    <p v-else-if="snap?.reason" class="empty">{{ snap.reason }}</p>
+    <p v-if="snap?.available && !snap.items.length" class="empty">当前没有可显示的快照。</p>
     <ul v-else-if="snap">
       <li v-for="item in snap.items" :key="item.kind + item.name">
         <b>{{ item.name }}</b>

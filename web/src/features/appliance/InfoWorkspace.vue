@@ -38,7 +38,7 @@ onMounted(() => { void refresh() })
       <li><b>系统</b><span>{{ snap.platform || snap.os }} · {{ snap.arch }} · {{ snap.kernel || '未知内核' }}</span></li>
       <li><b>版本</b><span>{{ snap.version || '未知' }}</span></li>
       <li><b>运行时间</b><span>{{ uptime(snap.uptime) }}</span></li>
-      <li><b>处理器</b><span>{{ snap.cpu_model || '未知型号' }} · {{ snap.cpu_cores }} 核</span></li>
+      <li><b>处理器</b><span>{{ snap.cpu_model || '未知型号' }} · {{ snap.cpu_cores }} 核 / {{ snap.logical_cpus || snap.cpu_cores }} 线程</span></li>
       <li><b>内存</b><span>{{ bytes(snap.memory_total) }}</span></li>
       <li><b>时间</b><span>{{ snap.timezone }} · NTP {{ snap.ntp.synchronized ? '已同步' : snap.ntp.enabled ? '已启用' : '未启用' }}</span></li>
     </ul>

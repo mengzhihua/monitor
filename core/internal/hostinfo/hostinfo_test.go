@@ -4,7 +4,7 @@ import "testing"
 
 func TestInspectHasHostnameAndClock(t *testing.T) {
 	snap := Inspect()
-	if snap.Hostname == "" || snap.Now == 0 || snap.CPUCores < 1 {
+	if snap.Hostname == "" || snap.Now == 0 || snap.CPUCores < 1 || snap.LogicalCPUs < snap.CPUCores {
 		t.Fatalf("incomplete info: %+v", snap)
 	}
 }

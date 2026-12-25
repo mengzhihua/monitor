@@ -220,6 +220,18 @@ func TestBackupSchedulerAndContainersAPI(t *testing.T) {
 	if code, _ := pluginRequest(t, ts.URL+"/api/v1/info-center?node=remote", "alice-admin", ""); code != http.StatusBadRequest {
 		t.Fatalf("remote info center: %d", code)
 	}
+	code, body = pluginRequest(t, ts.URL+"/api/v1/resource-monitor", "alice-admin", "")
+	if code != 200 {
+		t.Fatalf("resource monitor: %d %s", code, body)
+	}
+	code, body = pluginRequest(t, ts.URL+"/api/v1/accounts", "alice-admin", "")
+	if code != 200 {
+		t.Fatalf("accounts: %d %s", code, body)
+	}
+	code, body = pluginRequest(t, ts.URL+"/api/v1/ddns", "alice-admin", "")
+	if code != 200 {
+		t.Fatalf("ddns: %d %s", code, body)
+	}
 }
 
 func pluginZip(t *testing.T) []byte {

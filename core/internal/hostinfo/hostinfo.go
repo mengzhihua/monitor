@@ -33,6 +33,7 @@ type Snapshot struct {
 	Now         int64  `json:"now"`
 	CPUModel    string `json:"cpu_model,omitempty"`
 	CPUCores    int    `json:"cpu_cores"`
+	LogicalCPUs int    `json:"logical_cpus"`
 	MemoryTotal uint64 `json:"memory_total"`
 	NTP         NTP    `json:"ntp"`
 }
@@ -40,10 +41,11 @@ type Snapshot struct {
 func Inspect() Snapshot {
 	now := time.Now()
 	out := Snapshot{
-		Arch:     runtime.GOARCH,
-		Timezone: now.Location().String(),
-		Now:      now.Unix(),
-		CPUCores: runtime.NumCPU(),
+		Arch:        runtime.GOARCH,
+		Timezone:    now.Location().String(),
+		Now:         now.Unix(),
+		CPUCores:    runtime.NumCPU(),
+		LogicalCPUs: runtime.NumCPU(),
 	}
 	if info, err := host.Info(); err == nil && info != nil {
 		out.Hostname = info.Hostname
@@ -58,9 +60,12 @@ func Inspect() Snapshot {
 	}
 	if cpus, err := cpu.Info(); err == nil && len(cpus) > 0 {
 		out.CPUModel = cpus[0].ModelName
-		if cpus[0].Cores > 0 {
-			out.CPUCores = int(cpus[0].Cores)
-		}
+	}
+	if n, err := cpu.Counts(false); err == nil && n > 0 {
+		out.CPUCores = n
+	}
+	if n, err := cpu.Counts(true); err == nil && n > 0 {
+		out.LogicalCPUs = n
 	}
 	if vm, err := mem.VirtualMemory(); err == nil && vm != nil {
 		out.MemoryTotal = vm.Total
