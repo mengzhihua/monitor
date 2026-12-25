@@ -22,6 +22,7 @@ import (
 	"github.com/mengzhihua/monitor/core/internal/dlnainv"
 	"github.com/mengzhihua/monitor/core/internal/dnsd"
 	"github.com/mengzhihua/monitor/core/internal/firewall"
+	"github.com/mengzhihua/monitor/core/internal/ftpinv"
 	"github.com/mengzhihua/monitor/core/internal/hostinfo"
 	"github.com/mengzhihua/monitor/core/internal/iscsi"
 	"github.com/mengzhihua/monitor/core/internal/ldapinv"
@@ -31,6 +32,7 @@ import (
 	"github.com/mengzhihua/monitor/core/internal/ntpinv"
 	"github.com/mengzhihua/monitor/core/internal/proxyinv"
 	"github.com/mengzhihua/monitor/core/internal/quotainv"
+	"github.com/mengzhihua/monitor/core/internal/radiusinv"
 	"github.com/mengzhihua/monitor/core/internal/resmon"
 	"github.com/mengzhihua/monitor/core/internal/rsyncd"
 	"github.com/mengzhihua/monitor/core/internal/scheduler"
@@ -39,6 +41,7 @@ import (
 	"github.com/mengzhihua/monitor/core/internal/snmpinv"
 	"github.com/mengzhihua/monitor/core/internal/storage"
 	"github.com/mengzhihua/monitor/core/internal/sysloginv"
+	"github.com/mengzhihua/monitor/core/internal/tftpinv"
 	"github.com/mengzhihua/monitor/core/internal/ups"
 	"github.com/mengzhihua/monitor/core/internal/vpninv"
 )
@@ -85,6 +88,9 @@ func (s *Server) registerApplianceRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/v1/mail", s.handleMail)
 	m.HandleFunc("GET /api/v1/ntp-server", s.handleNTPServer)
 	m.HandleFunc("GET /api/v1/syslog", s.handleSyslog)
+	m.HandleFunc("GET /api/v1/ftp", s.handleFTP)
+	m.HandleFunc("GET /api/v1/radius", s.handleRADIUS)
+	m.HandleFunc("GET /api/v1/tftp", s.handleTFTP)
 }
 
 func (s *Server) allowAppliance(w http.ResponseWriter, r *http.Request) bool {
@@ -486,6 +492,27 @@ func (s *Server) handleSyslog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, sysloginv.Inspect())
+}
+
+func (s *Server) handleFTP(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	writeJSON(w, ftpinv.Inspect())
+}
+
+func (s *Server) handleRADIUS(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	writeJSON(w, radiusinv.Inspect())
+}
+
+func (s *Server) handleTFTP(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	writeJSON(w, tftpinv.Inspect())
 }
 
 func (s *Server) schedulerFunctions() []string {
