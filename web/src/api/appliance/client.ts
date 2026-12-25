@@ -65,6 +65,13 @@ export interface FirewallSnapshot {
 export interface SnmpSnapshot { listening: boolean; location?: string; contact?: string; reason?: string }
 export interface RsyncSnapshot { modules: { name: string; path?: string }[]; reason?: string }
 export interface VpnSnapshot { tunnels: { name: string; kind: string; source?: string }[]; reason?: string }
+export interface DhcpSnapshot {
+  ranges: { source: string; subnet?: string; start?: string; end?: string }[]
+  leases: { address: string; hostname?: string; mac?: string }[]
+  reason?: string
+}
+export interface DnsServerSnapshot { listening: boolean; engine?: string; zones: string[]; reason?: string }
+export interface BonjourSnapshot { enabled: boolean; services: { name: string; file: string }[]; reason?: string }
 export interface ShareSnapshot {
   file_root: string
   services: ShareService[]
@@ -107,4 +114,7 @@ export const applianceApi = {
   snmp: (signal?: AbortSignal) => get<SnmpSnapshot>('/api/v1/snmp', signal),
   rsync: (signal?: AbortSignal) => get<RsyncSnapshot>('/api/v1/rsync', signal),
   vpn: (signal?: AbortSignal) => get<VpnSnapshot>('/api/v1/vpn', signal),
+  dhcp: (signal?: AbortSignal) => get<DhcpSnapshot>('/api/v1/dhcp', signal),
+  dnsServer: (signal?: AbortSignal) => get<DnsServerSnapshot>('/api/v1/dns-server', signal),
+  bonjour: (signal?: AbortSignal) => get<BonjourSnapshot>('/api/v1/bonjour', signal),
 }

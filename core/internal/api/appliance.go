@@ -12,8 +12,11 @@ import (
 
 	"github.com/mengzhihua/monitor/core/internal/accounts"
 	"github.com/mengzhihua/monitor/core/internal/advisor"
+	"github.com/mengzhihua/monitor/core/internal/avahi"
 	"github.com/mengzhihua/monitor/core/internal/containers"
 	"github.com/mengzhihua/monitor/core/internal/ddns"
+	"github.com/mengzhihua/monitor/core/internal/dhcpinv"
+	"github.com/mengzhihua/monitor/core/internal/dnsd"
 	"github.com/mengzhihua/monitor/core/internal/firewall"
 	"github.com/mengzhihua/monitor/core/internal/hostinfo"
 	"github.com/mengzhihua/monitor/core/internal/iscsi"
@@ -61,6 +64,9 @@ func (s *Server) registerApplianceRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/v1/snmp", s.handleSNMP)
 	m.HandleFunc("GET /api/v1/rsync", s.handleRsync)
 	m.HandleFunc("GET /api/v1/vpn", s.handleVPN)
+	m.HandleFunc("GET /api/v1/dhcp", s.handleDHCP)
+	m.HandleFunc("GET /api/v1/dns-server", s.handleDNSServer)
+	m.HandleFunc("GET /api/v1/bonjour", s.handleBonjour)
 }
 
 func (s *Server) allowAppliance(w http.ResponseWriter, r *http.Request) bool {
@@ -378,6 +384,27 @@ func (s *Server) handleVPN(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, vpninv.Inspect())
+}
+
+func (s *Server) handleDHCP(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	writeJSON(w, dhcpinv.Inspect())
+}
+
+func (s *Server) handleDNSServer(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	writeJSON(w, dnsd.Inspect())
+}
+
+func (s *Server) handleBonjour(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	writeJSON(w, avahi.Inspect())
 }
 
 func (s *Server) schedulerFunctions() []string {
