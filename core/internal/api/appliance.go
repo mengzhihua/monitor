@@ -14,9 +14,12 @@ import (
 	"github.com/mengzhihua/monitor/core/internal/advisor"
 	"github.com/mengzhihua/monitor/core/internal/containers"
 	"github.com/mengzhihua/monitor/core/internal/ddns"
+	"github.com/mengzhihua/monitor/core/internal/firewall"
 	"github.com/mengzhihua/monitor/core/internal/hostinfo"
+	"github.com/mengzhihua/monitor/core/internal/iscsi"
 	"github.com/mengzhihua/monitor/core/internal/library"
 	"github.com/mengzhihua/monitor/core/internal/netinfo"
+	"github.com/mengzhihua/monitor/core/internal/proxyinv"
 	"github.com/mengzhihua/monitor/core/internal/resmon"
 	"github.com/mengzhihua/monitor/core/internal/scheduler"
 	"github.com/mengzhihua/monitor/core/internal/sharesvc"
@@ -49,6 +52,9 @@ func (s *Server) registerApplianceRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/v1/resource-monitor", s.handleResourceMonitor)
 	m.HandleFunc("GET /api/v1/accounts", s.handleAccounts)
 	m.HandleFunc("GET /api/v1/ddns", s.handleDDNS)
+	m.HandleFunc("GET /api/v1/reverse-proxy", s.handleReverseProxy)
+	m.HandleFunc("GET /api/v1/iscsi", s.handleISCSI)
+	m.HandleFunc("GET /api/v1/firewall", s.handleFirewall)
 }
 
 func (s *Server) allowAppliance(w http.ResponseWriter, r *http.Request) bool {
@@ -324,6 +330,27 @@ func (s *Server) handleDDNS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, ddns.Inspect())
+}
+
+func (s *Server) handleReverseProxy(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	writeJSON(w, proxyinv.Inspect())
+}
+
+func (s *Server) handleISCSI(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	writeJSON(w, iscsi.Inspect())
+}
+
+func (s *Server) handleFirewall(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	writeJSON(w, firewall.Inspect())
 }
 
 func (s *Server) schedulerFunctions() []string {

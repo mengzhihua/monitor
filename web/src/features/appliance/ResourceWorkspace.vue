@@ -31,6 +31,20 @@ onMounted(() => { void refresh() })
       <li><b>CPU</b><span>{{ snap.cpu_percent.toFixed(1) }}%</span></li>
       <li><b>内存</b><span>{{ bytes(snap.memory_used) }} / {{ bytes(snap.memory_total) }} · {{ snap.memory_percent.toFixed(1) }}%</span></li>
     </ul>
+    <h3 v-if="snap?.disks.length">磁盘</h3>
+    <ul v-if="snap?.disks.length">
+      <li v-for="item in snap.disks" :key="item.name">
+        <b>{{ item.name }}</b>
+        <span>读取 {{ bytes(item.read) }} · 写入 {{ bytes(item.write) }}</span>
+      </li>
+    </ul>
+    <h3 v-if="snap?.networks.length">网络</h3>
+    <ul v-if="snap?.networks.length">
+      <li v-for="item in snap.networks" :key="item.name">
+        <b>{{ item.name }}</b>
+        <span>接收 {{ bytes(item.recv) }} · 发送 {{ bytes(item.sent) }}</span>
+      </li>
+    </ul>
     <h3 v-if="snap">进程</h3>
     <ul v-if="snap">
       <li v-for="item in snap.processes" :key="item.pid">

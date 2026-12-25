@@ -186,6 +186,9 @@ SAML-only 配置不再创建额外的默认管理员密码。SAML 会话的身�
 - **资源监视器。** 显示 CPU、内存、磁盘与网络累计流量，以及占用最高的进程。不结束进程。接口：`GET /api/v1/resource-monitor`。
 - **用户与群组。** 列出本机 `/etc/passwd` 与 `/etc/group`。不创建或修改账号。接口：`GET /api/v1/accounts`。
 - **DDNS。** 读取 ddclient 或 inadyn 配置中的服务商和主机名。不返回密码，也不改配置。接口：`GET /api/v1/ddns`。
+- **反向代理。** 读取 nginx 与 Caddy 的站点名、监听端口和上游。不改写配置。接口：`GET /api/v1/reverse-proxy`。
+- **iSCSI。** 列出本机 LIO iSCSI 目标及其 LUN。不创建或删除目标。接口：`GET /api/v1/iscsi`。
+- **防火墙。** 列出 ufw、firewalld 或 iptables 规则。不添加或删除规则。接口：`GET /api/v1/firewall`。
 
 上述接口仅本机、已认证的个人管理员可用，并拒绝远端 `node` 参数。
 

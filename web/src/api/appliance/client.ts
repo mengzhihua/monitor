@@ -49,6 +49,19 @@ export interface DdnsSnapshot {
   clients: { name: string; path: string; provider?: string; hosts: string[] }[]
   reason?: string
 }
+export interface ProxySnapshot {
+  sites: { name: string; listen: string[]; upstream: string[]; source: string }[]
+  reason?: string
+}
+export interface IscsiSnapshot {
+  targets: { iqn: string; luns: string[] }[]
+  reason?: string
+}
+export interface FirewallSnapshot {
+  engine?: string
+  rules: { source: string; text: string }[]
+  reason?: string
+}
 export interface ShareSnapshot {
   file_root: string
   services: ShareService[]
@@ -85,4 +98,7 @@ export const applianceApi = {
   resources: (signal?: AbortSignal) => get<ResourceSnapshot>('/api/v1/resource-monitor', signal),
   accounts: (signal?: AbortSignal) => get<AccountSnapshot>('/api/v1/accounts', signal),
   ddns: (signal?: AbortSignal) => get<DdnsSnapshot>('/api/v1/ddns', signal),
+  reverseProxy: (signal?: AbortSignal) => get<ProxySnapshot>('/api/v1/reverse-proxy', signal),
+  iscsi: (signal?: AbortSignal) => get<IscsiSnapshot>('/api/v1/iscsi', signal),
+  firewall: (signal?: AbortSignal) => get<FirewallSnapshot>('/api/v1/firewall', signal),
 }
