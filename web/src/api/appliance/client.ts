@@ -72,6 +72,9 @@ export interface DhcpSnapshot {
 }
 export interface DnsServerSnapshot { listening: boolean; engine?: string; zones: string[]; reason?: string }
 export interface BonjourSnapshot { enabled: boolean; services: { name: string; file: string }[]; reason?: string }
+export interface LdapSnapshot { listening_ldap: boolean; listening_ldaps: boolean; suffixes: string[]; reason?: string }
+export interface QuotaSnapshot { available: boolean; entries: { user: string; used?: string; soft?: string; hard?: string; mount?: string }[]; reason?: string }
+export interface AfpSnapshot { listening: boolean; shares: { name: string; path?: string }[]; reason?: string }
 export interface ShareSnapshot {
   file_root: string
   services: ShareService[]
@@ -117,4 +120,7 @@ export const applianceApi = {
   dhcp: (signal?: AbortSignal) => get<DhcpSnapshot>('/api/v1/dhcp', signal),
   dnsServer: (signal?: AbortSignal) => get<DnsServerSnapshot>('/api/v1/dns-server', signal),
   bonjour: (signal?: AbortSignal) => get<BonjourSnapshot>('/api/v1/bonjour', signal),
+  ldap: (signal?: AbortSignal) => get<LdapSnapshot>('/api/v1/ldap', signal),
+  quotas: (signal?: AbortSignal) => get<QuotaSnapshot>('/api/v1/quotas', signal),
+  afp: (signal?: AbortSignal) => get<AfpSnapshot>('/api/v1/afp', signal),
 }

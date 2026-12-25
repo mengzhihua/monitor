@@ -195,6 +195,9 @@ SAML-only 配置不再创建额外的默认管理员密码。SAML 会话的身�
 - **DHCP。** 读取 dhcpd 与 dnsmasq 的地址池和租约。不改配置。接口：`GET /api/v1/dhcp`。
 - **DNS 服务。** 检查本机 53 端口是否监听，并列出 BIND 区域。这与网络页的客户端 DNS 不同。接口：`GET /api/v1/dns-server`。
 - **Bonjour。** 列出 Avahi 服务文件。不启停守护进程。接口：`GET /api/v1/bonjour`。
+- **LDAP。** 检查本机 389/636 端口是否监听，并读取目录后缀。不返回绑定密码。接口：`GET /api/v1/ldap`。
+- **配额。** 若系统有 `repquota`，列出用户磁盘配额。不修改限额。接口：`GET /api/v1/quotas`。
+- **AFP。** 检查本机 548 端口是否监听，并读取 AFP 共享。不改配置。接口：`GET /api/v1/afp`。
 
 上述接口仅本机、已认证的个人管理员可用，并拒绝远端 `node` 参数。
 
