@@ -18,7 +18,7 @@ const internalPrefix = "github.com/mengzhihua/monitor/core/internal/"
 // libraries, but must not reach into another Monitor domain. New cross-domain
 // dependencies require an explicit review here instead of growing invisibly.
 var dependencies = map[string]string{
-	"api":     "accounts advisor afpinv aianalysis audit avahi baninv collect config containers cupsinv ddns dhcpinv dlnainv dnsd downloads firewall ftpinv health hostfiles hostinfo hostshell hub ingest iscsi ldapinv library mailinv netinfo ntpinv operations plugins proxyinv quotainv radiusinv registry resmon rsyncd scheduler sharesvc sla snaps snmpinv storage stream sysloginv tftpinv tsdb ups vpninv",
+	"api":     "accounts advisor afpinv aianalysis audit avahi baninv collect config containers cupsinv ddns dhcpinv dlnainv dnsd downloads firewall ftpinv health hostfiles hostinfo hostshell hub ingest iscsi ldapinv library mailinv netinfo ntpinv operations plugins proxyinv quotainv radiusinv registry resmon rsyncd scheduler sharesvc sla snaps snmpinv sshinv storage stream sysloginv telnetinv tftpinv tsdb ups vpninv webdavinv",
 	"collect": "ingest kafka preprocess registry tsdb",
 	"config":  "collect export health hostshell plugins sla",
 	"export":  "kafka registry",

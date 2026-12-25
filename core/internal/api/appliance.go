@@ -39,11 +39,14 @@ import (
 	"github.com/mengzhihua/monitor/core/internal/sharesvc"
 	"github.com/mengzhihua/monitor/core/internal/snaps"
 	"github.com/mengzhihua/monitor/core/internal/snmpinv"
+	"github.com/mengzhihua/monitor/core/internal/sshinv"
 	"github.com/mengzhihua/monitor/core/internal/storage"
 	"github.com/mengzhihua/monitor/core/internal/sysloginv"
+	"github.com/mengzhihua/monitor/core/internal/telnetinv"
 	"github.com/mengzhihua/monitor/core/internal/tftpinv"
 	"github.com/mengzhihua/monitor/core/internal/ups"
 	"github.com/mengzhihua/monitor/core/internal/vpninv"
+	"github.com/mengzhihua/monitor/core/internal/webdavinv"
 )
 
 func (s *Server) registerApplianceRoutes(m *http.ServeMux) {
@@ -91,6 +94,9 @@ func (s *Server) registerApplianceRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/v1/ftp", s.handleFTP)
 	m.HandleFunc("GET /api/v1/radius", s.handleRADIUS)
 	m.HandleFunc("GET /api/v1/tftp", s.handleTFTP)
+	m.HandleFunc("GET /api/v1/webdav", s.handleWebDAV)
+	m.HandleFunc("GET /api/v1/ssh", s.handleSSH)
+	m.HandleFunc("GET /api/v1/telnet", s.handleTelnet)
 }
 
 func (s *Server) allowAppliance(w http.ResponseWriter, r *http.Request) bool {
@@ -513,6 +519,27 @@ func (s *Server) handleTFTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, tftpinv.Inspect())
+}
+
+func (s *Server) handleWebDAV(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	writeJSON(w, webdavinv.Inspect())
+}
+
+func (s *Server) handleSSH(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	writeJSON(w, sshinv.Inspect())
+}
+
+func (s *Server) handleTelnet(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	writeJSON(w, telnetinv.Inspect())
 }
 
 func (s *Server) schedulerFunctions() []string {

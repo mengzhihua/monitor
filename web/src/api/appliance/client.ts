@@ -84,6 +84,9 @@ export interface SyslogSnapshot { listening_udp: boolean; listening_tcp: boolean
 export interface FtpSnapshot { listening: boolean; engine?: string; port: number; anonymous: boolean; tls: boolean; root?: string; reason?: string }
 export interface RadiusSnapshot { listening_auth: boolean; listening_acct: boolean; listen_available: boolean; clients: { name: string; address?: string }[]; reason?: string }
 export interface TftpSnapshot { listening: boolean; listen_available: boolean; root?: string; reason?: string }
+export interface WebdavSnapshot { listening_http: boolean; listening_https: boolean; http_port: number; https_port: number; engine?: string; roots: string[]; reason?: string }
+export interface SshSnapshot { listening: boolean; port: number; password_auth: boolean; pubkey_auth: boolean; permit_root_login?: string; sftp: boolean; reason?: string }
+export interface TelnetSnapshot { listening: boolean; port: number; engine?: string; enabled: boolean; reason?: string }
 export interface ShareSnapshot {
   file_root: string
   services: ShareService[]
@@ -141,4 +144,7 @@ export const applianceApi = {
   ftp: (signal?: AbortSignal) => get<FtpSnapshot>('/api/v1/ftp', signal),
   radius: (signal?: AbortSignal) => get<RadiusSnapshot>('/api/v1/radius', signal),
   tftp: (signal?: AbortSignal) => get<TftpSnapshot>('/api/v1/tftp', signal),
+  webdav: (signal?: AbortSignal) => get<WebdavSnapshot>('/api/v1/webdav', signal),
+  ssh: (signal?: AbortSignal) => get<SshSnapshot>('/api/v1/ssh', signal),
+  telnet: (signal?: AbortSignal) => get<TelnetSnapshot>('/api/v1/telnet', signal),
 }
