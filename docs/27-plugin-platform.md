@@ -192,6 +192,9 @@ SAML-only 配置不再创建额外的默认管理员密码。SAML 会话的身�
 - **SNMP。** 检查本机 161 端口是否监听，并读取 `snmpd.conf` 中的位置和联系人。不返回团体名。接口：`GET /api/v1/snmp`。
 - **rsync。** 列出 `/etc/rsyncd.conf` 中的模块和路径。不改配置。接口：`GET /api/v1/rsync`。
 - **VPN。** 列出 WireGuard 与 OpenVPN 配置名称。不显示密钥，也不启停隧道。接口：`GET /api/v1/vpn`。
+- **DHCP。** 读取 dhcpd 与 dnsmasq 的地址池和租约。不改配置。接口：`GET /api/v1/dhcp`。
+- **DNS 服务。** 检查本机 53 端口是否监听，并列出 BIND 区域。这与网络页的客户端 DNS 不同。接口：`GET /api/v1/dns-server`。
+- **Bonjour。** 列出 Avahi 服务文件。不启停守护进程。接口：`GET /api/v1/bonjour`。
 
 上述接口仅本机、已认证的个人管理员可用，并拒绝远端 `node` 参数。
 

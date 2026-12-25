@@ -256,6 +256,18 @@ func TestBackupSchedulerAndContainersAPI(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("vpn: %d %s", code, body)
 	}
+	code, body = pluginRequest(t, ts.URL+"/api/v1/dhcp", "alice-admin", "")
+	if code != 200 {
+		t.Fatalf("dhcp: %d %s", code, body)
+	}
+	code, body = pluginRequest(t, ts.URL+"/api/v1/dns-server", "alice-admin", "")
+	if code != 200 {
+		t.Fatalf("dns server: %d %s", code, body)
+	}
+	code, body = pluginRequest(t, ts.URL+"/api/v1/bonjour", "alice-admin", "")
+	if code != 200 {
+		t.Fatalf("bonjour: %d %s", code, body)
+	}
 }
 
 func pluginZip(t *testing.T) []byte {
