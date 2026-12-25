@@ -201,6 +201,25 @@ func TestBackupSchedulerAndContainersAPI(t *testing.T) {
 	if code, _ := pluginRequest(t, ts.URL+"/api/v1/library?kind=photo&node=remote", "alice-admin", ""); code != http.StatusBadRequest {
 		t.Fatalf("remote library: %d", code)
 	}
+	code, body = pluginRequest(t, ts.URL+"/api/v1/info-center", "alice-admin", "")
+	var info struct {
+		Hostname string `json:"hostname"`
+		Now      int64  `json:"now"`
+	}
+	if code != 200 || json.Unmarshal([]byte(body), &info) != nil || info.Hostname == "" || info.Now == 0 {
+		t.Fatalf("info center: %d %s", code, body)
+	}
+	code, body = pluginRequest(t, ts.URL+"/api/v1/ups", "alice-admin", "")
+	if code != 200 {
+		t.Fatalf("ups: %d %s", code, body)
+	}
+	code, body = pluginRequest(t, ts.URL+"/api/v1/snapshots", "alice-admin", "")
+	if code != 200 {
+		t.Fatalf("snapshots: %d %s", code, body)
+	}
+	if code, _ := pluginRequest(t, ts.URL+"/api/v1/info-center?node=remote", "alice-admin", ""); code != http.StatusBadRequest {
+		t.Fatalf("remote info center: %d", code)
+	}
 }
 
 func pluginZip(t *testing.T) []byte {

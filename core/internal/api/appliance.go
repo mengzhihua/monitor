@@ -12,11 +12,14 @@ import (
 
 	"github.com/mengzhihua/monitor/core/internal/advisor"
 	"github.com/mengzhihua/monitor/core/internal/containers"
+	"github.com/mengzhihua/monitor/core/internal/hostinfo"
 	"github.com/mengzhihua/monitor/core/internal/library"
 	"github.com/mengzhihua/monitor/core/internal/netinfo"
 	"github.com/mengzhihua/monitor/core/internal/scheduler"
 	"github.com/mengzhihua/monitor/core/internal/sharesvc"
+	"github.com/mengzhihua/monitor/core/internal/snaps"
 	"github.com/mengzhihua/monitor/core/internal/storage"
+	"github.com/mengzhihua/monitor/core/internal/ups"
 )
 
 func (s *Server) registerApplianceRoutes(m *http.ServeMux) {
@@ -36,6 +39,9 @@ func (s *Server) registerApplianceRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/v1/library", s.handleLibrary)
 	m.HandleFunc("GET /api/v1/library/content", s.handleLibraryContent)
 	m.HandleFunc("GET /api/v1/usb", s.handleUSB)
+	m.HandleFunc("GET /api/v1/info-center", s.handleInfoCenter)
+	m.HandleFunc("GET /api/v1/ups", s.handleUPS)
+	m.HandleFunc("GET /api/v1/snapshots", s.handleSnapshots)
 }
 
 func (s *Server) allowAppliance(w http.ResponseWriter, r *http.Request) bool {
@@ -249,6 +255,33 @@ func (s *Server) handleUSB(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]any{"devices": storage.USB()})
+}
+
+func (s *Server) handleInfoCenter(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	snap := hostinfo.Inspect()
+	writeJSON(w, map[string]any{
+		"hostname": snap.Hostname, "os": snap.OS, "platform": snap.Platform, "kernel": snap.Kernel,
+		"arch": snap.Arch, "uptime": snap.Uptime, "boot_time": snap.BootTime, "timezone": snap.Timezone,
+		"now": snap.Now, "cpu_model": snap.CPUModel, "cpu_cores": snap.CPUCores, "memory_total": snap.MemoryTotal,
+		"ntp": snap.NTP, "version": s.opt.Version,
+	})
+}
+
+func (s *Server) handleUPS(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	writeJSON(w, ups.Inspect())
+}
+
+func (s *Server) handleSnapshots(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	writeJSON(w, snaps.Inspect())
 }
 
 func (s *Server) schedulerFunctions() []string {

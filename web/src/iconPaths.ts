@@ -27,6 +27,8 @@ export const iconPaths = {
   photos: 'M4 6h16v12H4z M8 14l3-3 3 3 2-2 3 3 M9 9h.01',
   media: 'M5 5h14v14H5z M10 9l6 3-6 3z',
   usb: 'M12 3v10 M9 8h6 M8 13h8v6H8z M10 19v2 M14 19v2',
+  ups: 'M7 7h10v12H7z M10 7V4h4v3 M10 12h4 M12 12v4',
+  snapshots: 'M5 7h14v12H5z M8 7V4h11v12',
   config: 'M4 7h10 M18 7h2 M4 17h2 M10 17h10 M14 4h4v6h-4z M6 14h4v6H6z',
   weights: 'M3 12h4l3-8 4 16 3-8h4',
   contexts: 'M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M14 14h6v6h-6z M7 10v4 M17 10v4 M10 7h4 M10 17h4',

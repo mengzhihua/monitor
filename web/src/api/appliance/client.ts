@@ -19,6 +19,21 @@ export interface NetworkSnapshot { interfaces: { name: string; mac?: string; fla
 export interface AdvisorSnapshot { listeners: { address: string; port: number }[]; checks: { name: string; status: string; detail?: string }[] }
 export interface LibraryItem { path: string; name: string; kind: string; size: number; modified: number }
 export interface UsbDevice { name: string; model?: string; size: number; mounts: string[] }
+export interface InfoCenter {
+  hostname: string; os: string; platform?: string; kernel?: string; arch: string
+  uptime: number; boot_time?: number; timezone: string; now: number
+  cpu_model?: string; cpu_cores: number; memory_total: number; version?: string
+  ntp: { enabled: boolean; synchronized: boolean; timezone?: string; detail?: string }
+}
+export interface UpsSnapshot {
+  supplies: { name: string; type?: string; status?: string; capacity?: number; model?: string }[]
+  ups: { name: string; status?: string; charge?: string; runtime?: string; load?: string; source: string }[]
+  reason?: string
+}
+export interface SnapshotInventory {
+  available: boolean; reason?: string
+  items: { name: string; kind: string; source?: string; created?: string }[]
+}
 export interface ShareSnapshot {
   file_root: string
   services: ShareService[]
@@ -48,4 +63,7 @@ export const applianceApi = {
   library: (kind: 'photo' | 'media', signal?: AbortSignal) => get<{ items: LibraryItem[] }>('/api/v1/library?kind=' + kind, signal),
   libraryContent: async (path: string, signal?: AbortSignal) => (await download('/api/v1/library/content?path=' + encodeURIComponent(path), signal)).blob(),
   usb: (signal?: AbortSignal) => get<{ devices: UsbDevice[] }>('/api/v1/usb', signal),
+  infoCenter: (signal?: AbortSignal) => get<InfoCenter>('/api/v1/info-center', signal),
+  ups: (signal?: AbortSignal) => get<UpsSnapshot>('/api/v1/ups', signal),
+  snapshots: (signal?: AbortSignal) => get<SnapshotInventory>('/api/v1/snapshots', signal),
 }
