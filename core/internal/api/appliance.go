@@ -14,7 +14,9 @@ import (
 	"github.com/mengzhihua/monitor/core/internal/advisor"
 	"github.com/mengzhihua/monitor/core/internal/afpinv"
 	"github.com/mengzhihua/monitor/core/internal/avahi"
+	"github.com/mengzhihua/monitor/core/internal/avinv"
 	"github.com/mengzhihua/monitor/core/internal/baninv"
+	"github.com/mengzhihua/monitor/core/internal/certinv"
 	"github.com/mengzhihua/monitor/core/internal/containers"
 	"github.com/mengzhihua/monitor/core/internal/cupsinv"
 	"github.com/mengzhihua/monitor/core/internal/ddns"
@@ -27,6 +29,7 @@ import (
 	"github.com/mengzhihua/monitor/core/internal/iscsi"
 	"github.com/mengzhihua/monitor/core/internal/ldapinv"
 	"github.com/mengzhihua/monitor/core/internal/library"
+	"github.com/mengzhihua/monitor/core/internal/lockinv"
 	"github.com/mengzhihua/monitor/core/internal/mailinv"
 	"github.com/mengzhihua/monitor/core/internal/netinfo"
 	"github.com/mengzhihua/monitor/core/internal/ntpinv"
@@ -97,6 +100,9 @@ func (s *Server) registerApplianceRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/v1/webdav", s.handleWebDAV)
 	m.HandleFunc("GET /api/v1/ssh", s.handleSSH)
 	m.HandleFunc("GET /api/v1/telnet", s.handleTelnet)
+	m.HandleFunc("GET /api/v1/antivirus", s.handleAntivirus)
+	m.HandleFunc("GET /api/v1/certificates", s.handleCertificates)
+	m.HandleFunc("GET /api/v1/lockout", s.handleLockout)
 }
 
 func (s *Server) allowAppliance(w http.ResponseWriter, r *http.Request) bool {
@@ -540,6 +546,27 @@ func (s *Server) handleTelnet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, telnetinv.Inspect())
+}
+
+func (s *Server) handleAntivirus(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	writeJSON(w, avinv.Inspect())
+}
+
+func (s *Server) handleCertificates(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	writeJSON(w, certinv.Inspect())
+}
+
+func (s *Server) handleLockout(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	writeJSON(w, lockinv.Inspect())
 }
 
 func (s *Server) schedulerFunctions() []string {
