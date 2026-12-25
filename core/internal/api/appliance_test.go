@@ -292,6 +292,18 @@ func TestBackupSchedulerAndContainersAPI(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("autoblock: %d %s", code, body)
 	}
+	code, body = pluginRequest(t, ts.URL+"/api/v1/mail", "alice-admin", "")
+	if code != 200 {
+		t.Fatalf("mail: %d %s", code, body)
+	}
+	code, body = pluginRequest(t, ts.URL+"/api/v1/ntp-server", "alice-admin", "")
+	if code != 200 {
+		t.Fatalf("ntp server: %d %s", code, body)
+	}
+	code, body = pluginRequest(t, ts.URL+"/api/v1/syslog", "alice-admin", "")
+	if code != 200 {
+		t.Fatalf("syslog: %d %s", code, body)
+	}
 }
 
 func pluginZip(t *testing.T) []byte {

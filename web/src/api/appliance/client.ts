@@ -78,6 +78,9 @@ export interface AfpSnapshot { listening: boolean; shares: { name: string; path?
 export interface PrinterSnapshot { listening: boolean; printers: { name: string; uri?: string; info?: string; default?: boolean }[]; reason?: string }
 export interface DlnaSnapshot { listening: boolean; name?: string; port: number; media_dirs: string[]; reason?: string }
 export interface AutoBlockSnapshot { available: boolean; jails: { name: string; enabled: boolean; source?: string }[]; reason?: string }
+export interface MailSnapshot { hostname?: string; domain?: string; destinations: string[]; services: { name: string; port: number; listening: boolean }[]; reason?: string }
+export interface NtpServerSnapshot { listening: boolean; engine?: string; servers: string[]; allow: string[]; reason?: string }
+export interface SyslogSnapshot { listening_udp: boolean; listening_tcp: boolean; engine?: string; forwards: string[]; reason?: string }
 export interface ShareSnapshot {
   file_root: string
   services: ShareService[]
@@ -129,4 +132,7 @@ export const applianceApi = {
   printers: (signal?: AbortSignal) => get<PrinterSnapshot>('/api/v1/printers', signal),
   dlna: (signal?: AbortSignal) => get<DlnaSnapshot>('/api/v1/dlna', signal),
   autoblock: (signal?: AbortSignal) => get<AutoBlockSnapshot>('/api/v1/autoblock', signal),
+  mail: (signal?: AbortSignal) => get<MailSnapshot>('/api/v1/mail', signal),
+  ntpServer: (signal?: AbortSignal) => get<NtpServerSnapshot>('/api/v1/ntp-server', signal),
+  syslog: (signal?: AbortSignal) => get<SyslogSnapshot>('/api/v1/syslog', signal),
 }
