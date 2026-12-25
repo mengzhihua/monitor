@@ -19,45 +19,43 @@ type Snapshot struct {
 	Reason          string `json:"reason,omitempty"`
 }
 
+type sshdState struct {
+	Snapshot
+	seenPort     bool
+	seenPassword bool
+	seenPubkey   bool
+	seenRoot     bool
+	seenSFTP     bool
+}
+
 func Inspect() Snapshot {
-	out := Snapshot{
+	return inspectPath("/etc/ssh/sshd_config")
+}
+
+func inspectPath(path string) Snapshot {
+	state := sshdState{Snapshot: Snapshot{
 		Port:            22,
 		PasswordAuth:    true,
 		PubkeyAuth:      true,
 		PermitRootLogin: "prohibit-password",
+	}}
+	loaded := false
+	if raw, err := os.ReadFile(path); err == nil {
+		parseSSHD(string(raw), path, &state, 0)
+		loaded = true
 	}
-	if raw, err := os.ReadFile("/etc/ssh/sshd_config"); err == nil {
-		parseSSHD(string(raw), &out)
-	}
-	for _, path := range sshdDropIns() {
-		if raw, err := os.ReadFile(path); err == nil {
-			parseSSHD(string(raw), &out)
-		}
-	}
+	out := state.Snapshot
 	out.Listening = tcpListening(out.Port)
-	if !out.Listening && !configPresent() {
+	if !out.Listening && !loaded {
 		out.Reason = "未检测到本机 SSH 服务"
 	}
 	return out
 }
 
-func configPresent() bool {
-	if _, err := os.Stat("/etc/ssh/sshd_config"); err == nil {
-		return true
+func parseSSHD(raw, currentPath string, state *sshdState, depth int) {
+	if depth > 8 {
+		return
 	}
-	return len(sshdDropIns()) > 0
-}
-
-func sshdDropIns() []string {
-	matches, err := filepath.Glob("/etc/ssh/sshd_config.d/*.conf")
-	if err != nil {
-		return nil
-	}
-	sort.Strings(matches)
-	return matches
-}
-
-func parseSSHD(raw string, out *Snapshot) {
 	for _, line := range strings.Split(raw, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
@@ -71,23 +69,65 @@ func parseSSHD(raw string, out *Snapshot) {
 		if key == "match" {
 			return
 		}
+		if key == "include" {
+			for _, pattern := range fields[1:] {
+				includePattern(pattern, currentPath, state, depth+1)
+			}
+			continue
+		}
 		value := fields[1]
 		switch key {
 		case "port":
+			if state.seenPort {
+				continue
+			}
 			if port, err := strconv.Atoi(value); err == nil && port > 0 {
-				out.Port = port
+				state.Port = port
+				state.seenPort = true
 			}
 		case "passwordauthentication":
-			out.PasswordAuth = yes(value)
+			if !state.seenPassword {
+				state.PasswordAuth = yes(value)
+				state.seenPassword = true
+			}
 		case "pubkeyauthentication":
-			out.PubkeyAuth = yes(value)
+			if !state.seenPubkey {
+				state.PubkeyAuth = yes(value)
+				state.seenPubkey = true
+			}
 		case "permitrootlogin":
-			out.PermitRootLogin = strings.ToLower(value)
+			if !state.seenRoot {
+				state.PermitRootLogin = strings.ToLower(value)
+				state.seenRoot = true
+			}
 		case "subsystem":
-			if strings.EqualFold(value, "sftp") {
-				out.SFTP = true
+			if !state.seenSFTP && strings.EqualFold(value, "sftp") {
+				state.SFTP = true
+				state.seenSFTP = true
 			}
 		}
+	}
+}
+
+func includePattern(pattern, currentPath string, state *sshdState, depth int) {
+	pattern = strings.Trim(pattern, `"'`)
+	if pattern == "" {
+		return
+	}
+	if !filepath.IsAbs(pattern) {
+		pattern = filepath.Join(filepath.Dir(currentPath), pattern)
+	}
+	matches, err := filepath.Glob(pattern)
+	if err != nil {
+		return
+	}
+	sort.Strings(matches)
+	for _, match := range matches {
+		raw, err := os.ReadFile(match)
+		if err != nil {
+			continue
+		}
+		parseSSHD(string(raw), match, state, depth)
 	}
 }
 

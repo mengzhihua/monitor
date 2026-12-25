@@ -128,29 +128,67 @@ func parseApacheRoot(raw string) []string {
 	return out
 }
 
+type nginxBlock struct {
+	dav   bool
+	root  string
+	alias string
+}
+
 func parseNginxRoot(raw string) []string {
+	normalized := strings.ReplaceAll(strings.ReplaceAll(raw, "{", "\n{\n"), "}", "\n}\n")
+	stack := []nginxBlock{{}}
 	out := make([]string, 0)
-	dav := false
-	root := ""
-	for _, line := range strings.Split(raw, "\n") {
+	for _, line := range strings.Split(normalized, "\n") {
 		line = strings.TrimSpace(strings.Split(line, "#")[0])
+		if line == "" {
+			continue
+		}
+		if line == "{" {
+			parent := stack[len(stack)-1]
+			stack = append(stack, nginxBlock{dav: parent.dav, root: parent.root, alias: parent.alias})
+			continue
+		}
+		if line == "}" {
+			if len(stack) == 1 {
+				continue
+			}
+			current := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			if current.dav {
+				if path := current.alias; path != "" {
+					out = append(out, path)
+				} else if current.root != "" {
+					out = append(out, current.root)
+				}
+			}
+			continue
+		}
 		fields := strings.Fields(strings.TrimSuffix(line, ";"))
 		if len(fields) == 0 {
 			continue
 		}
+		current := &stack[len(stack)-1]
 		switch strings.ToLower(fields[0]) {
 		case "dav_methods":
-			dav = true
-		case "root", "alias":
+			current.dav = true
+		case "root":
 			if len(fields) >= 2 {
-				root = strings.Trim(fields[1], `"'`)
+				current.root = strings.Trim(fields[1], `"'`)
+			}
+		case "alias":
+			if len(fields) >= 2 {
+				current.alias = strings.Trim(fields[1], `"'`)
 			}
 		}
 	}
-	if dav && root != "" {
-		out = append(out, root)
+	if len(stack) > 0 && stack[0].dav {
+		if stack[0].alias != "" {
+			out = append(out, stack[0].alias)
+		} else if stack[0].root != "" {
+			out = append(out, stack[0].root)
+		}
 	}
-	return out
+	return unique(out)
 }
 
 func unique(values []string) []string {
