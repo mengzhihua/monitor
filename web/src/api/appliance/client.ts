@@ -82,8 +82,8 @@ export interface MailSnapshot { hostname?: string; domain?: string; destinations
 export interface NtpServerSnapshot { listening: boolean; engine?: string; servers: string[]; allow: string[]; reason?: string }
 export interface SyslogSnapshot { listening_udp: boolean; listening_tcp: boolean; engine?: string; forwards: string[]; reason?: string }
 export interface FtpSnapshot { listening: boolean; engine?: string; port: number; anonymous: boolean; tls: boolean; root?: string; reason?: string }
-export interface RadiusSnapshot { listening_auth: boolean; listening_acct: boolean; clients: { name: string; address?: string }[]; reason?: string }
-export interface TftpSnapshot { listening: boolean; root?: string; reason?: string }
+export interface RadiusSnapshot { listening_auth: boolean; listening_acct: boolean; listen_available: boolean; clients: { name: string; address?: string }[]; reason?: string }
+export interface TftpSnapshot { listening: boolean; listen_available: boolean; root?: string; reason?: string }
 export interface ShareSnapshot {
   file_root: string
   services: ShareService[]

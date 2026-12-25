@@ -20,8 +20,8 @@ onMounted(() => { void refresh() })
     <button @click="refresh">刷新</button>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <ul v-if="snap">
-      <li><b>认证</b><span>{{ snap.listening_auth ? '1812 端口正在监听' : '1812 端口未监听' }}</span></li>
-      <li><b>计费</b><span>{{ snap.listening_acct ? '1813 端口正在监听' : '1813 端口未监听' }}</span></li>
+      <li><b>认证</b><span>{{ !snap.listen_available ? '无法检查 1812 端口监听状态' : (snap.listening_auth ? '1812 端口正在监听' : '1812 端口未监听') }}</span></li>
+      <li><b>计费</b><span>{{ !snap.listen_available ? '无法检查 1813 端口监听状态' : (snap.listening_acct ? '1813 端口正在监听' : '1813 端口未监听') }}</span></li>
     </ul>
     <p v-if="snap?.reason" class="empty">{{ snap.reason }}</p>
     <ul v-if="snap?.clients.length">

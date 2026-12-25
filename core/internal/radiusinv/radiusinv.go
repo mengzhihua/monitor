@@ -3,9 +3,13 @@ package radiusinv
 
 import (
 	"bufio"
+	"context"
 	"os"
 	"strconv"
 	"strings"
+	"time"
+
+	psnet "github.com/shirou/gopsutil/v4/net"
 )
 
 type Client struct {
@@ -14,23 +18,31 @@ type Client struct {
 }
 
 type Snapshot struct {
-	ListeningAuth bool     `json:"listening_auth"`
-	ListeningAcct bool     `json:"listening_acct"`
-	Clients       []Client `json:"clients"`
-	Reason        string   `json:"reason,omitempty"`
+	ListeningAuth   bool     `json:"listening_auth"`
+	ListeningAcct   bool     `json:"listening_acct"`
+	ListenAvailable bool     `json:"listen_available"`
+	Clients         []Client `json:"clients"`
+	Reason          string   `json:"reason,omitempty"`
 }
 
 func Inspect() Snapshot {
+	auth, authOK := udpListenState(1812)
+	acct, acctOK := udpListenState(1813)
 	out := Snapshot{
-		ListeningAuth: udpListening(1812),
-		ListeningAcct: udpListening(1813),
-		Clients:       []Client{},
+		ListeningAuth:   auth,
+		ListeningAcct:   acct,
+		ListenAvailable: authOK && acctOK,
+		Clients:         []Client{},
 	}
 	for _, path := range []string{"/etc/freeradius/3.0/clients.conf", "/etc/freeradius/clients.conf"} {
 		if raw, err := os.ReadFile(path); err == nil {
 			out.Clients = parseClients(string(raw))
 			break
 		}
+	}
+	if !out.ListenAvailable {
+		out.Reason = "当前平台无法读取 UDP 监听状态"
+		return out
 	}
 	if !out.ListeningAuth && !out.ListeningAcct && len(out.Clients) == 0 {
 		out.Reason = "未检测到本机 RADIUS 服务"
@@ -61,8 +73,11 @@ func parseClients(raw string) []Client {
 		if !ok {
 			continue
 		}
-		if strings.EqualFold(strings.TrimSpace(key), "ipaddr") || strings.EqualFold(strings.TrimSpace(key), "ipv4addr") {
-			current.Address = strings.TrimSpace(value)
+		switch strings.ToLower(strings.TrimSpace(key)) {
+		case "ipaddr", "ipv4addr", "ipv6addr":
+			if current.Address == "" {
+				current.Address = strings.Trim(strings.TrimSpace(value), `"'`)
+			}
 		}
 	}
 	if current != nil {
@@ -71,29 +86,58 @@ func parseClients(raw string) []Client {
 	return out
 }
 
-func udpListening(port int) bool {
-	for _, path := range []string{"/proc/net/udp", "/proc/net/udp6"} {
+var procUDPPaths = []string{"/proc/net/udp", "/proc/net/udp6"}
+
+func udpListenState(port int) (listening bool, available bool) {
+	sawProc := false
+	for _, path := range procUDPPaths {
 		raw, err := os.ReadFile(path)
 		if err != nil {
 			continue
 		}
-		scanner := bufio.NewScanner(strings.NewReader(string(raw)))
-		if scanner.Scan() {
+		sawProc = true
+		if procUDPHasPort(raw, port) {
+			return true, true
 		}
-		for scanner.Scan() {
-			fields := strings.Fields(scanner.Text())
-			if len(fields) < 2 {
-				continue
-			}
-			_, portHex, ok := strings.Cut(fields[1], ":")
-			if !ok {
-				continue
-			}
-			got, err := strconv.ParseInt(portHex, 16, 32)
-			if err == nil && int(got) == port {
-				return true
-			}
+	}
+	if sawProc {
+		return false, true
+	}
+	return gopsutilUDPListening(port)
+}
+
+func procUDPHasPort(raw []byte, port int) bool {
+	scanner := bufio.NewScanner(strings.NewReader(string(raw)))
+	if scanner.Scan() {
+	}
+	for scanner.Scan() {
+		fields := strings.Fields(scanner.Text())
+		if len(fields) < 2 {
+			continue
+		}
+		_, portHex, ok := strings.Cut(fields[1], ":")
+		if !ok {
+			continue
+		}
+		got, err := strconv.ParseInt(portHex, 16, 32)
+		if err == nil && int(got) == port {
+			return true
 		}
 	}
 	return false
+}
+
+func gopsutilUDPListening(port int) (bool, bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	rows, err := psnet.ConnectionsWithContext(ctx, "udp")
+	if err != nil {
+		return false, false
+	}
+	for _, row := range rows {
+		if int(row.Laddr.Port) == port {
+			return true, true
+		}
+	}
+	return false, true
 }

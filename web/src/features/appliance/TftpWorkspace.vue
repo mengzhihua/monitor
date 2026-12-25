@@ -19,7 +19,7 @@ onMounted(() => { void refresh() })
     <header><h2><AppIcon name="tftp" :size="22" />TFTP</h2><p>查看本机 TFTP 是否监听，以及根目录。不改配置。</p></header>
     <button @click="refresh">刷新</button>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
-    <p v-if="snap">{{ snap.listening ? '69 端口正在监听' : '69 端口未监听' }}</p>
+    <p v-if="snap">{{ !snap.listen_available ? '无法检查 69 端口监听状态' : (snap.listening ? '69 端口正在监听' : '69 端口未监听') }}</p>
     <p v-if="snap?.reason" class="empty">{{ snap.reason }}</p>
     <p v-else-if="snap?.root">根目录 {{ snap.root }}</p>
   </section>
