@@ -52,6 +52,9 @@ func (s *Server) Close() {
 		if s.shell != nil {
 			s.CloseShells()
 		}
+		if s.downloads != nil {
+			s.downloads.Close()
+		}
 		s.backgroundWG.Wait()
 	})
 }

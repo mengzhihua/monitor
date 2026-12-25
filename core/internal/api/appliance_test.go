@@ -146,6 +146,31 @@ func TestBackupSchedulerAndContainersAPI(t *testing.T) {
 	if code != 200 || json.Unmarshal([]byte(body), &shares) != nil || shares.FileRoot != root || len(shares.Services) != 4 {
 		t.Fatalf("shares: %d %s", code, body)
 	}
+	if code, _ := pluginRequest(t, ts.URL+"/api/v1/network", "reader-fixture", ""); code != http.StatusForbidden {
+		t.Fatalf("viewer network: %d", code)
+	}
+	code, body = pluginRequest(t, ts.URL+"/api/v1/network", "alice-admin", "")
+	var network struct {
+		Interfaces []struct {
+			Name string `json:"name"`
+		} `json:"interfaces"`
+	}
+	if code != 200 || json.Unmarshal([]byte(body), &network) != nil || len(network.Interfaces) == 0 {
+		t.Fatalf("network: %d %s", code, body)
+	}
+	code, body = pluginRequest(t, ts.URL+"/api/v1/advisor", "alice-admin", "")
+	var advisor struct {
+		Checks []struct {
+			Name string `json:"name"`
+		} `json:"checks"`
+	}
+	if code != 200 || json.Unmarshal([]byte(body), &advisor) != nil || len(advisor.Checks) != 2 {
+		t.Fatalf("advisor: %d %s", code, body)
+	}
+	code, body = pluginRequest(t, ts.URL+"/api/v1/downloads", "alice-admin", `{"url":"file:///etc/passwd","path":"x"}`)
+	if code != http.StatusBadRequest {
+		t.Fatalf("file download: %d %s", code, body)
+	}
 }
 
 func pluginZip(t *testing.T) []byte {

@@ -10,7 +10,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mengzhihua/monitor/core/internal/advisor"
 	"github.com/mengzhihua/monitor/core/internal/containers"
+	"github.com/mengzhihua/monitor/core/internal/netinfo"
 	"github.com/mengzhihua/monitor/core/internal/scheduler"
 	"github.com/mengzhihua/monitor/core/internal/sharesvc"
 	"github.com/mengzhihua/monitor/core/internal/storage"
@@ -25,6 +27,11 @@ func (s *Server) registerApplianceRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/v1/containers/{id}/{action}", s.handleContainerAction)
 	m.HandleFunc("GET /api/v1/storage", s.handleStorage)
 	m.HandleFunc("GET /api/v1/shares", s.handleShares)
+	m.HandleFunc("GET /api/v1/downloads", s.handleDownloads)
+	m.HandleFunc("POST /api/v1/downloads", s.handleDownloads)
+	m.HandleFunc("DELETE /api/v1/downloads/{id}", s.handleDownloadCancel)
+	m.HandleFunc("GET /api/v1/network", s.handleNetwork)
+	m.HandleFunc("GET /api/v1/advisor", s.handleAdvisor)
 }
 
 func (s *Server) allowAppliance(w http.ResponseWriter, r *http.Request) bool {
@@ -143,6 +150,57 @@ func (s *Server) handleShares(w http.ResponseWriter, r *http.Request) {
 		users = append(users, sharesvc.User{Name: user.Name, Role: string(user.Role)})
 	}
 	writeJSON(w, sharesvc.Inspect(root, s.opt.TLSCert, users))
+}
+
+func (s *Server) handleDownloads(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	if r.Method == http.MethodGet {
+		writeJSON(w, map[string]any{"jobs": s.downloads.List()})
+		return
+	}
+	var req struct {
+		URL  string `json:"url"`
+		Path string `json:"path"`
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&req) != nil || decoder.Decode(new(any)) != io.EOF {
+		http.Error(w, "无效下载请求", http.StatusBadRequest)
+		return
+	}
+	job, err := s.downloads.Start(req.URL, req.Path)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, job)
+}
+
+func (s *Server) handleDownloadCancel(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	if err := s.downloads.Cancel(r.PathValue("id")); err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleNetwork(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	writeJSON(w, netinfo.Inspect())
+}
+
+func (s *Server) handleAdvisor(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	writeJSON(w, advisor.Inspect())
 }
 
 func (s *Server) schedulerFunctions() []string {

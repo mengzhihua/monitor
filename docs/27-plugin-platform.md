@@ -175,6 +175,9 @@ SAML-only 配置不再创建额外的默认管理员密码。SAML 会话的身�
 - **容器。** 通过本机 Docker 或 Podman 套接字列出容器，并支持启动、停止、重启。套接字不存在时返回不可用及原因。不安装运行时。接口：`GET /api/v1/containers`，`POST /api/v1/containers/{id}/start|stop|restart`。
 - **存储管理。** 列出本机磁盘、挂载卷和 Linux mdadm 阵列。若系统有 `smartctl`，读取最多 8 块磁盘的 SMART 健康和温度。不创建阵列，也不做磁盘擦除。接口：`GET /api/v1/storage`。
 - **共享与安全。** 显示文件根目录，探测本机 SMB/NFS/FTP/WebDAV 端口是否监听，读取 `smb.conf` 与 `/etc/exports` 中的共享，列出本地账号角色，并显示已配置 HTTPS 证书的到期天数。不改写系统共享配置。接口：`GET /api/v1/shares`。
+- **下载中心。** 把 HTTP 或 HTTPS 地址下载到文件根目录，单文件上限 128 MiB。拒绝其他协议和越出根目录的路径。接口：`GET/POST /api/v1/downloads`，`DELETE /api/v1/downloads/{id}`。
+- **网络。** 列出本机网卡、地址、默认网关和 DNS。不改网络配置。接口：`GET /api/v1/network`。
+- **安全顾问。** 只读列出监听端口，并检查本机 SSH 与 ufw/firewalld 状态。接口：`GET /api/v1/advisor`。
 
 上述接口仅本机、已认证的个人管理员可用，并拒绝远端 `node` 参数。
 
