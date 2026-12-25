@@ -687,6 +687,20 @@ pre {
   max-height: 55vh;
   margin: auto;
 }
+.pdf-preview {
+  display: block;
+  width: min(72vw, 720px);
+  height: 55vh;
+  border: 0;
+}
+.mode-form, .versions {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0;
+}
+.mode-form input {
+  width: 4.5em;
+}
 .mobile-exit {
   display: none;
 }

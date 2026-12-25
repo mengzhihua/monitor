@@ -22,6 +22,7 @@ type upload struct {
 	dir                 *os.Root
 	file                *os.File
 	size, written       int64
+	overwrite           bool
 	timer               *time.Timer
 }
 
@@ -96,9 +97,15 @@ func (s *Store) transfer(root *os.Root, action, path string, args map[string]str
 			return nil, err
 		}
 		name := filepath.Base(path)
-		if _, err = dir.Lstat(name); !errors.Is(err, os.ErrNotExist) {
+		overwrite := args["overwrite"] == "1"
+		if info, err := dir.Lstat(name); err == nil {
+			if !overwrite || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+				dir.Close()
+				return nil, errors.New("目标已存在或无法访问")
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
 			dir.Close()
-			return nil, errors.New("目标已存在或无法访问")
+			return nil, err
 		}
 		id := rand.Text()
 		temporary := stagePrefix + rand.Text()
@@ -107,7 +114,7 @@ func (s *Store) transfer(root *os.Root, action, path string, args map[string]str
 			dir.Close()
 			return nil, err
 		}
-		u := &upload{id: id, name: name, temporary: temporary, dir: dir, file: file, size: size}
+		u := &upload{id: id, name: name, temporary: temporary, dir: dir, file: file, size: size, overwrite: overwrite}
 		s.upload = u
 		u.timer = time.AfterFunc(2*time.Minute, func() {
 			s.mu.Lock()
@@ -147,6 +154,21 @@ func (s *Store) transfer(root *os.Root, action, path string, args map[string]str
 		defer s.clearUpload()
 		if err := u.file.Close(); err != nil {
 			return nil, err
+		}
+		if u.overwrite {
+			if info, err := u.dir.Lstat(u.name); err == nil {
+				if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+					return nil, errors.New("只能覆盖普通文件")
+				}
+				if err := s.snapshotVersion(root, filepath.ToSlash(path), info); err != nil {
+					return nil, err
+				}
+				if err := u.dir.Remove(u.name); err != nil {
+					return nil, err
+				}
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return nil, err
+			}
 		}
 		// Publish only the complete file; Link cannot replace an existing name.
 		if err := u.dir.Link(u.temporary, u.name); err != nil {

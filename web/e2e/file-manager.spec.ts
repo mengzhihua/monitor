@@ -935,3 +935,46 @@ test('deleted folders go to the recycle bin and nested search finds child files'
   await page.goto('/?view=files&fileNode=local&file=' + folder + '/&token=browser-admin-token')
   await expect(item('docs')).toBeVisible()
 })
+
+test('chmod, favorites, overwrite versions, and PDF preview work in the file manager', async ({ page, request, baseURL }, info) => {
+  const folder = 'nas-station-' + info.project.name
+  const headers = { Authorization: 'Bearer browser-admin-token', Origin: baseURL! }
+  expect((await request.post('/api/v1/files/mkdir', { headers, data: { path: folder } })).ok()).toBe(true)
+  expect((await request.post('/api/v1/files/upload', {
+    headers, data: { path: folder + '/note.txt', data: Buffer.from('old').toString('base64') },
+  })).ok()).toBe(true)
+  const pdf = Buffer.from('%PDF-1.1\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n')
+  expect((await request.post('/api/v1/files/upload', {
+    headers, data: { path: folder + '/sheet.pdf', data: pdf.toString('base64') },
+  })).ok()).toBe(true)
+  await page.goto('/?view=files&fileNode=local&file=' + folder + '/&token=browser-admin-token')
+  const item = (name: string) => page.locator('.pane .item').filter({ hasText: name })
+  await expect(item('note.txt')).toBeVisible()
+  await item('note.txt').click()
+  await page.getByRole('button', { name: '详情', exact: true }).click()
+  await page.getByRole('textbox', { name: '八进制权限' }).fill('0644')
+  await page.getByRole('button', { name: '保存权限' }).click()
+  await expect(page.locator('.detail')).toContainText('0644')
+  await page.getByRole('button', { name: '收藏', exact: true }).click()
+  await expect(page.getByRole('button', { name: '取消收藏' })).toBeVisible()
+  await page.locator('.explorer input[type=file]').setInputFiles({ name: 'note.txt', mimeType: 'text/plain', buffer: Buffer.from('new') })
+  await page.getByRole('button', { name: '覆盖并保留旧版本' }).click()
+  await expect(item('note.txt')).toBeVisible()
+  await item('note.txt').click()
+  await page.getByRole('button', { name: '打开 note.txt' }).click()
+  await expect(page.locator('dialog pre')).toHaveText('new')
+  await page.getByRole('button', { name: '关闭', exact: true }).click()
+  await item('note.txt').click()
+  const details = page.getByRole('button', { name: '详情', exact: true })
+  if (await details.getAttribute('aria-pressed') !== 'true') await details.click()
+  await expect(page.locator('.versions')).toBeVisible()
+  await page.locator('.versions button').first().click()
+  await item('note.txt').click()
+  await page.getByRole('button', { name: '打开 note.txt' }).click()
+  await expect(page.locator('dialog pre')).toHaveText('old')
+  await page.getByRole('button', { name: '关闭', exact: true }).click()
+  await item('sheet.pdf').click()
+  await page.getByRole('button', { name: '打开 sheet.pdf' }).click()
+  await expect(page.locator('iframe[title="PDF 预览"]')).toBeVisible()
+})
+

@@ -115,7 +115,8 @@ func (s *Server) handleFiles(w http.ResponseWriter, r *http.Request) {
 	switch action {
 	case "list", "read", "mkdir", "upload", "rename", "delete", "copy", "move", "zip", "unzip", "read-chunk", "upload-start", "upload-chunk", "upload-finish", "upload-cancel",
 		"search", "usage", "stat", "trash-list", "trash-restore", "trash-purge", "trash-empty",
-		"backup-create", "backup-list", "backup-restore", "backup-delete":
+		"backup-create", "backup-list", "backup-restore", "backup-delete",
+		"chmod", "versions-list", "versions-restore":
 	default:
 		http.NotFound(w, r)
 		return

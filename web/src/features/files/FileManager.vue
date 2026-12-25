@@ -15,9 +15,11 @@ import { ApiError, send } from '../../api/transport'
 import { disconnected, fileMessage } from './fileErrors'
 
 import { shortcutKey, useDesktopShortcuts, type DesktopShortcut } from './desktopShortcuts'
+import { useFileFavorites } from './favorites'
 
 const props = defineProps<{ account: string; httpMode: boolean }>()
 const { shortcuts, save } = useDesktopShortcuts(() => props.account)
+const { favorites, save: saveFavorite, has: isFavorite } = useFileFavorites(() => props.account)
 defineEmits<{ close: [] }>()
 type Entry = { name: string; kind: 'folder' | 'file' | 'other'; size: number; modified: number; mode?: string }
 type SearchHit = Entry & { path: string }
@@ -134,6 +136,9 @@ const nameError = ref('')
 const nameInput = ref<HTMLInputElement>()
 const preview = ref('')
 const imageURL = ref('')
+const pdfURL = ref('')
+const modeDraft = ref('')
+const versions = ref<{ id: string; path: string; size: number; created: number; mode?: string }[]>([])
 const sortColumns = [
   { key: 'name', label: '名称' }, { key: 'size', label: '大小' },
   { key: 'kind', label: '类型' }, { key: 'time', label: '修改时间' },
@@ -302,6 +307,17 @@ const currentShortcut = computed(() => {
   return node ? { nodeID: node.id, hostname: node.hostname, path: [...path] } : null
 })
 const pinned = computed(() => currentShortcut.value && shortcuts.value.some(item => shortcutKey(item) === shortcutKey(currentShortcut.value!)))
+const favoriteHosts = computed(() => favorites.value.flatMap(item => {
+  const node = nodes.value.find(n => n.id === item.nodeID)
+  return node ? [{ node, path: item.path }] : []
+}))
+const favoriteTarget = computed(() => {
+  const { node, path } = place.value
+  if (!node || place.value.trash) return null
+  if (selected.value) return { nodeID: node.id, hostname: node.hostname, path: entryPath(selected.value).split('/').filter(Boolean) }
+  return { nodeID: node.id, hostname: node.hostname, path: [...path] }
+})
+const favorite = computed(() => isFavorite(favoriteTarget.value))
 const shortcutError = ref('')
 function setPinned(item: DesktopShortcut, pin: boolean) {
   shortcutError.value = save(item, pin) ? '' : '无法保存桌面快捷方式，请检查浏览器存储设置'
@@ -937,7 +953,7 @@ function stopUpload() {
   if (progress.value) progress.value.label = '正在停止上传…'
   controller.abort()
 }
-function continueUpload(action: 'retry' | 'skip' | 'rename', targetName?: string) {
+function continueUpload(action: 'retry' | 'skip' | 'rename' | 'overwrite', targetName?: string) {
   // Read session storage before using a queue that belongs to the previous login.
   void auth.token
   const batch = pausedUpload.value
@@ -948,13 +964,13 @@ function continueUpload(action: 'retry' | 'skip' | 'rename', targetName?: string
     const original = remaining[0]!
     remaining[0] = new File([original], targetName, { type: original.type, lastModified: original.lastModified })
   }
-  void uploadFiles(remaining, batch.total, batch.skipped + Number(action === 'skip'))
+  void uploadFiles(remaining, batch.total, batch.skipped + Number(action === 'skip'), action === 'overwrite')
 }
 function uploadSummary(total: number, remaining: number, skipped: number) {
   const completed = total - remaining - skipped
   return `已上传 ${completed}/${total}` + (skipped ? `，已跳过 ${skipped}` : '')
 }
-async function uploadFiles(list: File[], total = list.length, skipped = 0) {
+async function uploadFiles(list: File[], total = list.length, skipped = 0, overwriteFirst = false) {
   if (!place.value.node || !list.length) return
   if (busy.value) {
     error.value = '请等待当前操作完成后再上传'
@@ -983,7 +999,7 @@ async function uploadFiles(list: File[], total = list.length, skipped = 0) {
       progress.value = { label, percent: 0 }
       await uploadHostFile(node, filePath(file.name), file, signal, percent => {
         if (progress.value) progress.value.percent = percent
-      })
+      }, overwriteFirst && completed === 0)
       // A stop may arrive while the host is acknowledging an already saved file.
       completed++
     }
@@ -1086,7 +1102,9 @@ function stopRead() {
 }
 function clearPreview() {
   if (imageURL.value) URL.revokeObjectURL(imageURL.value)
+  if (pdfURL.value) URL.revokeObjectURL(pdfURL.value)
   imageURL.value = ''
+  pdfURL.value = ''
   preview.value = ''
 }
 async function read(f: Entry, action: 'preview' | 'compare') {
@@ -1157,11 +1175,13 @@ async function read(f: Entry, action: 'preview' | 'compare') {
         jpeg: 'image/jpeg',
         gif: 'image/gif',
         webp: 'image/webp',
+        pdf: 'application/pdf',
       } as Record<string, string>
     )[f.name.split('.').pop()!.toLowerCase()]
     const blob = new Blob([data.slice()], { type: mime || 'application/octet-stream' })
     clearPreview()
-    if (mime) imageURL.value = URL.createObjectURL(blob)
+    if (mime === 'application/pdf') pdfURL.value = URL.createObjectURL(blob)
+    else if (mime) imageURL.value = URL.createObjectURL(blob)
     else {
       try {
         preview.value = new TextDecoder('utf-8', { fatal: true }).decode(data)
@@ -1185,16 +1205,36 @@ async function read(f: Entry, action: 'preview' | 'compare') {
 }
 watch([details, selected, () => place.value.trash], async () => {
   inspected.value = undefined
+  versions.value = []
   const entry = selected.value
-  if (!details.value || !entry || !place.value.node || place.value.trash || entry.kind !== 'folder') return
+  modeDraft.value = entry?.mode || ''
+  if (!details.value || !entry || !place.value.node || place.value.trash) return
   const current = epoch
   try {
-    const stat = await call<FileStat>('stat', { path: entryPath(entry) })
-    if (current === epoch) inspected.value = stat
+    if (entry.kind === 'folder') {
+      const stat = await call<FileStat>('stat', { path: entryPath(entry) })
+      if (current === epoch) inspected.value = stat
+    } else if (entry.kind === 'file') {
+      const list = await call<typeof versions.value>('versions-list', { path: entryPath(entry) })
+      if (current === epoch) versions.value = list
+    }
   } catch {
-    if (current === epoch) inspected.value = undefined
+    if (current === epoch) {
+      inspected.value = undefined
+      versions.value = []
+    }
   }
 })
+async function saveMode() {
+  const entry = selected.value
+  if (!entry || busy.value) return
+  await act('chmod', { path: entryPath(entry), mode: modeDraft.value }, entry.name)
+}
+async function restoreVersion(id: string) {
+  const entry = selected.value
+  if (busy.value || !entry) return
+  await act('versions-restore', { id }, entry.name)
+}
 const unsubscribe = auth.onChange(() => {
   downloads.cancel()
   replacement.value = undefined
@@ -1263,6 +1303,13 @@ onBeforeUnmount(() => {
         <template v-if="recentHosts.length">
           <p class="group">最近</p>
           <button v-for="item in recentHosts" :key="JSON.stringify([item.node.id, item.path])" class="side-host"
+            :title="item.node.hostname + ' / ' + item.path.join(' / ')" :disabled="item.node.status === 'offline'" @click="go(item.node, item.path)">
+            <AppIcon name="files" :size="15" />{{ item.node.hostname }} / {{ item.path.at(-1) || '根目录' }}
+          </button>
+        </template>
+        <template v-if="favoriteHosts.length">
+          <p class="group">收藏</p>
+          <button v-for="item in favoriteHosts" :key="JSON.stringify([item.node.id, item.path])" class="side-host"
             :title="item.node.hostname + ' / ' + item.path.join(' / ')" :disabled="item.node.status === 'offline'" @click="go(item.node, item.path)">
             <AppIcon name="files" :size="15" />{{ item.node.hostname }} / {{ item.path.at(-1) || '根目录' }}
           </button>
@@ -1441,6 +1488,7 @@ onBeforeUnmount(() => {
               <button v-if="!uploadConflict" class="primary" @click="continueUpload('retry')">{{ pausedUpload.reason ? '重试上传' : '继续上传' }}</button>
               <button v-if="uploadConflict && canCompare" :class="{ primary: !comparison }" @click="read(uploadConflict, 'compare')">{{ comparison ? '重新核对' : '核对内容' }}</button>
               <button v-if="uploadConflict || pausedUpload.reason" :class="{ primary: uploadConflict && (!canCompare || comparison === 'different') }" @click="ask('uploadAs')">换名上传</button>
+              <button v-if="uploadConflict?.kind === 'file'" @click="continueUpload('overwrite')">覆盖并保留旧版本</button>
               <button v-if="pausedUpload.remaining.length > 1" :class="{ primary: comparison === 'same' }" @click="continueUpload('skip')">跳过并继续</button>
               <button v-else-if="comparison === 'same'" class="primary" @click="pausedUpload = undefined">保留主机文件</button>
               <button v-if="comparison !== 'same' || pausedUpload.remaining.length > 1" @click="pausedUpload = undefined">清空队列</button>
@@ -1575,6 +1623,17 @@ onBeforeUnmount(() => {
             </p>
             <p v-if="selected">修改时间<br />{{ when(selected) }}</p>
             <p v-if="selected?.mode">权限<br />{{ selected.mode }}</p>
+            <form v-if="selected && !place.trash" class="mode-form" @submit.prevent="saveMode">
+              <label>修改权限<input v-model="modeDraft" maxlength="4" aria-label="八进制权限" /></label>
+              <button :disabled="busy">保存权限</button>
+            </form>
+            <div v-if="selected?.kind === 'file' && versions.length" class="versions">
+              <p>历史版本</p>
+              <button v-for="item in versions" :key="item.id" :disabled="busy" @click="restoreVersion(item.id)">
+                {{ new Date(item.created * 1000).toLocaleString() }} · {{ bytes(item.size) }}
+              </button>
+            </div>
+            <button v-if="favoriteTarget" :disabled="busy" @click="saveFavorite(favoriteTarget, !favorite)">{{ favorite ? '取消收藏' : '收藏' }}</button>
             <p v-if="inspected && selected?.kind === 'folder'">大小<br />{{ bytes(inspected.size) }} · {{ inspected.files }} 项</p>
             <p v-if="place.trash && selected">原位置<br />/{{ (selected as TrashItem).original }}</p>
             <p v-if="selection.length > 1">已选 {{ selection.length }} 项<br />{{ bytes(selectedBytes) }}</p>
@@ -1611,6 +1670,7 @@ onBeforeUnmount(() => {
           <h3>{{ mode === 'preview' ? selected?.name : dialogTitles[mode] }}</h3>
           <template v-if="mode === 'preview'"
             ><img v-if="imageURL" :src="imageURL" :alt="selected?.name" />
+            <iframe v-else-if="pdfURL" :src="pdfURL" title="PDF 预览" class="pdf-preview" />
             <pre v-else>{{ preview }}</pre>
           </template>
           <template v-else-if="copyDialog">
