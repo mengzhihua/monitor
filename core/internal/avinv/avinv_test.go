@@ -21,9 +21,20 @@ func TestParseFreshclamDir(t *testing.T) {
 	}
 }
 
+// macOS sockaddr_un paths are limited to 104 bytes, so mock sockets cannot live
+// under the long per-test TempDir names.
+func shortUnixSocket(t *testing.T, name string) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "av")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return filepath.Join(dir, name)
+}
+
 func TestUnixListeningRequiresLiveSocket(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "clamd.ctl")
+	path := shortUnixSocket(t, "c.ctl")
 	if unixListening(path) {
 		t.Fatal("missing socket reported as listening")
 	}
@@ -33,12 +44,13 @@ func TestUnixListeningRequiresLiveSocket(t *testing.T) {
 	if unixListening(path) {
 		t.Fatal("stale socket file reported as listening")
 	}
-	ln, err := net.Listen("unix", path+".live")
+	live := shortUnixSocket(t, "c.live")
+	ln, err := net.Listen("unix", live)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer ln.Close()
-	if !unixListening(path + ".live") {
+	if !unixListening(live) {
 		t.Fatal("live unix listener not detected")
 	}
 }
