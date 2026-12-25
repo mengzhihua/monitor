@@ -4,7 +4,7 @@ import type { PlatformInfo } from '../../api/plugins/types'
 import { canOpenDesktop, pluginAccess } from '../plugins/model/pluginPolicy'
 import type { WorkspaceScope } from './model/workspaceScope'
 
-export type WorkspaceId = 'setup' | 'operations' | 'charts' | 'services' | 'alarms' | 'rules' | 'functions' | 'logs' | 'files' | 'shell' | 'ai' | 'weights' | 'contexts' | 'nodes' | 'hub' | 'cloud' | 'templates' | 'config' | 'plugins' | 'backups' | 'scheduler' | 'containers' | 'storage' | 'shares' | 'downloads' | 'network' | 'advisor' | 'photos' | 'media' | 'usb' | 'info' | 'ups' | 'snapshots' | 'resources' | 'accounts' | 'ddns' | 'proxy' | 'iscsi' | 'firewall' | 'snmp' | 'rsync' | 'vpn' | 'dhcp' | 'dns' | 'bonjour' | 'ldap' | 'quota' | 'afp' | 'printers' | 'dlna' | 'autoblock' | 'mail' | 'ntp' | 'syslog' | `appui-${string}`
+export type WorkspaceId = 'setup' | 'operations' | 'charts' | 'services' | 'alarms' | 'rules' | 'functions' | 'logs' | 'files' | 'shell' | 'ai' | 'weights' | 'contexts' | 'nodes' | 'hub' | 'cloud' | 'templates' | 'config' | 'plugins' | 'backups' | 'scheduler' | 'containers' | 'storage' | 'shares' | 'downloads' | 'network' | 'advisor' | 'photos' | 'media' | 'usb' | 'info' | 'ups' | 'snapshots' | 'resources' | 'accounts' | 'ddns' | 'proxy' | 'iscsi' | 'firewall' | 'snmp' | 'rsync' | 'vpn' | 'dhcp' | 'dns' | 'bonjour' | 'ldap' | 'quota' | 'afp' | 'printers' | 'dlna' | 'autoblock' | 'mail' | 'ntp' | 'syslog' | 'ftp' | 'radius' | 'tftp' | `appui-${string}`
 export interface ModuleContext { hub: boolean; admin: boolean; personal: boolean; authenticated: boolean; functions: number; logs: boolean; platform?: PlatformInfo }
 export interface WorkspaceModule {
   id: WorkspaceId; label: string; title: string; description: string
@@ -72,6 +72,9 @@ export const modules: WorkspaceModule[] = [
   { id: 'mail', scope: 'local', label: '邮件', title: '本机邮件服务', description: 'SMTP/IMAP 监听与域名', group: '管理', available: c => c.admin && c.personal && c.authenticated, component: lazyModule(() => import('../appliance/MailWorkspace.vue')) },
   { id: 'ntp', scope: 'local', label: 'NTP 服务', title: '本机 NTP 服务', description: '监听状态与上游服务器', group: '管理', available: c => c.admin && c.personal && c.authenticated, component: lazyModule(() => import('../appliance/NtpWorkspace.vue')) },
   { id: 'syslog', scope: 'local', label: 'Syslog', title: '本机 Syslog', description: '监听状态与转发目标', group: '管理', available: c => c.admin && c.personal && c.authenticated, component: lazyModule(() => import('../appliance/SyslogWorkspace.vue')) },
+  { id: 'ftp', scope: 'local', label: 'FTP', title: '本机 FTP', description: '监听状态与访问设置', group: '管理', available: c => c.admin && c.personal && c.authenticated, component: lazyModule(() => import('../appliance/FtpWorkspace.vue')) },
+  { id: 'radius', scope: 'local', label: 'RADIUS', title: '本机 RADIUS', description: '监听状态与客户端', group: '管理', available: c => c.admin && c.personal && c.authenticated, component: lazyModule(() => import('../appliance/RadiusWorkspace.vue')) },
+  { id: 'tftp', scope: 'local', label: 'TFTP', title: '本机 TFTP', description: '监听状态与根目录', group: '管理', available: c => c.admin && c.personal && c.authenticated, component: lazyModule(() => import('../appliance/TftpWorkspace.vue')) },
   { id: 'config', scope: 'local', label: '配置', title: '配置：本机与节点', description: '采集器、设备与节点配置', group: '管理', available: c => c.admin, component: lazyModule(() => import('../../components/ConfigPanel.vue')) },
 ]
 

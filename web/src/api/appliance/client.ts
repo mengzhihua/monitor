@@ -81,6 +81,9 @@ export interface AutoBlockSnapshot { available: boolean; jails: { name: string; 
 export interface MailSnapshot { hostname?: string; domain?: string; destinations: string[]; services: { name: string; port: number; listening: boolean }[]; reason?: string }
 export interface NtpServerSnapshot { listening: boolean; engine?: string; servers: string[]; allow: string[]; reason?: string }
 export interface SyslogSnapshot { listening_udp: boolean; listening_tcp: boolean; engine?: string; forwards: string[]; reason?: string }
+export interface FtpSnapshot { listening: boolean; engine?: string; port: number; anonymous: boolean; tls: boolean; root?: string; reason?: string }
+export interface RadiusSnapshot { listening_auth: boolean; listening_acct: boolean; listen_available: boolean; clients: { name: string; address?: string }[]; reason?: string }
+export interface TftpSnapshot { listening: boolean; listen_available: boolean; root?: string; reason?: string }
 export interface ShareSnapshot {
   file_root: string
   services: ShareService[]
@@ -135,4 +138,7 @@ export const applianceApi = {
   mail: (signal?: AbortSignal) => get<MailSnapshot>('/api/v1/mail', signal),
   ntpServer: (signal?: AbortSignal) => get<NtpServerSnapshot>('/api/v1/ntp-server', signal),
   syslog: (signal?: AbortSignal) => get<SyslogSnapshot>('/api/v1/syslog', signal),
+  ftp: (signal?: AbortSignal) => get<FtpSnapshot>('/api/v1/ftp', signal),
+  radius: (signal?: AbortSignal) => get<RadiusSnapshot>('/api/v1/radius', signal),
+  tftp: (signal?: AbortSignal) => get<TftpSnapshot>('/api/v1/tftp', signal),
 }
