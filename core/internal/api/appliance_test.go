@@ -268,6 +268,18 @@ func TestBackupSchedulerAndContainersAPI(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("bonjour: %d %s", code, body)
 	}
+	code, body = pluginRequest(t, ts.URL+"/api/v1/ldap", "alice-admin", "")
+	if code != 200 {
+		t.Fatalf("ldap: %d %s", code, body)
+	}
+	code, body = pluginRequest(t, ts.URL+"/api/v1/quotas", "alice-admin", "")
+	if code != 200 {
+		t.Fatalf("quotas: %d %s", code, body)
+	}
+	code, body = pluginRequest(t, ts.URL+"/api/v1/afp", "alice-admin", "")
+	if code != 200 {
+		t.Fatalf("afp: %d %s", code, body)
+	}
 }
 
 func pluginZip(t *testing.T) []byte {

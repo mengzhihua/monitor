@@ -4,7 +4,7 @@ import type { PlatformInfo } from '../../api/plugins/types'
 import { canOpenDesktop, pluginAccess } from '../plugins/model/pluginPolicy'
 import type { WorkspaceScope } from './model/workspaceScope'
 
-export type WorkspaceId = 'setup' | 'operations' | 'charts' | 'services' | 'alarms' | 'rules' | 'functions' | 'logs' | 'files' | 'shell' | 'ai' | 'weights' | 'contexts' | 'nodes' | 'hub' | 'cloud' | 'templates' | 'config' | 'plugins' | 'backups' | 'scheduler' | 'containers' | 'storage' | 'shares' | 'downloads' | 'network' | 'advisor' | 'photos' | 'media' | 'usb' | 'info' | 'ups' | 'snapshots' | 'resources' | 'accounts' | 'ddns' | 'proxy' | 'iscsi' | 'firewall' | 'snmp' | 'rsync' | 'vpn' | 'dhcp' | 'dns' | 'bonjour' | `appui-${string}`
+export type WorkspaceId = 'setup' | 'operations' | 'charts' | 'services' | 'alarms' | 'rules' | 'functions' | 'logs' | 'files' | 'shell' | 'ai' | 'weights' | 'contexts' | 'nodes' | 'hub' | 'cloud' | 'templates' | 'config' | 'plugins' | 'backups' | 'scheduler' | 'containers' | 'storage' | 'shares' | 'downloads' | 'network' | 'advisor' | 'photos' | 'media' | 'usb' | 'info' | 'ups' | 'snapshots' | 'resources' | 'accounts' | 'ddns' | 'proxy' | 'iscsi' | 'firewall' | 'snmp' | 'rsync' | 'vpn' | 'dhcp' | 'dns' | 'bonjour' | 'ldap' | 'quota' | 'afp' | `appui-${string}`
 export interface ModuleContext { hub: boolean; admin: boolean; personal: boolean; authenticated: boolean; functions: number; logs: boolean; platform?: PlatformInfo }
 export interface WorkspaceModule {
   id: WorkspaceId; label: string; title: string; description: string
@@ -63,6 +63,9 @@ export const modules: WorkspaceModule[] = [
   { id: 'dhcp', scope: 'local', label: 'DHCP', title: '本机 DHCP', description: '地址池与租约', group: '管理', available: c => c.admin && c.personal && c.authenticated, component: lazyModule(() => import('../appliance/DhcpWorkspace.vue')) },
   { id: 'dns', scope: 'local', label: 'DNS 服务', title: '本机 DNS 服务', description: '监听状态与 BIND 区域', group: '管理', available: c => c.admin && c.personal && c.authenticated, component: lazyModule(() => import('../appliance/DnsWorkspace.vue')) },
   { id: 'bonjour', scope: 'local', label: 'Bonjour', title: '本机 Bonjour', description: 'Avahi 服务文件', group: '管理', available: c => c.admin && c.personal && c.authenticated, component: lazyModule(() => import('../appliance/BonjourWorkspace.vue')) },
+  { id: 'ldap', scope: 'local', label: 'LDAP', title: '本机 LDAP', description: '监听状态与目录后缀', group: '管理', available: c => c.admin && c.personal && c.authenticated, component: lazyModule(() => import('../appliance/LdapWorkspace.vue')) },
+  { id: 'quota', scope: 'local', label: '配额', title: '本机配额', description: '用户磁盘配额', group: '管理', available: c => c.admin && c.personal && c.authenticated, component: lazyModule(() => import('../appliance/QuotaWorkspace.vue')) },
+  { id: 'afp', scope: 'local', label: 'AFP', title: '本机 AFP', description: 'AFP 监听与共享', group: '管理', available: c => c.admin && c.personal && c.authenticated, component: lazyModule(() => import('../appliance/AfpWorkspace.vue')) },
   { id: 'config', scope: 'local', label: '配置', title: '配置：本机与节点', description: '采集器、设备与节点配置', group: '管理', available: c => c.admin, component: lazyModule(() => import('../../components/ConfigPanel.vue')) },
 ]
 

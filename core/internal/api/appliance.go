@@ -12,6 +12,7 @@ import (
 
 	"github.com/mengzhihua/monitor/core/internal/accounts"
 	"github.com/mengzhihua/monitor/core/internal/advisor"
+	"github.com/mengzhihua/monitor/core/internal/afpinv"
 	"github.com/mengzhihua/monitor/core/internal/avahi"
 	"github.com/mengzhihua/monitor/core/internal/containers"
 	"github.com/mengzhihua/monitor/core/internal/ddns"
@@ -20,9 +21,11 @@ import (
 	"github.com/mengzhihua/monitor/core/internal/firewall"
 	"github.com/mengzhihua/monitor/core/internal/hostinfo"
 	"github.com/mengzhihua/monitor/core/internal/iscsi"
+	"github.com/mengzhihua/monitor/core/internal/ldapinv"
 	"github.com/mengzhihua/monitor/core/internal/library"
 	"github.com/mengzhihua/monitor/core/internal/netinfo"
 	"github.com/mengzhihua/monitor/core/internal/proxyinv"
+	"github.com/mengzhihua/monitor/core/internal/quotainv"
 	"github.com/mengzhihua/monitor/core/internal/resmon"
 	"github.com/mengzhihua/monitor/core/internal/rsyncd"
 	"github.com/mengzhihua/monitor/core/internal/scheduler"
@@ -67,6 +70,9 @@ func (s *Server) registerApplianceRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/v1/dhcp", s.handleDHCP)
 	m.HandleFunc("GET /api/v1/dns-server", s.handleDNSServer)
 	m.HandleFunc("GET /api/v1/bonjour", s.handleBonjour)
+	m.HandleFunc("GET /api/v1/ldap", s.handleLDAPInventory)
+	m.HandleFunc("GET /api/v1/quotas", s.handleQuotas)
+	m.HandleFunc("GET /api/v1/afp", s.handleAFP)
 }
 
 func (s *Server) allowAppliance(w http.ResponseWriter, r *http.Request) bool {
@@ -405,6 +411,27 @@ func (s *Server) handleBonjour(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, avahi.Inspect())
+}
+
+func (s *Server) handleLDAPInventory(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	writeJSON(w, ldapinv.Inspect())
+}
+
+func (s *Server) handleQuotas(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	writeJSON(w, quotainv.Inspect())
+}
+
+func (s *Server) handleAFP(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	writeJSON(w, afpinv.Inspect())
 }
 
 func (s *Server) schedulerFunctions() []string {
