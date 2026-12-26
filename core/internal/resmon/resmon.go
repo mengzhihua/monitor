@@ -3,7 +3,6 @@ package resmon
 
 import (
 	"context"
-	"math"
 	"sort"
 	"time"
 
@@ -11,7 +10,6 @@ import (
 	"github.com/shirou/gopsutil/v4/disk"
 	"github.com/shirou/gopsutil/v4/mem"
 	gnet "github.com/shirou/gopsutil/v4/net"
-	"github.com/shirou/gopsutil/v4/process"
 )
 
 type DiskIO struct {
@@ -88,47 +86,21 @@ func Inspect(ctx context.Context, recentCPU *float64) Snapshot {
 }
 
 type candidate struct {
-	proc            *process.Process
+	pid             int32
+	name            string
 	cpu             float64
 	memory          uint64
 	cpuOK, memoryOK bool
 }
 
-func (s *Snapshot) inspectProcesses(ctx context.Context) {
-	if ctx.Err() != nil {
-		return
-	}
-	procs, err := process.ProcessesWithContext(ctx)
-	if err != nil {
-		return
-	}
-	rows := make([]candidate, 0, len(procs))
-	for _, proc := range procs {
-		if ctx.Err() != nil {
-			return
-		}
-		row := candidate{proc: proc}
-		if pct, err := proc.CPUPercentWithContext(ctx); err == nil && pct >= 0 && !math.IsNaN(pct) && !math.IsInf(pct, 0) {
-			row.cpu, row.cpuOK = pct, true
-		}
-		if info, err := proc.MemoryInfoWithContext(ctx); err == nil && info != nil {
-			row.memory, row.memoryOK = info.RSS, true
-		}
-		if row.cpuOK || row.memoryOK {
-			rows = append(rows, row)
-		}
-	}
-	s.rankProcesses(ctx, rows, 20, func(p *process.Process) string {
-		name, _ := p.NameWithContext(ctx)
-		return name
-	})
-}
-
-func (s *Snapshot) rankProcesses(ctx context.Context, rows []candidate, limit int, name func(*process.Process) string) {
+func (s *Snapshot) rankProcesses(ctx context.Context, rows []candidate, limit int, lookup func(int32) string) {
 	// Each rank is computed over all readable rows. Defer potentially expensive
 	// name lookups until selection, once per PID in the union of the two lists.
 	detail := func(row candidate) Proc {
-		return Proc{PID: row.proc.Pid, Name: name(row.proc), CPU: row.cpu, Memory: row.memory,
+		if lookup != nil {
+			row.name = lookup(row.pid)
+		}
+		return Proc{PID: row.pid, Name: row.name, CPU: row.cpu, Memory: row.memory,
 			CPUUnavailable: !row.cpuOK, MemoryUnavailable: !row.memoryOK}
 	}
 	sort.Slice(rows, func(i, j int) bool {
@@ -142,7 +114,7 @@ func (s *Snapshot) rankProcesses(ctx context.Context, rows []candidate, limit in
 		if a.memory != b.memory {
 			return a.memory > b.memory
 		}
-		return a.proc.Pid < b.proc.Pid
+		return a.pid < b.pid
 	})
 	selected := make(map[int32]bool, limit)
 	for _, row := range rows[:min(limit, len(rows))] {
@@ -152,7 +124,7 @@ func (s *Snapshot) rankProcesses(ctx context.Context, rows []candidate, limit in
 		if !row.cpuOK {
 			break
 		}
-		selected[row.proc.Pid] = true
+		selected[row.pid] = true
 		s.Processes = append(s.Processes, detail(row))
 	}
 	sort.Slice(rows, func(i, j int) bool {
@@ -163,14 +135,14 @@ func (s *Snapshot) rankProcesses(ctx context.Context, rows []candidate, limit in
 		if a.memory != b.memory {
 			return a.memory > b.memory
 		}
-		return a.proc.Pid < b.proc.Pid
+		return a.pid < b.pid
 	})
 	for _, row := range rows[:min(limit, len(rows))] {
 		if ctx.Err() != nil || !row.memoryOK {
 			return
 		}
-		s.MemoryPIDs = append(s.MemoryPIDs, row.proc.Pid)
-		if !selected[row.proc.Pid] {
+		s.MemoryPIDs = append(s.MemoryPIDs, row.pid)
+		if !selected[row.pid] {
 			s.MemoryOnly = append(s.MemoryOnly, detail(row))
 		}
 	}

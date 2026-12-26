@@ -4,8 +4,6 @@ import (
 	"context"
 	"slices"
 	"testing"
-
-	"github.com/shirou/gopsutil/v4/process"
 )
 
 func TestInspectHasMemoryAndProcesses(t *testing.T) {
@@ -39,17 +37,17 @@ func TestInspectHasMemoryAndProcesses(t *testing.T) {
 
 func TestIndependentProcessRanks(t *testing.T) {
 	rows := []candidate{
-		{proc: &process.Process{Pid: 1}, cpu: 120, cpuOK: true},
-		{proc: &process.Process{Pid: 2}, cpu: 10, memory: 60, cpuOK: true, memoryOK: true},
-		{proc: &process.Process{Pid: 3}, cpu: 0, memory: 100, cpuOK: true, memoryOK: true},
-		{proc: &process.Process{Pid: 4}, memory: 120, memoryOK: true},
-		{proc: &process.Process{Pid: 5}, cpu: 10, memory: 10, cpuOK: true, memoryOK: true},
-		{proc: &process.Process{Pid: 6}, cpu: 1, memory: 10, cpuOK: true, memoryOK: true},
+		{pid: 1, cpu: 120, cpuOK: true},
+		{pid: 2, cpu: 10, memory: 60, cpuOK: true, memoryOK: true},
+		{pid: 3, cpu: 0, memory: 100, cpuOK: true, memoryOK: true},
+		{pid: 4, memory: 120, memoryOK: true},
+		{pid: 5, cpu: 10, memory: 10, cpuOK: true, memoryOK: true},
+		{pid: 6, cpu: 1, memory: 10, cpuOK: true, memoryOK: true},
 	}
 	var s Snapshot
 	var lookedUp []int32
-	s.rankProcesses(t.Context(), rows, 3, func(p *process.Process) string {
-		lookedUp = append(lookedUp, p.Pid)
+	s.rankProcesses(t.Context(), rows, 3, func(pid int32) string {
+		lookedUp = append(lookedUp, pid)
 		return "worker"
 	})
 	if len(s.Processes) != 3 || s.Processes[0].PID != 1 || s.Processes[1].PID != 2 || s.Processes[2].PID != 5 ||
