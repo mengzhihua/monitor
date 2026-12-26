@@ -352,6 +352,18 @@ func TestBackupSchedulerAndContainersAPI(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("timemachine: %d %s", code, body)
 	}
+	code, body = pluginRequest(t, ts.URL+"/api/v1/wsd", "alice-admin", "")
+	if code != 200 {
+		t.Fatalf("wsd: %d %s", code, body)
+	}
+	code, body = pluginRequest(t, ts.URL+"/api/v1/mariadb", "alice-admin", "")
+	if code != 200 {
+		t.Fatalf("mariadb: %d %s", code, body)
+	}
+	code, body = pluginRequest(t, ts.URL+"/api/v1/web-station", "alice-admin", "")
+	if code != 200 {
+		t.Fatalf("web-station: %d %s", code, body)
+	}
 }
 
 func pluginZip(t *testing.T) []byte {

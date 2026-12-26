@@ -93,6 +93,9 @@ export interface LockoutSnapshot { enabled: boolean; engine?: string; deny?: num
 export interface SmbSnapshot { listening: boolean; netbios: boolean; workgroup?: string; server_name?: string; min_protocol?: string; max_protocol?: string; signing?: string; shares: { name: string; path?: string; guest?: boolean }[]; reason?: string }
 export interface NfsSnapshot { listening: boolean; rpcbind: boolean; versions: string[]; exports: { path: string; clients?: string }[]; reason?: string }
 export interface TimeMachineSnapshot { enabled: boolean; afp_listening: boolean; smb_listening: boolean; targets: { name: string; protocol: string; path?: string }[]; reason?: string }
+export interface WsdSnapshot { listening: boolean; listen_available: boolean; engine?: string; hostname?: string; workgroup?: string; reason?: string }
+export interface MariadbSnapshot { listening: boolean; port: number; bind_address?: string; socket?: string; datadir?: string; engine?: string; reason?: string }
+export interface WebStationSnapshot { listening_http: boolean; listening_https: boolean; sites: { name: string; listen: string[]; root?: string; engine: string }[]; php_sockets: string[]; reason?: string }
 export interface ShareSnapshot {
   file_root: string
   services: ShareService[]
@@ -159,4 +162,7 @@ export const applianceApi = {
   smb: (signal?: AbortSignal) => get<SmbSnapshot>('/api/v1/smb', signal),
   nfs: (signal?: AbortSignal) => get<NfsSnapshot>('/api/v1/nfs', signal),
   timeMachine: (signal?: AbortSignal) => get<TimeMachineSnapshot>('/api/v1/timemachine', signal),
+  wsd: (signal?: AbortSignal) => get<WsdSnapshot>('/api/v1/wsd', signal),
+  mariadb: (signal?: AbortSignal) => get<MariadbSnapshot>('/api/v1/mariadb', signal),
+  webStation: (signal?: AbortSignal) => get<WebStationSnapshot>('/api/v1/web-station', signal),
 }

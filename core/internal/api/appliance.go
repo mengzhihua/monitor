@@ -31,6 +31,7 @@ import (
 	"github.com/mengzhihua/monitor/core/internal/library"
 	"github.com/mengzhihua/monitor/core/internal/lockinv"
 	"github.com/mengzhihua/monitor/core/internal/mailinv"
+	"github.com/mengzhihua/monitor/core/internal/mariadbinv"
 	"github.com/mengzhihua/monitor/core/internal/netinfo"
 	"github.com/mengzhihua/monitor/core/internal/nfsinv"
 	"github.com/mengzhihua/monitor/core/internal/ntpinv"
@@ -53,6 +54,8 @@ import (
 	"github.com/mengzhihua/monitor/core/internal/ups"
 	"github.com/mengzhihua/monitor/core/internal/vpninv"
 	"github.com/mengzhihua/monitor/core/internal/webdavinv"
+	"github.com/mengzhihua/monitor/core/internal/webinv"
+	"github.com/mengzhihua/monitor/core/internal/wsdinv"
 )
 
 func (s *Server) registerApplianceRoutes(m *http.ServeMux) {
@@ -109,6 +112,9 @@ func (s *Server) registerApplianceRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/v1/smb", s.handleSMB)
 	m.HandleFunc("GET /api/v1/nfs", s.handleNFS)
 	m.HandleFunc("GET /api/v1/timemachine", s.handleTimeMachine)
+	m.HandleFunc("GET /api/v1/wsd", s.handleWSD)
+	m.HandleFunc("GET /api/v1/mariadb", s.handleMariaDB)
+	m.HandleFunc("GET /api/v1/web-station", s.handleWebStation)
 }
 
 func (s *Server) allowAppliance(w http.ResponseWriter, r *http.Request) bool {
@@ -594,6 +600,27 @@ func (s *Server) handleTimeMachine(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, tminv.Inspect())
+}
+
+func (s *Server) handleWSD(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	writeJSON(w, wsdinv.Inspect())
+}
+
+func (s *Server) handleMariaDB(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	writeJSON(w, mariadbinv.Inspect())
+}
+
+func (s *Server) handleWebStation(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	writeJSON(w, webinv.Inspect())
 }
 
 func (s *Server) schedulerFunctions() []string {
