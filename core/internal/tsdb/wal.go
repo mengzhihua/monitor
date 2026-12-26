@@ -11,81 +11,128 @@ import (
 	"sync"
 )
 
-// walFile is a per-sample log of points accepted after the last successful
-// checkpoint. Recovery replays it and skips timestamps the checkpoint or a
-// raw block already holds. The log is fsynced about once a second and again
-// before a checkpoint truncates the prefix that image covers.
-const walFile = "wal.v1"
-
+// Keep the v1 format so both older servers and pre-upgrade backups can read
+// every full-resolution timestamp and float. The WAL is synced once per
+// second when changed, and before discarding checkpointed records.
 const (
-	walMagic    = "MWAL"
-	walVersion  = 1
+	walFile     = "wal.v1"
+	walMagic    = "MWAL\x01"
 	walHeader   = 5
 	walMaxIDLen = 4096
+	walBuffer   = 64 << 10 // larger than the largest legal record
 )
 
-type walRec struct {
-	id string
-	ts int64
-	v  float64
-}
-
 type walLog struct {
-	mu   sync.Mutex
-	path string
-	f    *os.File
-	bw   *bufio.Writer
+	mu    sync.Mutex
+	path  string
+	f     *os.File
+	bw    *bufio.Writer
+	dirty bool
 }
 
-func openWAL(dir string) (*walLog, error) {
-	path := filepath.Join(dir, walFile)
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o640)
+// Replay and locate the end of the last complete record in one buffered
+// pass. Only an incomplete tail is discarded. Never truncate on an I/O error.
+func (s *Store) openWAL() (*walLog, error) {
+	path := filepath.Join(s.opt.Dir, walFile)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0640)
 	if err != nil {
 		return nil, err
 	}
+	defer func() {
+		if f != nil {
+			f.Close()
+		}
+	}()
 	st, err := f.Stat()
 	if err != nil {
-		f.Close()
 		return nil, err
 	}
-	if st.Size() == 0 {
-		if _, err := f.Write([]byte{walMagic[0], walMagic[1], walMagic[2], walMagic[3], walVersion}); err != nil {
-			f.Close()
+	end, err := s.replayWAL(f, st.Size())
+	if err != nil {
+		return nil, err
+	}
+	dirty := end != st.Size() || end == 0
+	if end < st.Size() {
+		if err = f.Truncate(end); err != nil {
 			return nil, err
 		}
-	} else if end, err := walValidEnd(f, st.Size()); err != nil {
-		f.Close()
-		return nil, err
-	} else if end < st.Size() {
-		// A torn tail must not stay in front of records appended on the next
-		// run. Recovery stops at the first short record, so anything written
-		// after the tear would never be replayed.
-		if err := f.Truncate(end); err != nil {
-			f.Close()
+	}
+	if end == 0 {
+		if _, err = f.WriteAt([]byte(walMagic), 0); err != nil {
 			return nil, err
 		}
-		if end == 0 {
-			if _, err := f.Seek(0, io.SeekStart); err != nil {
-				f.Close()
-				return nil, err
-			}
-			if _, err := f.Write([]byte{walMagic[0], walMagic[1], walMagic[2], walMagic[3], walVersion}); err != nil {
-				f.Close()
-				return nil, err
-			}
-		}
 	}
-	if _, err := f.Seek(0, io.SeekEnd); err != nil {
-		f.Close()
+	if _, err = f.Seek(0, io.SeekEnd); err != nil {
 		return nil, err
 	}
-	return &walLog{path: path, f: f, bw: bufio.NewWriterSize(f, 64*1024)}, nil
+	// A crash before the rename leaves an unused tail beside the complete
+	// log. Do not follow links or truncate a possibly aliased file.
+	tmp := path + ".tmp"
+	if info, e := os.Lstat(tmp); e == nil && info.Mode().IsRegular() && st.Size() >= walHeader {
+		if e = os.Remove(tmp); e != nil {
+			s.log.Warn("tsdb: pending WAL cleanup", "err", e)
+		}
+	}
+	w := &walLog{path: path, f: f, bw: bufio.NewWriterSize(f, walBuffer), dirty: dirty}
+	f = nil // owned by w
+	return w, nil
+}
+
+func (s *Store) replayWAL(f *os.File, size int64) (int64, error) {
+	if size < walHeader {
+		return 0, nil
+	}
+	r := bufio.NewReaderSize(f, walBuffer)
+	header, err := r.Peek(walHeader)
+	if err != nil {
+		return 0, err
+	}
+	if string(header) != walMagic {
+		return 0, fmt.Errorf("wal: bad header")
+	}
+	r.Discard(walHeader)
+	off := int64(walHeader)
+	count := 0
+	for size-off >= 2 {
+		prefix, err := r.Peek(2)
+		if err != nil {
+			return 0, err
+		}
+		n := int(binary.LittleEndian.Uint16(prefix))
+		length := 2 + n + 16
+		if n == 0 || n > walMaxIDLen || int64(length) > size-off {
+			break
+		}
+		record, err := r.Peek(length)
+		if err != nil {
+			return 0, err
+		}
+		// Startup is single-threaded and s.wal is still nil. Reuse the stable
+		// string already owned by the series instead of retaining the read buffer.
+		name := record[2 : 2+n]
+		var id string
+		if sr := s.series[string(name)]; sr != nil {
+			id = sr.id
+		} else {
+			id = string(name)
+		}
+		ts := int64(binary.LittleEndian.Uint64(record[2+n:]))
+		value := math.Float64frombits(binary.LittleEndian.Uint64(record[10+n:]))
+		s.Append(id, ts, value)
+		r.Discard(length)
+		off += int64(length)
+		count++
+	}
+	if count > 0 {
+		// Even if a checkpoint already covered the entire log, the next flush
+		// must reclaim it. A crash can happen between publishing and truncating.
+		s.revision.Add(1)
+		s.log.Info("tsdb: wal replayed", "records", count)
+	}
+	return off, nil
 }
 
 func (w *walLog) append(id string, ts int64, v float64) error {
-	if w == nil {
-		return nil
-	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.appendLocked(id, ts, v)
@@ -95,43 +142,51 @@ func (w *walLog) appendLocked(id string, ts int64, v float64) error {
 	if len(id) == 0 || len(id) > walMaxIDLen {
 		return fmt.Errorf("wal: bad series id")
 	}
-	n := 2 + len(id) + 16
-	var stack [128]byte
-	buf := stack[:0]
-	if n > len(stack) {
-		buf = make([]byte, n)
-	} else {
-		buf = stack[:n]
+	if w.f == nil {
+		if err := w.reopen(); err != nil {
+			return err
+		}
 	}
-	binary.LittleEndian.PutUint16(buf[0:2], uint16(len(id)))
-	copy(buf[2:], id)
-	off := 2 + len(id)
-	binary.LittleEndian.PutUint64(buf[off:off+8], uint64(ts))
-	binary.LittleEndian.PutUint64(buf[off+8:off+16], math.Float64bits(v))
-	_, err := w.bw.Write(buf)
+	if w.bw.Available() < 2+len(id)+16 {
+		if err := w.bw.Flush(); err != nil {
+			return err
+		}
+	}
+	record := binary.LittleEndian.AppendUint16(w.bw.AvailableBuffer(), uint16(len(id)))
+	record = append(record, id...)
+	record = binary.LittleEndian.AppendUint64(record, uint64(ts))
+	record = binary.LittleEndian.AppendUint64(record, math.Float64bits(v))
+	w.dirty = true
+	_, err := w.bw.Write(record)
 	return err
 }
 
 func (w *walLog) sync() error {
-	if w == nil {
-		return nil
-	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.syncLocked()
 }
 
 func (w *walLog) syncLocked() error {
+	if w.f == nil {
+		if err := w.reopen(); err != nil {
+			return err
+		}
+	}
+	if !w.dirty {
+		return nil
+	}
 	if err := w.bw.Flush(); err != nil {
 		return err
 	}
-	return w.f.Sync()
+	if err := w.f.Sync(); err != nil {
+		return err
+	}
+	w.dirty = false
+	return nil
 }
 
 func (w *walLog) size() (int64, error) {
-	if w == nil {
-		return 0, nil
-	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if err := w.syncLocked(); err != nil {
@@ -144,12 +199,8 @@ func (w *walLog) size() (int64, error) {
 	return st.Size(), nil
 }
 
-// discardPrefix drops bytes before off, which must fall on a record boundary
-// (or the header). Bytes written after the checkpoint snapshot stay in the log.
+// off is captured on a record boundary before writing the checkpoint.
 func (w *walLog) discardPrefix(off int64) error {
-	if w == nil {
-		return nil
-	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if err := w.syncLocked(); err != nil {
@@ -159,156 +210,94 @@ func (w *walLog) discardPrefix(off int64) error {
 	if err != nil {
 		return err
 	}
-	if off < walHeader {
-		off = walHeader
+	if off <= walHeader {
+		return nil
 	}
 	if off > st.Size() {
-		off = st.Size()
+		return fmt.Errorf("wal: checkpoint offset past end")
 	}
-	tail := make([]byte, st.Size()-off)
-	if len(tail) > 0 {
-		if _, err := w.f.ReadAt(tail, off); err != nil {
+	if off == st.Size() {
+		// The common case: no writes arrived during the checkpoint. Keep the
+		// existing valid header and writer buffer, with no replacement file.
+		if err := w.f.Truncate(walHeader); err != nil {
 			return err
 		}
-	}
-	if err := w.f.Truncate(0); err != nil {
-		return err
-	}
-	if _, err := w.f.Seek(0, io.SeekStart); err != nil {
-		return err
-	}
-	if _, err := w.f.Write([]byte{walMagic[0], walMagic[1], walMagic[2], walMagic[3], walVersion}); err != nil {
-		return err
-	}
-	if len(tail) > 0 {
-		if _, err := w.f.Write(tail); err != nil {
+		if _, err := w.f.Seek(0, io.SeekEnd); err != nil {
 			return err
 		}
+		w.dirty = true
+		return w.syncLocked()
 	}
-	if err := w.f.Sync(); err != nil {
+	return w.keepTail(off, st.Size()-off)
+}
+
+// Concurrent writes are already durable in the old log. Stream them to a
+// new file instead of allocating the entire tail and truncating it in place.
+// Both the old and new file are valid against the published checkpoint.
+func (w *walLog) keepTail(off, n int64) error {
+	tmp := w.path + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
 		return err
 	}
-	if _, err := w.f.Seek(0, io.SeekEnd); err != nil {
+	defer os.Remove(tmp)
+	if _, err = f.WriteString(walMagic); err == nil {
+		_, err = io.CopyN(f, io.NewSectionReader(w.f, off, n), n)
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
 		return err
 	}
-	w.bw = bufio.NewWriterSize(w.f, 64*1024)
+	// Windows requires both handles closed for replacement. Reopen whichever
+	// complete file survived, including on a failed rename.
+	if err = w.f.Close(); err == nil {
+		err = os.Rename(tmp, w.path)
+	}
+	w.f = nil
+	if e := w.reopen(); e != nil {
+		return e
+	}
+	if err != nil {
+		return err
+	}
+	return syncBlockDir(filepath.Dir(w.path))
+}
+
+func (w *walLog) reopen() error {
+	if w.bw == nil {
+		return os.ErrClosed
+	}
+	f, err := os.OpenFile(w.path, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	if _, err = f.Seek(0, io.SeekEnd); err != nil {
+		f.Close()
+		return err
+	}
+	w.f = f
+	w.bw.Reset(f)
 	return nil
 }
 
 func (w *walLog) close() error {
-	if w == nil || w.f == nil {
-		return nil
-	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	defer func() { w.bw = nil }()
+	if w.f == nil {
+		return nil
+	}
 	err := w.syncLocked()
-	if cErr := w.f.Close(); err == nil {
-		err = cErr
+	if closeErr := w.f.Close(); err == nil {
+		err = closeErr
 	}
 	w.f = nil
 	return err
-}
-
-// walValidEnd is the offset just past the last complete record. A short or
-// illegal record stops the scan; bytes at and after that offset are a torn tail.
-func walValidEnd(f *os.File, size int64) (int64, error) {
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return 0, err
-	}
-	r := bufio.NewReaderSize(f, 256*1024)
-	hdr := make([]byte, walHeader)
-	if _, err := io.ReadFull(r, hdr); err != nil {
-		if err == io.EOF || err == io.ErrUnexpectedEOF {
-			return 0, nil
-		}
-		return 0, err
-	}
-	if string(hdr[:4]) != walMagic || hdr[4] != walVersion {
-		return 0, fmt.Errorf("wal: bad header")
-	}
-	off := int64(walHeader)
-	var idBuf [256]byte
-	var rest [16]byte
-	for off+2 <= size {
-		var lenBuf [2]byte
-		if _, err := io.ReadFull(r, lenBuf[:]); err != nil {
-			return off, nil
-		}
-		n := int(binary.LittleEndian.Uint16(lenBuf[:]))
-		if n == 0 || n > walMaxIDLen {
-			return off, nil
-		}
-		rec := int64(2 + n + 16)
-		if off+rec > size {
-			return off, nil
-		}
-		copied, err := io.CopyBuffer(io.Discard, io.LimitReader(r, int64(n)), idBuf[:])
-		if err != nil {
-			return 0, err
-		}
-		if copied != int64(n) {
-			return off, nil
-		}
-		if _, err := io.ReadFull(r, rest[:]); err != nil {
-			return off, nil
-		}
-		off += rec
-	}
-	return off, nil
-}
-
-func readWAL(path string) ([]walRec, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	defer f.Close()
-	hdr := make([]byte, walHeader)
-	if _, err := io.ReadFull(f, hdr); err != nil {
-		if err == io.EOF || err == io.ErrUnexpectedEOF {
-			return nil, nil
-		}
-		return nil, err
-	}
-	if string(hdr[:4]) != walMagic || hdr[4] != walVersion {
-		return nil, fmt.Errorf("wal: bad header")
-	}
-	var out []walRec
-	for {
-		var lenBuf [2]byte
-		if _, err := io.ReadFull(f, lenBuf[:]); err != nil {
-			if err == io.EOF || err == io.ErrUnexpectedEOF {
-				return out, nil
-			}
-			return nil, err
-		}
-		n := int(binary.LittleEndian.Uint16(lenBuf[:]))
-		if n == 0 || n > walMaxIDLen {
-			return out, nil
-		}
-		id := make([]byte, n)
-		if _, err := io.ReadFull(f, id); err != nil {
-			if err == io.EOF || err == io.ErrUnexpectedEOF {
-				return out, nil
-			}
-			return nil, err
-		}
-		var rest [16]byte
-		if _, err := io.ReadFull(f, rest[:]); err != nil {
-			if err == io.EOF || err == io.ErrUnexpectedEOF {
-				return out, nil
-			}
-			return nil, err
-		}
-		out = append(out, walRec{
-			id: string(id),
-			ts: int64(binary.LittleEndian.Uint64(rest[:8])),
-			v:  math.Float64frombits(binary.LittleEndian.Uint64(rest[8:])),
-		})
-	}
 }
 
 func (s *Store) walWrite(id string, ts int64, v float64) {
@@ -339,18 +328,4 @@ func (s *Store) walDiscard(off int64) error {
 		return nil
 	}
 	return s.wal.discardPrefix(off)
-}
-
-func (s *Store) replayWAL() error {
-	recs, err := readWAL(filepath.Join(s.opt.Dir, walFile))
-	if err != nil {
-		return err
-	}
-	for _, r := range recs {
-		s.Append(r.id, r.ts, r.v)
-	}
-	if len(recs) > 0 {
-		s.log.Info("tsdb: wal replayed", "records", len(recs))
-	}
-	return nil
 }

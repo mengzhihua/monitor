@@ -126,12 +126,23 @@ func TestBackupSchedulerAndContainersAPI(t *testing.T) {
 	}
 	code, body = pluginRequest(t, ts.URL+"/api/v1/storage", "alice-admin", "")
 	var storage struct {
+		History struct {
+			Tiers []struct {
+				Tier int `json:"tier"`
+			} `json:"tiers"`
+			Persistence struct {
+				WALBytes int64 `json:"wal_bytes"`
+			} `json:"persistence"`
+		} `json:"history"`
 		Volumes []struct {
 			Mount string `json:"mount"`
 		} `json:"volumes"`
 	}
 	if code != 200 || json.Unmarshal([]byte(body), &storage) != nil || len(storage.Volumes) == 0 {
 		t.Fatalf("storage: %d %s", code, body)
+	}
+	if len(storage.History.Tiers) != 3 || storage.History.Tiers[0].Tier != 0 || storage.History.Persistence.WALBytes < 5 {
+		t.Fatal("local inventory lacks history storage totals")
 	}
 	code, body = pluginRequest(t, ts.URL+"/api/v1/shares", "alice-admin", "")
 	var shares struct {

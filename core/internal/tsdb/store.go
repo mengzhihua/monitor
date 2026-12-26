@@ -66,13 +66,14 @@ func blockFile(dir string, start int64) string {
 }
 
 type series struct {
-	id     string
-	mu     sync.Mutex
-	ts     []int64
-	vals   []float64
-	blocks []blockMeta // sorted by start
-	dirty  bool
-	last   int64 // newest timestamp ever accepted (buffer or flushed block)
+	id            string
+	mu            sync.Mutex
+	ts            []int64
+	vals          []float64
+	blocks        []blockMeta // sorted by start
+	archivedBytes int64       // sum of blocks, maintained under mu
+	dirty         bool
+	last          int64 // newest timestamp ever accepted (buffer or flushed block)
 	// flushMu serialises flushes of one series so blocks land in time order
 	// even when a checkpoint and a full-block flush race.
 	flushMu sync.Mutex
@@ -134,7 +135,8 @@ func Open(opt Options) (*Store, error) {
 	if err := s.loadCheckpoint(); err != nil {
 		return nil, err
 	}
-	if err := s.replayWAL(); err != nil {
+	w, err := s.openWAL()
+	if err != nil {
 		return nil, err
 	}
 	// A checkpoint written with larger rollup blocks can exceed today's
@@ -145,14 +147,11 @@ func Open(opt Options) (*Store, error) {
 		for _, sr := range tier.all() {
 			if len(sr.done) >= tier.spec.BlockSize {
 				if err := tier.flush(sr); err != nil {
+					_ = w.close()
 					return nil, err
 				}
 			}
 		}
-	}
-	w, err := openWAL(opt.Dir)
-	if err != nil {
-		return nil, err
 	}
 	s.wal = w
 	s.wg.Add(1)
@@ -187,6 +186,7 @@ func (s *Store) load(root string) error {
 		}
 		sr := s.getOrCreate(id)
 		sr.blocks = append(sr.blocks, meta)
+		sr.archivedBytes += meta.size
 		n++
 		return nil
 	})
@@ -557,6 +557,7 @@ func (s *Store) flushSeries(sr *series) error {
 	}
 	sr.mu.Lock()
 	sr.blocks = append(sr.blocks, meta)
+	sr.archivedBytes += meta.size
 	// A retention pass can drop a prefix while this block is written. Cutting
 	// by snapshot length then deletes samples that arrived in that window, or
 	// panics when the buffer is shorter. Those samples already advanced
@@ -647,6 +648,16 @@ func (sr *series) visibleEndLocked() int64 {
 func (s *Store) Flush() (flushErr error) {
 	s.flushMu.Lock()
 	defer s.flushMu.Unlock()
+	s.checkpointMu.Lock()
+	revision := s.revision.Load()
+	if revision == s.flushedRevision {
+		s.checkpointMu.Unlock()
+		s.persistenceMu.Lock()
+		s.persistence.LastChecked = time.Now().Unix()
+		s.persistence.Skipped++
+		s.persistenceMu.Unlock()
+		return nil
+	}
 	startedAt := time.Now()
 	started := startedAt.Unix()
 	defer func() {
@@ -658,15 +669,11 @@ func (s *Store) Flush() (flushErr error) {
 		}
 		s.persistence.LastCheckpoint = started
 		s.persistence.Finished = time.Now().Unix()
+		s.persistence.LastChecked = s.persistence.Finished
+		s.persistence.Written++
 		s.persistence.DurationSeconds = time.Since(startedAt).Seconds()
 		s.persistence.Error = ""
 	}()
-	s.checkpointMu.Lock()
-	revision := s.revision.Load()
-	if revision == s.flushedRevision {
-		s.checkpointMu.Unlock()
-		return nil
-	}
 	walOff, walErr := s.walSyncSize()
 	s.checkpointMu.Unlock()
 	if walErr != nil {
@@ -707,83 +714,11 @@ func (s *Store) loop() {
 			}
 		case <-gc.C:
 			s.enforceRetention()
-			for _, t := range s.tiers {
-				t.enforceRetention(time.Now())
-			}
-			s.revision.Add(1)
 		case <-cp:
 			if err := s.Flush(); err != nil {
 				s.log.Error("tsdb: checkpoint failed", "err", err)
 			}
 		}
-	}
-}
-
-func (s *Store) enforceRetention() {
-	s.checkpointMu.Lock()
-	defer s.checkpointMu.Unlock()
-	if s.opt.Retention <= 0 && s.opt.RetentionSize <= 0 {
-		return
-	}
-	cutoff := int64(0)
-	if s.opt.Retention > 0 {
-		cutoff = time.Now().Add(-s.opt.Retention).Unix()
-	}
-	s.mu.RLock()
-	all := make([]*series, 0, len(s.series))
-	for _, sr := range s.series {
-		all = append(all, sr)
-	}
-	s.mu.RUnlock()
-
-	type ref struct {
-		sr *series
-		b  blockMeta
-	}
-	var total int64
-	var refs []ref
-	for _, sr := range all {
-		sr.mu.Lock()
-		if cutoff > 0 {
-			n := sort.Search(len(sr.ts), func(i int) bool { return sr.ts[i] >= cutoff })
-			if n > 0 {
-				sr.ts = compactTail(sr.ts, n)
-				sr.vals = compactTail(sr.vals, n)
-				s.revision.Add(1)
-			}
-		}
-		keep := sr.blocks[:0]
-		dir := s.seriesDir(sr.id)
-		for _, b := range sr.blocks {
-			if cutoff > 0 && b.end < cutoff {
-				_ = os.Remove(blockFile(dir, b.start))
-				continue
-			}
-			keep = append(keep, b)
-			total += b.size
-			refs = append(refs, ref{sr, b})
-		}
-		sr.blocks = keep
-		sr.mu.Unlock()
-	}
-	if s.opt.RetentionSize <= 0 || total <= s.opt.RetentionSize {
-		return
-	}
-	sort.Slice(refs, func(i, j int) bool { return refs[i].b.start < refs[j].b.start })
-	for _, r := range refs {
-		if total <= s.opt.RetentionSize {
-			break
-		}
-		_ = os.Remove(blockFile(s.seriesDir(r.sr.id), r.b.start))
-		total -= r.b.size
-		r.sr.mu.Lock()
-		for i, b := range r.sr.blocks {
-			if b.start == r.b.start && b.end == r.b.end {
-				r.sr.blocks = append(r.sr.blocks[:i], r.sr.blocks[i+1:]...)
-				break
-			}
-		}
-		r.sr.mu.Unlock()
 	}
 }
 
@@ -835,6 +770,9 @@ func writeBlockFile(path, id string, start, end int64, count int, data []byte) (
 	if err != nil {
 		return blockMeta{}, err
 	}
+	// Failed writes (including a failed rename) must not leave a full
+	// unindexed block behind for every later flush.
+	defer os.Remove(tmp)
 	if _, err := f.Write(hdr.Bytes()); err != nil {
 		f.Close()
 		return blockMeta{}, err
@@ -965,6 +903,10 @@ func readBlockData(path string) (blockMeta, []byte, error) {
 // PersistenceStatus distinguishes a completed checkpoint from its configured cadence.
 type PersistenceStatus struct {
 	CheckpointBytes int64   `json:"checkpoint_bytes"`
+	WALBytes        int64   `json:"wal_bytes"`
+	Written         uint64  `json:"checkpoints_written"`
+	Skipped         uint64  `json:"checkpoints_skipped"`
+	LastChecked     int64   `json:"last_checked"`
 	DurationSeconds float64 `json:"duration_seconds"`
 	LastCheckpoint  int64   `json:"last_checkpoint"`
 	Finished        int64   `json:"finished"`
@@ -979,6 +921,9 @@ func (s *Store) Persistence() PersistenceStatus {
 	out.IntervalSeconds = s.opt.Checkpoint.Seconds()
 	if stat, err := os.Stat(filepath.Join(s.opt.Dir, checkpointFile)); err == nil {
 		out.CheckpointBytes = stat.Size()
+	}
+	if stat, err := os.Stat(filepath.Join(s.opt.Dir, walFile)); err == nil {
+		out.WALBytes = stat.Size()
 	}
 	return out
 }

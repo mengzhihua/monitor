@@ -51,24 +51,26 @@ func (b Bucket) Avg() float64 { return b.Sum / float64(b.Count) }
 
 // TierInfo is the public description of a tier for /api/v1/info.
 type TierInfo struct {
-	Tier      int   `json:"tier"`
-	Every     int64 `json:"update_every"`
-	Retention int64 `json:"retention"` // seconds, 0 = unlimited
-	BlockSize int   `json:"block_size"`
-	Series    int   `json:"series"`
-	Blocks    int   `json:"blocks"`
-	Bytes     int64 `json:"bytes"`
-	First     int64 `json:"first_time,omitempty"`
+	RetentionBytes int64 `json:"retention_bytes,omitempty"`
+	Tier           int   `json:"tier"`
+	Every          int64 `json:"update_every"`
+	Retention      int64 `json:"retention"` // seconds, 0 = unlimited
+	BlockSize      int   `json:"block_size"`
+	Series         int   `json:"series"`
+	Blocks         int   `json:"blocks"`
+	Bytes          int64 `json:"bytes"`
+	First          int64 `json:"first_time,omitempty"`
 }
 
 type tierSeries struct {
-	id        string
-	mu        sync.Mutex
-	open      *Bucket
-	savedOpen *Bucket
-	done      []Bucket
-	blocks    []blockMeta
-	flushMu   sync.Mutex
+	id            string
+	mu            sync.Mutex
+	open          *Bucket
+	savedOpen     *Bucket
+	done          []Bucket
+	blocks        []blockMeta
+	archivedBytes int64
+	flushMu       sync.Mutex
 }
 
 type tier struct {
@@ -152,6 +154,7 @@ func (t *tier) load() (int, error) {
 		}
 		sr := t.getOrCreate(id)
 		sr.blocks = append(sr.blocks, meta)
+		sr.archivedBytes += meta.size
 		n++
 		return nil
 	})
@@ -283,6 +286,7 @@ func (t *tier) flush(sr *tierSeries) error {
 	}
 	sr.mu.Lock()
 	sr.blocks = append(sr.blocks, meta)
+	sr.archivedBytes += meta.size
 	sr.done = suffixBucketsNewerThan(sr.done, done[len(done)-1].TS)
 	sr.mu.Unlock()
 	return nil
@@ -314,30 +318,32 @@ func (t *tier) flushAll() error {
 	return firstErr
 }
 
-func (t *tier) enforceRetention(now time.Time) {
+func (t *tier) enforceRetention(now time.Time) bool {
 	if t.spec.Retention <= 0 {
-		return
+		return false
 	}
-	cutoff := now.Add(-t.spec.Retention).Unix()
+	cutoff := now.Add(-t.spec.Retention).Unix() - t.spec.Every
+	changed := false
 	for _, sr := range t.all() {
 		sr.mu.Lock()
-		n := sort.Search(len(sr.done), func(i int) bool { return sr.done[i].TS+t.spec.Every > cutoff })
-		sr.done = compactTail(sr.done, n)
-		if sr.open != nil && sr.open.TS+t.spec.Every <= cutoff {
+		n := sort.Search(len(sr.done), func(i int) bool { return sr.done[i].TS > cutoff })
+		if n > 0 {
+			sr.done = compactTail(sr.done, n)
+			changed = true
+		}
+		if sr.open != nil && sr.open.TS <= cutoff {
 			sr.open = nil
+			changed = true
 		}
-		keep := sr.blocks[:0]
-		dir := t.seriesDir(sr.id)
-		for _, b := range sr.blocks {
-			if b.end+t.spec.Every <= cutoff {
-				_ = os.Remove(blockFile(dir, b.start))
-				continue
+		if len(sr.blocks) > 0 && sr.blocks[0].end <= cutoff {
+			n := sort.Search(len(sr.blocks), func(i int) bool { return sr.blocks[i].end > cutoff })
+			if dropBlocks(t.seriesDir(sr.id), &sr.blocks, &sr.archivedBytes, n) {
+				changed = true
 			}
-			keep = append(keep, b)
 		}
-		sr.blocks = keep
 		sr.mu.Unlock()
 	}
+	return changed
 }
 
 func (t *tier) query(id string, after, before int64) ([]Bucket, error) {
@@ -505,13 +511,7 @@ func (t *tier) info() TierInfo {
 		if len(sr.blocks) > 0 || len(sr.done) > 0 || sr.open != nil {
 			inf.Series++
 		}
-		for _, b := range sr.blocks {
-			inf.Blocks++
-			inf.Bytes += b.size
-			if inf.First == 0 || b.start < inf.First {
-				inf.First = b.start
-			}
-		}
+		inf.addBlocks(sr.blocks, sr.archivedBytes)
 		if len(sr.blocks) == 0 && len(sr.done) > 0 && (inf.First == 0 || sr.done[0].TS < inf.First) {
 			inf.First = sr.done[0].TS
 		}
@@ -652,8 +652,16 @@ func (s *Store) TierFirst(id string, tier int) (int64, bool) {
 	return s.tiers[tier-1].first(id)
 }
 
+func (info *TierInfo) addBlocks(blocks []blockMeta, size int64) {
+	info.Blocks += len(blocks)
+	info.Bytes += size
+	if len(blocks) > 0 && (info.First == 0 || blocks[0].start < info.First) {
+		info.First = blocks[0].start
+	}
+}
+
 func (s *Store) Tiers() []TierInfo {
-	t0 := TierInfo{Tier: 0, Every: 1, Retention: int64(s.opt.Retention / time.Second), BlockSize: s.opt.BlockSize}
+	t0 := TierInfo{Tier: 0, Every: 1, Retention: int64(s.opt.Retention / time.Second), BlockSize: s.opt.BlockSize, RetentionBytes: s.opt.RetentionSize}
 	s.mu.RLock()
 	all := make([]*series, 0, len(s.series))
 	for _, sr := range s.series {
@@ -663,13 +671,7 @@ func (s *Store) Tiers() []TierInfo {
 	for _, sr := range all {
 		sr.mu.Lock()
 		t0.Series++
-		for _, b := range sr.blocks {
-			t0.Blocks++
-			t0.Bytes += b.size
-			if t0.First == 0 || b.start < t0.First {
-				t0.First = b.start
-			}
-		}
+		t0.addBlocks(sr.blocks, sr.archivedBytes)
 		if len(sr.blocks) == 0 && len(sr.ts) > 0 && (t0.First == 0 || sr.ts[0] < t0.First) {
 			t0.First = sr.ts[0]
 		}

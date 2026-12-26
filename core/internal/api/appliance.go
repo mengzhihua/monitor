@@ -205,7 +205,16 @@ func (s *Server) handleStorage(w http.ResponseWriter, r *http.Request) {
 	if !s.allowAppliance(w, r) {
 		return
 	}
-	writeJSON(w, storage.Inspect(r.Context()))
+	out := struct {
+		storage.Snapshot
+		History any `json:"history,omitempty"`
+	}{Snapshot: storage.Inspect(r.Context())}
+	if s.db != nil {
+		// Use the in-memory block index. Do not walk the data directory or
+		// include configuration paths in the disk inventory.
+		out.History = map[string]any{"tiers": s.db.Tiers(), "persistence": s.db.Persistence()}
+	}
+	writeJSON(w, out)
 }
 
 func (s *Server) handleShares(w http.ResponseWriter, r *http.Request) {
