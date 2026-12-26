@@ -21,9 +21,17 @@ async function waitUntil(predicate) {
 }
 
 function running(pid) {
+  // In particular, an empty pidfile would become 0 and target our own group.
+  assert.ok(Number.isInteger(pid) && pid > 1 && pid <= 0x7fffffff, 'invalid fixture PID');
   try { process.kill(pid, 0); return true; }
   catch (error) { if (error.code === 'ESRCH') return false; throw error; }
 }
+
+test('fixture cleanup rejects empty and non-process IDs before signalling', () => {
+  for (const pid of [Number(''), 1, -1, NaN, 1.5, 0x80000000]) {
+    assert.throws(() => running(pid), /invalid fixture PID/);
+  }
+});
 
 function temporary(t) {
   const root = mkdtempSync(join(tmpdir(), 'monitor-e2e-lifecycle-'));
@@ -47,6 +55,14 @@ async function assertPortReleased(port) {
   finally { await new Promise(resolve => server.close(resolve)); }
 }
 
+// Readers use existence as the ready signal. Publish only complete markers,
+// even when the writer is descheduled between open and write.
+const markerSource = `import { renameSync, writeFileSync } from 'node:fs';
+function publish(path, value) {
+  writeFileSync(path + '.tmp', value);
+  renameSync(path + '.tmp', path);
+}`;
+
 function makeHarness(t, mode) {
   const root = temporary(t);
   const data = join(root, 'data');
@@ -57,15 +73,16 @@ function makeHarness(t, mode) {
   const probefile = join(root, 'probe.json');
   const harness = join(root, 'harness.mjs');
   const childScript = join(root, 'child.mjs');
-  writeFileSync(childScript, `import { writeFileSync } from 'node:fs';
+  writeFileSync(childScript, `${markerSource}
 process.on('SIGINT', () => {}); process.on('SIGTERM', () => {});
-writeFileSync(${JSON.stringify(pidfile)}, String(process.pid));
+publish(${JSON.stringify(pidfile)}, String(process.pid));
 ${mode === 'normal' || mode === 'permission-error' ? 'process.exit(7);' : 'setInterval(() => {}, 1000);'}
 `);
   writeFileSync(harness, `import { createServer } from 'node:http';
 import { once, EventEmitter } from 'node:events';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { runFixtureProcess } from ${JSON.stringify(helperURL)};
+${markerSource}
 const sink = createServer((req, res) => { req.resume(); res.end(); });
 ${mode === 'zombie' ? `const kill = process.kill.bind(process);
 process.kill = (pid, signal) => {
@@ -99,12 +116,12 @@ process.exitCode = await runFixtureProcess({
   graceMs: 120, killMs: 1000, parentCheckMs: 20,
   prepare: async signal => {
     sink.listen(0, '127.0.0.1'); await once(sink, 'listening', { signal });
-    writeFileSync(${JSON.stringify(ready)}, JSON.stringify({ port: sink.address().port }));
+    publish(${JSON.stringify(ready)}, JSON.stringify({ port: sink.address().port }));
     ${mode === 'prepare-error' ? "throw new Error('fixture preparation failed');" : ''}
     ${mode === 'prepare-signal' ? "await once(new EventEmitter(), 'never', { signal });" : ''}
   },
 });
-writeFileSync(${JSON.stringify(resultfile)}, JSON.stringify({ code: process.exitCode }));
+publish(${JSON.stringify(resultfile)}, JSON.stringify({ code: process.exitCode }));
 `);
   t.after(() => {
     if (existsSync(pidfile)) {
