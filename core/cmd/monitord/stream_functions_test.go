@@ -26,11 +26,13 @@ import (
 	"github.com/mengzhihua/monitor/core/internal/tsdb"
 )
 
+const streamFixtureFlag = "--monitor-stream-function-helper"
+
 // The test executable is a portable, real plugin process. The manager inserts
 // update_every before Args, so dispatch before the testing flag parser runs.
 func TestMain(m *testing.M) {
 	runAutoCommandFixture()
-	if len(os.Args) == 3 && os.Args[2] == "--monitor-stream-function-helper" {
+	if len(os.Args) == 3 && os.Args[2] == streamFixtureFlag {
 		fmt.Println(`FUNCTION ping 5 "plugin echo"`)
 		input := bufio.NewScanner(os.Stdin)
 		for input.Scan() {
@@ -158,22 +160,37 @@ func testAgentPluginFunctions(t *testing.T, protocol string) {
 	if runtime.GOOS == "windows" {
 		command += ".exe"
 	}
-	source, err := os.Open(executable)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dest, err := os.OpenFile(filepath.Join(packageDir, command), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o700)
-	if err != nil {
+	entry := filepath.Join(packageDir, command)
+	args := []string{streamFixtureFlag}
+	if runtime.GOOS == "darwin" {
+		// A fresh path for a race-enabled test executable adds tens of MiB
+		// and can delay startup beyond discovery. Launch the same helper in
+		// place. exec preserves the plugin PID, pipes and shutdown behavior.
+		const launcher = "#!/bin/sh\nexec \"$2\" \"$1\" \"$3\"\n"
+		if err := os.WriteFile(entry, []byte(launcher), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		args = []string{executable, streamFixtureFlag}
+	} else if runtime.GOOS == "windows" || os.Link(executable, entry) != nil {
+		// Windows can lock an in-use executable during cleanup. Separate
+		// volumes may also require an independent copy of the fixture.
+		source, err := os.Open(executable)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dest, err := os.OpenFile(entry, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o700)
+		if err != nil {
+			source.Close()
+			t.Fatal(err)
+		}
+		_, copyErr := io.Copy(dest, source)
 		source.Close()
-		t.Fatal(err)
+		closeErr := dest.Close()
+		if copyErr != nil || closeErr != nil {
+			t.Fatalf("copy fixture executable: %v %v", copyErr, closeErr)
+		}
 	}
-	_, copyErr := io.Copy(dest, source)
-	source.Close()
-	closeErr := dest.Close()
-	if copyErr != nil || closeErr != nil {
-		t.Fatalf("copy fixture executable: %v %v", copyErr, closeErr)
-	}
-	manifest, _ := json.Marshal(map[string]any{"api_version": 1, "id": "demo", "name": "Demo", "version": "1", "protocol": "plugins.d/v1", "capabilities": []string{"functions"}, "command": command, "args": []string{"--monitor-stream-function-helper"}, "timeout": 30})
+	manifest, _ := json.Marshal(map[string]any{"api_version": 1, "id": "demo", "name": "Demo", "version": "1", "protocol": "plugins.d/v1", "capabilities": []string{"functions"}, "command": command, "args": args, "timeout": 30})
 	manifestPath := filepath.Join(packageDir, "plugin.json")
 	if err := os.WriteFile(manifestPath, manifest, 0o600); err != nil {
 		t.Fatal(err)
