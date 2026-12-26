@@ -328,6 +328,18 @@ func TestBackupSchedulerAndContainersAPI(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("telnet: %d %s", code, body)
 	}
+	code, body = pluginRequest(t, ts.URL+"/api/v1/antivirus", "alice-admin", "")
+	if code != 200 {
+		t.Fatalf("antivirus: %d %s", code, body)
+	}
+	code, body = pluginRequest(t, ts.URL+"/api/v1/certificates", "alice-admin", "")
+	if code != 200 {
+		t.Fatalf("certificates: %d %s", code, body)
+	}
+	code, body = pluginRequest(t, ts.URL+"/api/v1/lockout", "alice-admin", "")
+	if code != 200 {
+		t.Fatalf("lockout: %d %s", code, body)
+	}
 }
 
 func pluginZip(t *testing.T) []byte {
