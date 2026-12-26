@@ -274,6 +274,10 @@ class ProcessFixtures(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             wrapper, environment = self.harness(root)
+            # Check the generated helper before timing the sampler. The first
+            # launch of a new executable can take several seconds on macOS.
+            self.assertEqual(subprocess.check_output([str(root / "ps")], env=environment,
+                                                     text=True, timeout=10), mac_row(4242))
             output = root / "report.json"
             process = subprocess.Popen([sys.executable, str(wrapper), "--seconds", "5", "--interval", ".03", "--summary-every", ".12", "--output", str(output)], env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             try:
