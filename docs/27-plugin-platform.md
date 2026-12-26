@@ -216,6 +216,9 @@ SAML-only 配置不再创建额外的默认管理员密码。SAML 会话的身�
 - **SMB。** 检查本机 445/139 端口是否监听，并读取工作组、协议、签名和共享。不返回密码。接口：`GET /api/v1/smb`。
 - **NFS。** 检查本机 2049 与 rpcbind 是否监听，并读取 NFS 版本和导出。不改配置。接口：`GET /api/v1/nfs`。
 - **时间机器。** 列出 AFP 与 SMB 中启用 Time Machine 的目标。不返回密码。接口：`GET /api/v1/timemachine`。
+- **WS-Discovery。** 检查本机 3702 端口是否监听，并读取主机名和工作组。无法读取 UDP 套接字时报告检查不可用。接口：`GET /api/v1/wsd`。
+- **MariaDB。** 检查本机 MariaDB 或 MySQL 端口是否监听，并读取绑定地址、套接字和数据目录。不返回密码。接口：`GET /api/v1/mariadb`。
+- **网站服务。** 检查本机 80/443 端口是否监听，并列出站点根目录和 PHP 套接字。不返回私钥。接口：`GET /api/v1/web-station`。
 
 上述接口仅本机、已认证的个人管理员可用，并拒绝远端 `node` 参数。
 
