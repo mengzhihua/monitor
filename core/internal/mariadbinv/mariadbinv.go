@@ -9,13 +9,14 @@ import (
 )
 
 type Snapshot struct {
-	Listening   bool   `json:"listening"`
-	Port        int    `json:"port"`
-	BindAddress string `json:"bind_address,omitempty"`
-	Socket      string `json:"socket,omitempty"`
-	DataDir     string `json:"datadir,omitempty"`
-	Engine      string `json:"engine,omitempty"`
-	Reason      string `json:"reason,omitempty"`
+	Listening       bool   `json:"listening"`
+	SocketListening bool   `json:"socket_listening"`
+	Port            int    `json:"port"`
+	BindAddress     string `json:"bind_address,omitempty"`
+	Socket          string `json:"socket,omitempty"`
+	DataDir         string `json:"datadir,omitempty"`
+	Engine          string `json:"engine,omitempty"`
+	Reason          string `json:"reason,omitempty"`
 }
 
 func Inspect() Snapshot {
@@ -34,16 +35,16 @@ func Inspect() Snapshot {
 			}
 		}
 	}
-	out.Listening = tcpListening(out.Port)
-	if out.Socket != "" {
-		if _, err := os.Stat(out.Socket); err == nil && !out.Listening {
-			out.Listening = true
-		}
-	}
-	if !out.Listening && out.DataDir == "" && out.Socket == "" && out.Engine == "" {
+	applyListen(&out)
+	if !out.Listening && !out.SocketListening && out.DataDir == "" && out.Socket == "" && out.Engine == "" {
 		out.Reason = "未检测到本机 MariaDB 服务"
 	}
 	return out
+}
+
+func applyListen(out *Snapshot) {
+	out.Listening = tcpListening(out.Port)
+	out.SocketListening = out.Socket != "" && unixListening(out.Socket)
 }
 
 func parseMyCnf(raw string, out *Snapshot) {

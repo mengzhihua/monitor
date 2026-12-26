@@ -19,7 +19,7 @@ onMounted(() => { void refresh() })
     <header><h2><AppIcon name="mariadb" :size="22" />MariaDB</h2><p>查看本机 MariaDB 或 MySQL 监听、套接字和数据目录。不显示密码，也不改配置。</p></header>
     <button @click="refresh">刷新</button>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
-    <p v-if="snap">{{ snap.listening ? snap.port + ' 端口正在监听' : snap.port + ' 端口未监听' }}{{ snap.engine ? ' · ' + snap.engine : '' }}</p>
+    <p v-if="snap">{{ snap.listening ? snap.port + ' 端口正在监听' : snap.port + ' 端口未监听' }}{{ snap.socket ? (snap.socket_listening ? ' · 套接字正在监听' : ' · 套接字未监听') : '' }}{{ snap.engine ? ' · ' + snap.engine : '' }}</p>
     <p v-if="snap?.reason" class="empty">{{ snap.reason }}</p>
     <ul v-else-if="snap">
       <li v-if="snap.bind_address"><b>绑定地址</b><span>{{ snap.bind_address }}</span></li>

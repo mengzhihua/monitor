@@ -64,41 +64,104 @@ func scanNginxDir(dir string) []Site {
 func parseNginx(raw string) []Site {
 	out := make([]Site, 0)
 	var current *Site
-	for _, line := range strings.Split(raw, "\n") {
-		line = strings.TrimSpace(strings.Split(line, "#")[0])
-		if line == "" {
-			continue
-		}
-		if strings.HasPrefix(line, "server") && strings.Contains(line, "{") {
-			if current != nil {
-				out = append(out, *current)
-			}
-			current = &Site{Listen: []string{}, Engine: "nginx"}
-			continue
-		}
+	depth := 0
+	serverDepth := 0
+	locationRoot := ""
+	pendingServer := false
+	inComment := false
+	var token strings.Builder
+
+	flush := func() {
 		if current == nil {
-			continue
+			return
 		}
-		fields := strings.Fields(strings.TrimSuffix(line, ";"))
-		if len(fields) < 2 {
-			continue
+		if current.Root == "" {
+			current.Root = locationRoot
+		}
+		out = append(out, *current)
+		current = nil
+		locationRoot = ""
+		serverDepth = 0
+	}
+	apply := func(text string) {
+		text = strings.TrimSpace(text)
+		if text == "" {
+			return
+		}
+		fields := strings.Fields(strings.TrimSuffix(text, ";"))
+		if len(fields) == 0 {
+			return
 		}
 		key := strings.ToLower(fields[0])
-		if secretKey(key) {
-			continue
+		if key == "server" && current == nil {
+			pendingServer = true
+			return
+		}
+		if current == nil || len(fields) < 2 || secretKey(key) {
+			return
 		}
 		switch key {
 		case "server_name":
-			current.Name = strings.Join(fields[1:], " ")
+			if depth == serverDepth {
+				current.Name = strings.Join(fields[1:], " ")
+			}
 		case "listen":
-			current.Listen = append(current.Listen, fields[1])
+			if depth == serverDepth {
+				current.Listen = append(current.Listen, fields[1])
+			}
 		case "root":
-			current.Root = fields[1]
+			root := strings.Trim(fields[1], `"'`)
+			if depth == serverDepth {
+				current.Root = root
+			} else if locationRoot == "" {
+				locationRoot = root
+			}
 		}
 	}
-	if current != nil {
-		out = append(out, *current)
+
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		if inComment {
+			if c == '\n' {
+				inComment = false
+			}
+			continue
+		}
+		switch c {
+		case '#':
+			apply(token.String())
+			token.Reset()
+			inComment = true
+		case '{':
+			apply(token.String())
+			token.Reset()
+			depth++
+			if pendingServer && current == nil {
+				current = &Site{Listen: []string{}, Engine: "nginx"}
+				serverDepth = depth
+				locationRoot = ""
+				pendingServer = false
+			}
+		case '}':
+			apply(token.String())
+			token.Reset()
+			if current != nil && depth == serverDepth {
+				flush()
+			}
+			if depth > 0 {
+				depth--
+			}
+			pendingServer = false
+		case ';':
+			token.WriteByte(c)
+			apply(token.String())
+			token.Reset()
+		default:
+			token.WriteByte(c)
+		}
 	}
+	apply(token.String())
+	flush()
 	return out
 }
 
@@ -134,7 +197,7 @@ func parseApache(raw string) []Site {
 			if current != nil {
 				out = append(out, *current)
 			}
-			current = &Site{Listen: []string{}, Engine: "apache"}
+			current = &Site{Listen: parseVirtualHostListen(line), Engine: "apache"}
 			continue
 		}
 		if strings.HasPrefix(lower, "</virtualhost") {
@@ -164,6 +227,26 @@ func parseApache(raw string) []Site {
 	}
 	if current != nil {
 		out = append(out, *current)
+	}
+	return out
+}
+
+func parseVirtualHostListen(line string) []string {
+	lower := strings.ToLower(line)
+	start := strings.Index(lower, "<virtualhost")
+	if start < 0 {
+		return []string{}
+	}
+	rest := line[start+len("<virtualhost"):]
+	if i := strings.Index(rest, ">"); i >= 0 {
+		rest = rest[:i]
+	}
+	out := make([]string, 0)
+	for _, field := range strings.Fields(rest) {
+		field = strings.Trim(field, `"'`)
+		if field != "" {
+			out = append(out, field)
+		}
 	}
 	return out
 }

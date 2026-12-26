@@ -94,7 +94,7 @@ export interface SmbSnapshot { listening: boolean; netbios: boolean; workgroup?:
 export interface NfsSnapshot { listening: boolean; rpcbind: boolean; versions: string[]; exports: { path: string; clients?: string }[]; reason?: string }
 export interface TimeMachineSnapshot { enabled: boolean; afp_listening: boolean; smb_listening: boolean; targets: { name: string; protocol: string; path?: string }[]; reason?: string }
 export interface WsdSnapshot { listening: boolean; listen_available: boolean; engine?: string; hostname?: string; workgroup?: string; reason?: string }
-export interface MariadbSnapshot { listening: boolean; port: number; bind_address?: string; socket?: string; datadir?: string; engine?: string; reason?: string }
+export interface MariadbSnapshot { listening: boolean; socket_listening: boolean; port: number; bind_address?: string; socket?: string; datadir?: string; engine?: string; reason?: string }
 export interface WebStationSnapshot { listening_http: boolean; listening_https: boolean; sites: { name: string; listen: string[]; root?: string; engine: string }[]; php_sockets: string[]; reason?: string }
 export interface ShareSnapshot {
   file_root: string

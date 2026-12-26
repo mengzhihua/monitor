@@ -9,6 +9,15 @@ import (
 	"time"
 )
 
+func unixListening(path string) bool {
+	conn, err := net.DialTimeout("unix", path, 200*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
+}
+
 func tcpListening(port int) bool {
 	if _, err := os.Stat("/proc/net/tcp"); err == nil {
 		return procTCPListening(port)
