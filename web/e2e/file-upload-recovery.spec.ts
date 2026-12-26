@@ -252,8 +252,9 @@ test('a lost finish response can be checked byte for byte before continuing with
   const panel = page.getByRole('region', { name: '上传队列' })
   const button = (name: string) => page.getByRole('button', { name, exact: true })
   await expect(input).toBeEnabled()
-  const name = 'unconfirmed-' + info.project.name + '.bin'
-  const next = file('after-check-' + info.project.name + '.txt')
+  const suffix = info.project.name + '-' + info.repeatEachIndex
+  const name = 'unconfirmed-' + suffix + '.bin'
+  const next = file('after-check-' + suffix + '.txt')
   const bytes = Buffer.alloc(700000, 93)
   const original = { name, mimeType: 'application/octet-stream', buffer: bytes }
   const writes: string[] = []
@@ -269,7 +270,13 @@ test('a lost finish response can be checked byte for byte before continuing with
     expect((await route.fetch()).ok()).toBe(true)
     await route.abort('failed')
   }, { times: 1 })
-  await input.setInputFiles([original, next])
+  // The backend has committed the file. Start checking recovery only once
+  // the browser has actually observed the missing acknowledgement.
+  const [failed] = await Promise.all([
+    page.waitForEvent('requestfailed', req => new URL(req.url()).pathname === '/api/v1/files/upload-finish'),
+    input.setInputFiles([original, next]),
+  ])
+  expect(failed.postDataJSON().path).toBe(name)
   await expect(panel).toContainText('已有同名项目')
   await expect(button('重试上传')).toHaveCount(0)
   await expect(button('核对内容')).toBeInViewport()

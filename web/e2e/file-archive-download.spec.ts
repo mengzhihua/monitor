@@ -37,7 +37,11 @@ const test = base.extend<{ source: string }>({
       const response = await request.post('/api/v1/files/mkdir', { headers, data: { path: name } })
       expect(response.ok()).toBe(true)
     }
-    await page.goto('/?view=files&fileNode=local&file=' + encodeURIComponent(path + '/') + '&token=' + token)
+    const [listing] = await Promise.all([
+      page.waitForResponse(res => new URL(res.url()).pathname === '/api/v1/files/list' && res.request().postDataJSON().path === path),
+      page.goto('/?view=files&fileNode=local&file=' + encodeURIComponent(path + '/') + '&token=' + token),
+    ])
+    expect(listing.ok()).toBe(true)
     await expect(page.locator('.pane h2')).toHaveText(path)
     await expect(page.locator('.pane .item')).toHaveCount(1)
     await use(path)
