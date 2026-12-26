@@ -213,6 +213,9 @@ SAML-only 配置不再创建额外的默认管理员密码。SAML 会话的身�
 - **杀毒。** 检查本机 ClamAV 套接字或端口，并读取病毒库目录与更新时间。不返回扫描结果。接口：`GET /api/v1/antivirus`。
 - **证书。** 列出 nginx、Apache 与 Let's Encrypt 证书的主体和到期时间。不返回私钥。接口：`GET /api/v1/certificates`。
 - **账号保护。** 读取 faillock 或 tally2 的失败次数和解锁时间。不解锁账号。接口：`GET /api/v1/lockout`。
+- **SMB。** 检查本机 445/139 端口是否监听，并读取工作组、协议、签名和共享。不返回密码。接口：`GET /api/v1/smb`。
+- **NFS。** 检查本机 2049 与 rpcbind 是否监听，并读取 NFS 版本和导出。不改配置。接口：`GET /api/v1/nfs`。
+- **时间机器。** 列出 AFP 与 SMB 中启用 Time Machine 的目标。不返回密码。接口：`GET /api/v1/timemachine`。
 
 上述接口仅本机、已认证的个人管理员可用，并拒绝远端 `node` 参数。
 

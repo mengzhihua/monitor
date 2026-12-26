@@ -90,6 +90,9 @@ export interface TelnetSnapshot { listening: boolean; port: number; engine?: str
 export interface AntivirusSnapshot { listening: boolean; socket?: string; port?: number; database_dir?: string; signature_time?: number; reason?: string }
 export interface CertificateSnapshot { certificates: { path: string; subject?: string; not_after?: number; days_left: number }[]; reason?: string }
 export interface LockoutSnapshot { enabled: boolean; engine?: string; deny?: number; unlock_time?: number; fail_interval?: number; reason?: string }
+export interface SmbSnapshot { listening: boolean; netbios: boolean; workgroup?: string; server_name?: string; min_protocol?: string; max_protocol?: string; signing?: string; shares: { name: string; path?: string; guest?: boolean }[]; reason?: string }
+export interface NfsSnapshot { listening: boolean; rpcbind: boolean; versions: string[]; exports: { path: string; clients?: string }[]; reason?: string }
+export interface TimeMachineSnapshot { enabled: boolean; afp_listening: boolean; smb_listening: boolean; targets: { name: string; protocol: string; path?: string }[]; reason?: string }
 export interface ShareSnapshot {
   file_root: string
   services: ShareService[]
@@ -153,4 +156,7 @@ export const applianceApi = {
   antivirus: (signal?: AbortSignal) => get<AntivirusSnapshot>('/api/v1/antivirus', signal),
   certificates: (signal?: AbortSignal) => get<CertificateSnapshot>('/api/v1/certificates', signal),
   lockout: (signal?: AbortSignal) => get<LockoutSnapshot>('/api/v1/lockout', signal),
+  smb: (signal?: AbortSignal) => get<SmbSnapshot>('/api/v1/smb', signal),
+  nfs: (signal?: AbortSignal) => get<NfsSnapshot>('/api/v1/nfs', signal),
+  timeMachine: (signal?: AbortSignal) => get<TimeMachineSnapshot>('/api/v1/timemachine', signal),
 }

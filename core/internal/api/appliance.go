@@ -32,6 +32,7 @@ import (
 	"github.com/mengzhihua/monitor/core/internal/lockinv"
 	"github.com/mengzhihua/monitor/core/internal/mailinv"
 	"github.com/mengzhihua/monitor/core/internal/netinfo"
+	"github.com/mengzhihua/monitor/core/internal/nfsinv"
 	"github.com/mengzhihua/monitor/core/internal/ntpinv"
 	"github.com/mengzhihua/monitor/core/internal/proxyinv"
 	"github.com/mengzhihua/monitor/core/internal/quotainv"
@@ -40,6 +41,7 @@ import (
 	"github.com/mengzhihua/monitor/core/internal/rsyncd"
 	"github.com/mengzhihua/monitor/core/internal/scheduler"
 	"github.com/mengzhihua/monitor/core/internal/sharesvc"
+	"github.com/mengzhihua/monitor/core/internal/smbinv"
 	"github.com/mengzhihua/monitor/core/internal/snaps"
 	"github.com/mengzhihua/monitor/core/internal/snmpinv"
 	"github.com/mengzhihua/monitor/core/internal/sshinv"
@@ -47,6 +49,7 @@ import (
 	"github.com/mengzhihua/monitor/core/internal/sysloginv"
 	"github.com/mengzhihua/monitor/core/internal/telnetinv"
 	"github.com/mengzhihua/monitor/core/internal/tftpinv"
+	"github.com/mengzhihua/monitor/core/internal/tminv"
 	"github.com/mengzhihua/monitor/core/internal/ups"
 	"github.com/mengzhihua/monitor/core/internal/vpninv"
 	"github.com/mengzhihua/monitor/core/internal/webdavinv"
@@ -103,6 +106,9 @@ func (s *Server) registerApplianceRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/v1/antivirus", s.handleAntivirus)
 	m.HandleFunc("GET /api/v1/certificates", s.handleCertificates)
 	m.HandleFunc("GET /api/v1/lockout", s.handleLockout)
+	m.HandleFunc("GET /api/v1/smb", s.handleSMB)
+	m.HandleFunc("GET /api/v1/nfs", s.handleNFS)
+	m.HandleFunc("GET /api/v1/timemachine", s.handleTimeMachine)
 }
 
 func (s *Server) allowAppliance(w http.ResponseWriter, r *http.Request) bool {
@@ -567,6 +573,27 @@ func (s *Server) handleLockout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, lockinv.Inspect())
+}
+
+func (s *Server) handleSMB(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	writeJSON(w, smbinv.Inspect())
+}
+
+func (s *Server) handleNFS(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	writeJSON(w, nfsinv.Inspect())
+}
+
+func (s *Server) handleTimeMachine(w http.ResponseWriter, r *http.Request) {
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	writeJSON(w, tminv.Inspect())
 }
 
 func (s *Server) schedulerFunctions() []string {
