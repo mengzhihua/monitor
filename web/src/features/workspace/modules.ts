@@ -4,7 +4,7 @@ import type { PlatformInfo } from '../../api/plugins/types'
 import { canOpenDesktop, pluginAccess } from '../plugins/model/pluginPolicy'
 import type { WorkspaceScope } from './model/workspaceScope'
 
-export type WorkspaceId = 'setup' | 'operations' | 'charts' | 'services' | 'alarms' | 'rules' | 'functions' | 'logs' | 'files' | 'shell' | 'ai' | 'weights' | 'contexts' | 'nodes' | 'hub' | 'cloud' | 'templates' | 'config' | 'plugins' | 'backups' | 'scheduler' | 'containers' | 'storage' | 'shares' | 'downloads' | 'network' | 'advisor' | 'photos' | 'media' | 'usb' | 'info' | 'ups' | 'snapshots' | 'resources' | 'accounts' | 'ddns' | 'proxy' | 'iscsi' | 'firewall' | 'snmp' | 'rsync' | 'vpn' | 'dhcp' | 'dns' | 'bonjour' | 'ldap' | 'quota' | 'afp' | 'printers' | 'dlna' | 'autoblock' | 'mail' | 'ntp' | 'syslog' | 'ftp' | 'radius' | 'tftp' | 'webdav' | 'ssh' | 'telnet' | 'antivirus' | 'certificates' | 'lockout' | `appui-${string}`
+export type WorkspaceId = 'setup' | 'operations' | 'charts' | 'services' | 'alarms' | 'rules' | 'functions' | 'logs' | 'files' | 'shell' | 'ai' | 'weights' | 'contexts' | 'nodes' | 'hub' | 'cloud' | 'templates' | 'config' | 'plugins' | 'backups' | 'scheduler' | 'containers' | 'storage' | 'shares' | 'downloads' | 'network' | 'advisor' | 'photos' | 'media' | 'usb' | 'info' | 'ups' | 'snapshots' | 'resources' | 'accounts' | 'ddns' | 'proxy' | 'iscsi' | 'firewall' | 'snmp' | 'rsync' | 'vpn' | 'dhcp' | 'dns' | 'bonjour' | 'ldap' | 'quota' | 'afp' | 'printers' | 'dlna' | 'autoblock' | 'mail' | 'ntp' | 'syslog' | 'ftp' | 'radius' | 'tftp' | 'webdav' | 'ssh' | 'telnet' | 'antivirus' | 'certificates' | 'lockout' | 'smb' | 'nfs' | 'timemachine' | `appui-${string}`
 export interface ModuleContext { hub: boolean; admin: boolean; personal: boolean; authenticated: boolean; functions: number; logs: boolean; platform?: PlatformInfo }
 export interface WorkspaceModule {
   id: WorkspaceId; label: string; title: string; description: string
@@ -81,6 +81,9 @@ export const modules: WorkspaceModule[] = [
   { id: 'antivirus', scope: 'local', label: '杀毒', title: '本机杀毒', description: 'ClamAV 状态与病毒库', group: '管理', available: c => c.admin && c.personal && c.authenticated, component: lazyModule(() => import('../appliance/AntivirusWorkspace.vue')) },
   { id: 'certificates', scope: 'local', label: '证书', title: '本机证书', description: 'TLS 证书与到期时间', group: '管理', available: c => c.admin && c.personal && c.authenticated, component: lazyModule(() => import('../appliance/CertificateWorkspace.vue')) },
   { id: 'lockout', scope: 'local', label: '账号保护', title: '本机账号保护', description: '登录失败锁定策略', group: '管理', available: c => c.admin && c.personal && c.authenticated, component: lazyModule(() => import('../appliance/LockoutWorkspace.vue')) },
+  { id: 'smb', scope: 'local', label: 'SMB', title: '本机 SMB', description: 'SMB 监听、协议与共享', group: '管理', available: c => c.admin && c.personal && c.authenticated, component: lazyModule(() => import('../appliance/SmbWorkspace.vue')) },
+  { id: 'nfs', scope: 'local', label: 'NFS', title: '本机 NFS', description: 'NFS 监听、版本与导出', group: '管理', available: c => c.admin && c.personal && c.authenticated, component: lazyModule(() => import('../appliance/NfsWorkspace.vue')) },
+  { id: 'timemachine', scope: 'local', label: '时间机器', title: '本机时间机器', description: 'AFP 与 SMB Time Machine 目标', group: '管理', available: c => c.admin && c.personal && c.authenticated, component: lazyModule(() => import('../appliance/TimeMachineWorkspace.vue')) },
   { id: 'config', scope: 'local', label: '配置', title: '配置：本机与节点', description: '采集器、设备与节点配置', group: '管理', available: c => c.admin, component: lazyModule(() => import('../../components/ConfigPanel.vue')) },
 ]
 

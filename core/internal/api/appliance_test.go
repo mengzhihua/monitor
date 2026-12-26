@@ -340,6 +340,18 @@ func TestBackupSchedulerAndContainersAPI(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("lockout: %d %s", code, body)
 	}
+	code, body = pluginRequest(t, ts.URL+"/api/v1/smb", "alice-admin", "")
+	if code != 200 {
+		t.Fatalf("smb: %d %s", code, body)
+	}
+	code, body = pluginRequest(t, ts.URL+"/api/v1/nfs", "alice-admin", "")
+	if code != 200 {
+		t.Fatalf("nfs: %d %s", code, body)
+	}
+	code, body = pluginRequest(t, ts.URL+"/api/v1/timemachine", "alice-admin", "")
+	if code != 200 {
+		t.Fatalf("timemachine: %d %s", code, body)
+	}
 }
 
 func pluginZip(t *testing.T) []byte {
