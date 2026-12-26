@@ -1,6 +1,7 @@
 <script setup lang="ts" generic="T extends object">
 import { onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import AppIcon from '../../components/AppIcon.vue'
+import { auth } from '../../api/auth'
 import { ApiError } from '../../api/transport'
 
 const props = defineProps<{
@@ -10,27 +11,39 @@ const props = defineProps<{
   load: (signal: AbortSignal) => Promise<T>
 }>()
 defineEmits<{ close: [] }>()
-defineSlots<{ default(props: { snap: T }): unknown }>()
+defineSlots<{ default(props: { snap: T; busy: boolean; invalidate: () => void }): unknown }>()
 
 const snap = shallowRef<T>()
 const busy = ref(false)
 const error = ref('')
-const lifetime = new AbortController()
+let current: AbortController | undefined
+function invalidate() {
+  current?.abort()
+  busy.value = false
+  snap.value = undefined
+  error.value = '登录状态或权限已变化，请重新验证后刷新。'
+}
+const unsubscribe = auth.onChange(invalidate)
 async function refresh() {
-  if (busy.value || lifetime.signal.aborted) return
+  if (busy.value) return
+  const token = auth.token
+  current = new AbortController()
+  const { signal } = current
   busy.value = true
   error.value = ''
   try {
-    const next = await props.load(lifetime.signal)
-    if (!lifetime.signal.aborted) snap.value = next
+    const next = await props.load(signal)
+    if (auth.token === token && !signal.aborted) snap.value = next
   } catch (reason) {
-    if (lifetime.signal.aborted) return
+    if (auth.token !== token || signal.aborted) return
     if (reason instanceof ApiError && [401, 403].includes(reason.status)) snap.value = undefined
     error.value = reason instanceof Error ? reason.message : '无法读取' + props.title
-  } finally { busy.value = false }
+  } finally {
+    if (!signal.aborted) busy.value = false
+  }
 }
 onMounted(refresh)
-onBeforeUnmount(() => lifetime.abort())
+onBeforeUnmount(() => { unsubscribe(); current?.abort() })
 </script>
 
 <template>
@@ -43,7 +56,7 @@ onBeforeUnmount(() => lifetime.abort())
       <p>{{ description }}</p>
     </header>
     <p v-if="error" class="error" role="alert">{{ error }}<template v-if="snap"> · 以下保留上次读取的结果</template></p>
-    <slot v-if="snap" :snap="snap" />
+    <slot v-if="snap" :snap="snap" :busy="busy" :invalidate="invalidate" />
   </section>
 </template>
 

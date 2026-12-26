@@ -35,13 +35,14 @@ const range = computed(() => {
   return min && max && min < max ? clockLabel(min) + ' – ' + clockLabel(max) : ''
 })
 const ids = [clockID, powerID, tempID]
-const times = computed(() => ids.map(id => props.readings?.[id]?.at || 0).filter(Boolean))
 const sampleStatus = computed(() => {
   if (offline.value) return '已离线'
   if (props.status === 'stale') return '数据过期'
-  if (!times.value.length) return '暂无动态样本'
-  if (!ids.some(id => values(id))) return '样本已过期'
-  return (props.live ? '实时 ' : '采样 ') + time(Math.max(...times.value))
+  if (!ids.some(id => props.readings?.[id]?.at)) return '暂无动态样本'
+  const latest = Math.max(...ids.map(id => values(id) ? props.readings?.[id]?.at ?? 0 : 0))
+  if (!latest) return '样本已过期'
+  if (ids.some(id => props.readings?.[id]?.at && !values(id))) return '部分过期 · ' + time(latest)
+  return (props.live ? '实时 ' : '采样 ') + time(latest)
 })
 
 function time(at?: number) {

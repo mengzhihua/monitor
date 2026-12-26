@@ -80,5 +80,5 @@ export function hardwareSearch(h?: Hardware) {
 }
 
 export function isFresh(r: HardwareReading | undefined, now: number, interval = 1) {
-  return !!r && !r.stale && r.at > 0 && r.at <= now + 5 && now - r.at <= Math.max(15, 3 * interval)
+  return !!r && !r.stale && r.at > 0 && r.at <= now + 5 && now - r.at <= Math.max(15, 3 * (r.update_every ?? interval))
 }

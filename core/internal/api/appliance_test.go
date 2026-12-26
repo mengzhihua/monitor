@@ -239,9 +239,11 @@ func TestBackupSchedulerAndContainersAPI(t *testing.T) {
 	code, body = pluginRequest(t, ts.URL+"/api/v1/resource-monitor", "alice-admin", "")
 	var resources struct {
 		Hardware registry.Hardware `json:"hardware"`
-		Readings registry.Readings `json:"readings"`
+		resourceReadings
+		OS string `json:"os"`
 	}
 	if code != 200 || json.Unmarshal([]byte(body), &resources) != nil || resources.Hardware.CPUModel != "local fixture" ||
+		resources.CapturedAt == 0 || resources.OS != reg.Host.OS || resources.UpdateEvery != reg.Host.UpdateEvery ||
 		resources.Readings[registry.FrequencyChart].Values["average"] != 2712.5 {
 		t.Fatalf("resource monitor: %d %s", code, body)
 	}
@@ -429,4 +431,89 @@ func enableDesktop(t *testing.T, base, token string) {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
+}
+
+func TestResourceReadingsLocalScopeAndFreshness(t *testing.T) {
+	const path = "/api/v1/resource-monitor/live"
+	s, _ := aiTestServer(t, Options{Users: []User{
+		{Name: "alice", Token: "alice-admin", Role: RoleAdmin},
+		{Name: "reader", Token: "reader-fixture", Role: RoleViewer},
+	}})
+	viewRequest(t, s, "GET", path, "", "", 401)
+	viewRequest(t, s, "GET", path, "reader-fixture", "", 403)
+	viewRequest(t, s, "GET", path+"?node=remote", "alice-admin", "", 400)
+	empty := viewRequest(t, s, "GET", path, "alice-admin", "", 200)
+	var disabled resourceReadings
+	if json.Unmarshal(empty.Body.Bytes(), &disabled) != nil || disabled.UpdateEvery != 0 || disabled.Readings != nil {
+		t.Fatalf("no collectors: %s", empty.Body)
+	}
+	now := time.Now().Unix()
+	sample := func(id, dim string, every int, at int64, value float64) {
+		t.Helper()
+		s.reg.AddChart(&registry.Chart{ID: id, UpdateEvery: every, Dimensions: []*registry.Dimension{{ID: dim}}})
+		if err := s.reg.Ingest(id, at, map[string]float64{dim: value}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.reg.AddChart(&registry.Chart{ID: "system.cpu", Dimensions: []*registry.Dimension{{ID: "idle"}, {ID: "user"}}})
+	if s.resourceReadings().UpdateEvery != 1 {
+		t.Fatal("a collector awaiting its first row must keep updating")
+	}
+	if err := s.reg.Ingest("system.cpu", now, map[string]float64{"idle": 83, "user": 17}); err != nil {
+		t.Fatal(err)
+	}
+	sample("system.ram", "used", 1, now, 1536)
+	sample(registry.FrequencyChart, "average", 60, now-30, 2720)
+	sample(registry.TemperatureChart, "cpu", 1, now-60, 77)
+	sample(registry.PowerChart, "system", 1, now+120, 19)
+	sample(registry.CoreFrequencyChart, "cpu0", 1, now, 3100)
+	w := viewRequest(t, s, "GET", path+"?node=local", "alice-admin", "", 200)
+	var result resourceReadings
+	if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	r := result.Readings
+	if w.Header().Get("Cache-Control") != "no-store" || result.CapturedAt < now || result.UpdateEvery != 1 || len(r) != 5 ||
+		len(r["system.cpu"].Values) != 1 || r["system.cpu"].Values["idle"] != 83 || r["system.ram"].Values["used"] != 1536 ||
+		r[registry.FrequencyChart].Values["average"] != 2720 || r[registry.FrequencyChart].UpdateEvery != 60 {
+		t.Fatalf("invalid live readings: %s", w.Body)
+	}
+	for _, id := range []string{registry.TemperatureChart, registry.PowerChart} {
+		if !r[id].Stale || r[id].Values != nil {
+			t.Errorf("unexpected reading for %s: %+v", id, r[id])
+		}
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(w.Body.Bytes(), &fields); err != nil || len(fields) != 3 {
+		t.Fatalf("unexpected inventory or process data in refresh: %s", w.Body)
+	}
+	if len(s.reg.HardwareReadings(now, true)) != 3 {
+		t.Fatal("resource charts leaked into hardware inventory")
+	}
+	full := viewRequest(t, s, "GET", "/api/v1/resource-monitor", "alice-admin", "", 200)
+	var snapshot struct {
+		CPU float64 `json:"cpu_percent"`
+	}
+	if json.Unmarshal(full.Body.Bytes(), &snapshot) != nil || snapshot.CPU != 17 {
+		t.Fatalf("snapshot did not reuse the current CPU sample: %v", snapshot.CPU)
+	}
+	if err := s.reg.Ingest("system.cpu", now+1, map[string]float64{"idle": 0, "user": 100}); err != nil {
+		t.Fatal(err)
+	}
+	w = viewRequest(t, s, "GET", path, "alice-admin", "", 200)
+	var next resourceReadings
+	if err := json.Unmarshal(w.Body.Bytes(), &next); err != nil {
+		t.Fatal(err)
+	}
+	if idle, ok := next.Readings["system.cpu"].Values["idle"]; !ok || idle != 0 {
+		t.Fatalf("zero sample not preserved: %s", w.Body)
+	}
+	for i, row := range []map[string]float64{{"idle": 60}, {"idle": 0, "user": 0}} {
+		if err := s.reg.Ingest("system.cpu", now+2+int64(i), row); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.resourceReadings().Readings["system.cpu"]; got.Values != nil || got.Stale {
+			t.Fatalf("incomplete CPU row reported a percentage: %+v", got)
+		}
+	}
 }

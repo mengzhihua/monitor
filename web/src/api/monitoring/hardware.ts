@@ -22,6 +22,7 @@ export interface Hardware {
 
 export interface HardwareReading {
   at: number
+  update_every?: number
   source?: string
   stale?: boolean
   values?: Record<string, number>

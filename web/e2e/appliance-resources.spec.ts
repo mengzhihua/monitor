@@ -1,11 +1,13 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page, type Route } from '@playwright/test'
 import { openTools } from './mobile-navigation'
 
 test('resource monitor, accounts, and DDNS workspaces open', async ({ page }) => {
   await page.goto('/?view=resources&token=browser-admin-token')
   await expect(page.getByRole('heading', { name: '资源监视器' })).toBeVisible()
-  await expect(page.locator('section[aria-label="资源监视器"]')).toContainText('CPU')
-  await expect(page.locator('section[aria-label="资源监视器"]')).toContainText('内存')
+  const panel = page.getByRole('region', { name: '资源监视器', exact: true })
+  await expect(panel.getByRole('meter', { name: 'CPU 使用率' })).toBeVisible()
+  await expect(panel.getByRole('meter', { name: '内存使用率' })).toBeVisible()
+  await expect(panel.getByRole('heading', { name: '进程' })).toBeVisible()
   await openTools(page)
   await page.getByRole('button', { name: '用户与群组', exact: true }).click()
   await expect(page.getByRole('heading', { name: '用户与群组' })).toBeVisible()
@@ -27,8 +29,170 @@ test('local resource monitor shows host specifications and never displays stale 
   await expect(panel).toContainText('Fixture 9900')
   await expect(panel).toContainText('4800 MT/s')
   await expect(panel).toContainText('2.65 GHz')
+  await expect(panel.getByText('手动快照')).toHaveCount(2)
+  await expect(panel.getByRole('button', { name: '暂停更新' })).toHaveCount(0)
   stale = true
   await panel.getByRole('button', { name: '刷新', exact: true }).click()
   await expect(panel).not.toContainText('2.65 GHz')
   await expect(panel).toContainText('数据过期')
+})
+
+// Deliberately skew the server clock to ensure expiry uses sample age.
+function reading(t: number, mhz: number, idle = 80, used = 512) {
+  const at = 1700000000 + t
+  return { captured_at: at, update_every: 1, readings: {
+    'hardware.cpu_frequency': { at, values: { average: mhz } },
+    'hardware.power': { at, values: { package: t } },
+    'system.cpu': { at, values: { idle } },
+    'system.ram': { at, values: { used } },
+  } }
+}
+async function resources(page: Page, live: (route: Route, order: number) => Promise<void>) {
+  const calls = { full: 0, live: 0 }
+  const pausedAt = new Date()
+  await page.clock.install({ time: new Date(pausedAt.getTime() - 60_000) })
+  await page.clock.pauseAt(pausedAt)
+  await page.route('**/api/v1/resource-monitor', route => route.fulfill({ json: {
+    cpu_percent: 10, memory_used: 128, memory_total: 2 ** 30, memory_percent: 0, disks: [], networks: [],
+    processes: [{ name: 'job-' + ++calls.full, pid: 42, cpu: 4, memory: 0 }],
+    hardware: { cpu_model: 'Fixture CPU' }, ...reading(calls.full * 10, calls.full * 1200),
+  } }))
+  await page.route('**/api/v1/resource-monitor/live', route => live(route, ++calls.live))
+  await page.goto('/?view=resources&token=browser-admin-token')
+  const panel = page.getByRole('region', { name: '资源监视器', exact: true })
+  await expect(panel).toContainText('1.20 GHz')
+  expect(calls).toEqual({ full: 1, live: 0 })
+  return { panel, calls }
+}
+async function visibility(page: Page, visible: boolean) {
+  await page.evaluate(visible => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: !visible })
+    document.dispatchEvent(new Event('visibilitychange'))
+  }, visible)
+}
+
+test('only readings update in the foreground, expire on pause and resume without another inventory', async ({ page }) => {
+  const { panel, calls } = await resources(page, (route, n) => route.fulfill({ json: reading(10 + n, 2000 + n * 100, 100, 256) }))
+  const cpu = panel.getByRole('meter', { name: 'CPU 使用率' })
+  await expect(cpu).toHaveAttribute('value', '20')
+  await panel.getByRole('button', { name: '硬件详情' }).click()
+  await page.clock.fastForward(3000)
+  await expect(panel).toContainText('2.10 GHz')
+  await expect(cpu).toHaveAttribute('value', '0')
+  await expect(panel).toContainText('11 W')
+  await expect(panel).toContainText('256 MiB / 1.0 GiB')
+  await expect(panel.getByRole('button', { name: '收起详情' })).toBeVisible()
+  expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  await panel.getByRole('button', { name: '暂停更新' }).click()
+  await page.clock.fastForward(16000)
+  await expect(panel).not.toContainText('2.10 GHz')
+  await expect(cpu).toHaveCount(0)
+  await expect(panel).toContainText('数据过期')
+  expect(calls.live).toBe(1)
+  await panel.getByRole('button', { name: '继续更新' }).click()
+  await expect(panel).toContainText('2.20 GHz')
+  await visibility(page, false)
+  await page.clock.fastForward(30000)
+  expect(calls.live).toBe(2)
+  await visibility(page, true)
+  await expect(panel).toContainText('2.30 GHz')
+  await expect(panel).toContainText('job-1')
+  expect(calls).toEqual({ full: 1, live: 3 })
+})
+
+test('temporary failures back off, permissions clear the entire inventory and stop updates', async ({ page }) => {
+  const { panel, calls } = await resources(page, (route, n) => n === 2
+    ? route.fulfill({ json: reading(24, 3150) }) : route.fulfill({ status: n === 1 ? 503 : 403 }))
+  await page.clock.fastForward(3000)
+  await expect(panel).toContainText('更新中断')
+  await page.clock.fastForward(9000)
+  expect(calls.live).toBe(1)
+  await page.clock.fastForward(1000)
+  await expect(panel).toContainText('3.15 GHz')
+  await expect(panel).not.toContainText('更新中断')
+  await page.clock.fastForward(3000)
+  await expect(panel.getByRole('alert')).toContainText('权限已变化')
+  await expect(panel).not.toContainText('job-1')
+  await expect(panel).not.toContainText('Fixture CPU')
+  await page.clock.fastForward(30000)
+  expect(calls).toEqual({ full: 1, live: 3 })
+})
+
+test('disabled collectors leave a labelled snapshot, process search and I/O details stay local', async ({ page }) => {
+  await page.clock.install()
+  let full = 0, live = 0
+  await page.route('**/api/v1/resource-monitor', route => {
+    full++
+    return route.fulfill({ json: {
+      captured_at: 1700000000, update_every: 0, cpu_percent: 0, memory_total: 1024, memory_used: 256,
+      disks: [{ name: 'disk-demo', read: 2048, write: 0 }], networks: [{ name: 'net-demo', recv: 1024, sent: 0 }],
+      processes: [{ name: 'Editor', pid: 42, cpu: 4, memory: 0 }, { name: 'Worker', pid: 25, cpu: 1, memory: 0 }],
+    } })
+  })
+  await page.route('**/api/v1/resource-monitor/live', route => { live++; return route.abort() })
+  await page.goto('/?view=resources&token=browser-admin-token')
+  const panel = page.getByRole('region', { name: '资源监视器', exact: true })
+  await expect(panel.getByText('手动快照')).toHaveCount(2)
+  await expect(panel.getByRole('meter', { name: 'CPU 使用率' })).toHaveAttribute('value', '0')
+  await expect(panel.getByRole('button', { name: '暂停更新' })).toHaveCount(0)
+  await expect(panel.getByText('disk-demo')).toBeHidden()
+  for (const label of ['磁盘', '网络']) await panel.getByRole('heading', { name: label, exact: true }).click()
+  await expect(panel.getByText('disk-demo')).toBeVisible()
+  await expect(panel.getByText('net-demo')).toBeVisible()
+  const search = panel.getByRole('searchbox', { name: '筛选进程名称或 PID' })
+  await search.fill('edit')
+  await expect(panel).toContainText('Editor')
+  await expect(panel).not.toContainText('Worker')
+  await search.fill('25')
+  await expect(panel).not.toContainText('Editor')
+  await expect(panel).toContainText('Worker')
+  await search.fill('not-found')
+  await expect(panel.getByRole('status')).toContainText('没有匹配')
+  await search.clear()
+  await expect(panel).toContainText('Editor')
+  await page.clock.fastForward(60000)
+  expect({ full, live }).toEqual({ full: 1, live: 0 })
+})
+
+test('a missing CPU row and expired clock never borrow current values from another sensor', async ({ page }) => {
+  const { panel } = await resources(page, route => route.fulfill({ json: {
+    captured_at: 1700000040, update_every: 1, readings: {
+      'hardware.cpu_frequency': { at: 1700000010, values: { average: 3150 } },
+      'hardware.power': { at: 1700000040, values: { system: 68 } },
+      'system.cpu': { at: 1700000040 },
+      'system.ram': { at: 1700000010, update_every: 60, values: { used: 0 } },
+    },
+  } }))
+  await page.clock.fastForward(3000)
+  await expect(panel).toContainText('68 W')
+  await expect(panel).not.toContainText('3.15 GHz')
+  await expect(panel).toContainText('部分过期')
+  await expect(panel.getByRole('meter', { name: 'CPU 使用率' })).toHaveCount(0)
+  await expect(panel.getByRole('meter', { name: '内存使用率' })).toHaveAttribute('value', '0')
+})
+
+test('manual refresh cancels an older live request and a session change clears the new snapshot', async ({ page }) => {
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  const { panel, calls } = await resources(page, async route => {
+    await pending
+    await route.fulfill({ json: reading(13, 4100) })
+  })
+  const cancelled = page.waitForEvent('requestfailed', r => r.url().endsWith('/resource-monitor/live'))
+  await page.clock.fastForward(3000)
+  await expect.poll(() => calls.live).toBe(1)
+  await panel.getByRole('button', { name: '刷新', exact: true }).click()
+  await expect(panel).toContainText('2.40 GHz')
+  release()
+  await cancelled
+  await expect(panel).toContainText('job-2')
+  await expect(panel).not.toContainText('4.10 GHz')
+  await page.evaluate(() => {
+    sessionStorage.removeItem('monitor.token')
+    window.dispatchEvent(new StorageEvent('storage', { key: 'monitor.token', storageArea: sessionStorage }))
+  })
+  await expect(page.getByText('Fixture CPU')).toHaveCount(0)
+  await expect(page.getByText('job-2', { exact: false })).toHaveCount(0)
+  await page.clock.fastForward(16000)
+  expect(calls).toEqual({ full: 2, live: 1 })
 })

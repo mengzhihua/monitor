@@ -76,6 +76,7 @@ func (s *Server) registerApplianceRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/v1/ups", s.handleUPS)
 	m.HandleFunc("GET /api/v1/snapshots", s.handleSnapshots)
 	m.HandleFunc("GET /api/v1/resource-monitor", s.handleResourceMonitor)
+	m.HandleFunc("GET /api/v1/resource-monitor/live", s.handleResourceReadings)
 	m.HandleFunc("GET /api/v1/accounts", s.handleAccounts)
 	m.HandleFunc("GET /api/v1/ddns", s.handleDDNS)
 	m.HandleFunc("GET /api/v1/reverse-proxy", s.handleReverseProxy)
@@ -377,20 +378,60 @@ func (s *Server) handleLibraryThumb(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(raw)
 }
 
+type resourceReadings struct {
+	CapturedAt  int64             `json:"captured_at"`
+	UpdateEvery int               `json:"update_every"`
+	Readings    registry.Readings `json:"readings,omitempty"`
+}
+
+func (s *Server) resourceReadings() resourceReadings {
+	now := time.Now().Unix()
+	result := resourceReadings{CapturedAt: now, UpdateEvery: s.reg.Host.UpdateEvery, Readings: s.reg.ResourceReadings(now)}
+	if len(result.Readings) == 0 {
+		// No automatic requests on hosts without either collector. A chart
+		// registered but still waiting for its first sample should keep polling.
+		_, cpu := s.reg.Chart("system.cpu")
+		_, ram := s.reg.Chart("system.ram")
+		if !cpu && !ram {
+			result.UpdateEvery = 0
+		}
+	}
+	return result
+}
+
+func (s *Server) handleResourceReadings(w http.ResponseWriter, r *http.Request) {
+	if s.allowAppliance(w, r) {
+		writeJSON(w, s.resourceReadings())
+	}
+}
+
 func (s *Server) handleResourceMonitor(w http.ResponseWriter, r *http.Request) {
 	if !s.allowAppliance(w, r) {
 		return
 	}
 	// Resource monitor is local even while the chart selector points at an
 	// Agent. Take the latest readings from this registry without resampling.
-	snapshot := resmon.Inspect()
+	readings := s.resourceReadings()
+	var recentCPU *float64
+	if idle, ok := readings.Readings["system.cpu"].Values["idle"]; ok {
+		busy := 100 - idle
+		recentCPU = &busy
+	}
+	snapshot := resmon.Inspect(r.Context(), recentCPU)
+	if r.Context().Err() != nil {
+		return
+	}
+	if time.Now().Unix() != readings.CapturedAt {
+		readings = s.resourceReadings()
+	}
 	h := s.reg.Host
 	writeJSON(w, struct {
 		resmon.Snapshot
-		Hardware    *registry.Hardware `json:"hardware,omitempty"`
-		Readings    registry.Readings  `json:"readings,omitempty"`
-		UpdateEvery int                `json:"update_every"`
-	}{snapshot, h.Hardware, s.reg.HardwareReadings(time.Now().Unix(), true), h.UpdateEvery})
+		resourceReadings
+		Hardware *registry.Hardware `json:"hardware,omitempty"`
+		OS       string             `json:"os,omitempty"`
+		Arch     string             `json:"arch,omitempty"`
+	}{snapshot, readings, h.Hardware, h.OS, h.Arch})
 }
 
 func (s *Server) handleAccounts(w http.ResponseWriter, r *http.Request) {

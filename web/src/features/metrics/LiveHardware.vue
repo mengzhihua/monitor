@@ -25,7 +25,9 @@ const readings = computed(() => {
   for (const [id, reading] of Object.entries(samples.value)) {
     const saved = result[id]
     if (reading && (!saved || reading.at > saved.at)) {
-      result[id] = { ...reading, source: metrics.value.get(id)?.labels?.source || saved?.source }
+      const chart = metrics.value.get(id)
+      result[id] = { ...reading, source: chart?.labels?.source || saved?.source,
+        update_every: chart?.update_every || saved?.update_every }
     }
   }
   return result
