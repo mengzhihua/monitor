@@ -202,23 +202,12 @@ func (s *Store) Run(action string, args map[string]string) (json.RawMessage, err
 			return nil, errors.New("上传无效或超过 512 KiB")
 		}
 		if args["overwrite"] == "1" {
-			if err = s.replaceFile(root, filepath.ToSlash(path), data); err != nil {
+			if err = s.replaceFile(root, filepath.ToSlash(path), data, "", ""); err != nil {
 				return nil, err
 			}
 			break
 		}
-		f, e := root.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-		if e != nil {
-			return nil, e
-		}
-		_, err = f.Write(data)
-		closeErr := f.Close()
-		if err == nil {
-			err = closeErr
-		}
-		if err != nil {
-			_ = root.Remove(path)
-		}
+		err = writeFile(root, path, data)
 	case "rename":
 		name := args["name"]
 		if !valid(name) || name == "." || strings.Contains(name, "/") {

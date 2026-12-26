@@ -18,12 +18,12 @@ const stagePrefix = ".monitor-upload-"
 // Keep one in-progress upload per host. Its directory handle stays anchored
 // even if another process moves the directory while chunks are in flight.
 type upload struct {
-	id, name, temporary string
-	dir                 *os.Root
-	file                *os.File
-	size, written       int64
-	overwrite           bool
-	timer               *time.Timer
+	id, path, name, temporary string
+	dir                       *os.Root
+	file                      *os.File
+	size, written             int64
+	overwrite                 bool
+	timer                     *time.Timer
 }
 
 func (s *Store) clearUpload() {
@@ -109,12 +109,12 @@ func (s *Store) transfer(root *os.Root, action, path string, args map[string]str
 		}
 		id := rand.Text()
 		temporary := stagePrefix + rand.Text()
-		file, err := dir.OpenFile(temporary, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		file, err := dir.OpenFile(temporary, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
 		if err != nil {
 			dir.Close()
 			return nil, err
 		}
-		u := &upload{id: id, name: name, temporary: temporary, dir: dir, file: file, size: size, overwrite: overwrite}
+		u := &upload{id: id, path: path, name: name, temporary: temporary, dir: dir, file: file, size: size, overwrite: overwrite}
 		s.upload = u
 		u.timer = time.AfterFunc(2*time.Minute, func() {
 			s.mu.Lock()
@@ -128,6 +128,9 @@ func (s *Store) transfer(root *os.Root, action, path string, args map[string]str
 	u := s.upload
 	if u == nil || args["id"] != u.id {
 		return nil, errors.New("上传任务已结束，请重新上传")
+	}
+	if u.path != path {
+		return nil, errors.New("上传路径与任务不匹配")
 	}
 	switch action {
 	case "upload-cancel":
@@ -152,7 +155,11 @@ func (s *Store) transfer(root *os.Root, action, path string, args map[string]str
 			return nil, errors.New("上传尚未完成")
 		}
 		defer s.clearUpload()
-		if err := u.file.Close(); err != nil {
+		staged, err := u.file.Stat()
+		if err != nil || staged.Size() != u.size {
+			return nil, errors.New("上传临时文件已变化")
+		}
+		if err := checkCurrent(u.dir, u.temporary, staged); err != nil {
 			return nil, err
 		}
 		if u.overwrite {
@@ -160,15 +167,28 @@ func (s *Store) transfer(root *os.Root, action, path string, args map[string]str
 				if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
 					return nil, errors.New("只能覆盖普通文件")
 				}
-				if err := s.snapshotVersion(root, filepath.ToSlash(path), info); err != nil {
+				if _, err = u.file.Seek(0, 0); err != nil {
 					return nil, err
 				}
-				if err := u.dir.Remove(u.name); err != nil {
+				same, err := sameContents(u.dir, u.name, info, u.file, u.size)
+				if err != nil {
 					return nil, err
 				}
+				if err = u.file.Close(); err != nil {
+					return nil, err
+				}
+				if !same {
+					if err = s.publishReplacement(root, u.dir, filepath.ToSlash(u.path), u.temporary, info); err != nil {
+						return nil, err
+					}
+				}
+				return json.RawMessage("null"), nil
 			} else if !errors.Is(err, os.ErrNotExist) {
 				return nil, err
 			}
+		}
+		if err := u.file.Close(); err != nil {
+			return nil, err
 		}
 		// Publish only the complete file; Link cannot replace an existing name.
 		if err := u.dir.Link(u.temporary, u.name); err != nil {

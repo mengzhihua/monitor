@@ -367,25 +367,3 @@ func mkdirAll(root *os.Root, dir string) error {
 	}
 	return nil
 }
-
-func writeFile(root *os.Root, name string, data []byte) error {
-	file, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		return err
-	}
-	_, err = file.Write(data)
-	closeErr := file.Close()
-	if err == nil {
-		err = closeErr
-	}
-	return err
-}
-
-func readFile(root *os.Root, name string) ([]byte, error) {
-	file, err := root.Open(name)
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-	return io.ReadAll(io.LimitReader(file, 4096))
-}

@@ -88,7 +88,7 @@ func (s *Store) createBackup(root *os.Root, src string) (json.RawMessage, error)
 		_ = removeTree(root, slot)
 		return nil, err
 	}
-	if err := writeRootFile(root, filepath.Join(slot, "meta.json"), raw); err != nil {
+	if err := writeFile(root, filepath.Join(slot, "meta.json"), raw); err != nil {
 		_ = removeTree(root, slot)
 		return nil, err
 	}
@@ -100,28 +100,14 @@ func (s *Store) createBackup(root *os.Root, src string) (json.RawMessage, error)
 }
 
 func (s *Store) listBackups(root *os.Root) (json.RawMessage, error) {
-	dir, err := root.Open(backupName)
-	if errors.Is(err, os.ErrNotExist) {
-		return json.Marshal([]Backup{})
-	}
+	out := make([]Backup, 0)
+	err := walkSlots(root, backupName, func(id string) {
+		if item, e := readBackup(root, id); e == nil {
+			out = append(out, item)
+		}
+	})
 	if err != nil {
 		return nil, err
-	}
-	defer dir.Close()
-	entries, err := dir.ReadDir(1024)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]Backup, 0, len(entries))
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		item, err := readBackup(root, entry.Name())
-		if err != nil {
-			continue
-		}
-		out = append(out, item)
 	}
 	return json.Marshal(out)
 }
@@ -227,7 +213,7 @@ func readBackup(root *os.Root, id string) (Backup, error) {
 }
 
 func readBackupMeta(root *os.Root, slot string) (backupMeta, error) {
-	raw, err := readRootFile(root, filepath.Join(slot, "meta.json"), 4096)
+	raw, err := readFile(root, filepath.Join(slot, "meta.json"))
 	if err != nil {
 		return backupMeta{}, err
 	}
@@ -267,32 +253,4 @@ func backupID() (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(b[:]), nil
-}
-
-func writeRootFile(root *os.Root, path string, data []byte) error {
-	f, err := root.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	_, err = f.Write(data)
-	closeErr := f.Close()
-	if err != nil {
-		return err
-	}
-	return closeErr
-}
-
-func readRootFile(root *os.Root, path string, limit int64) ([]byte, error) {
-	f, err := root.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() > limit {
-		return nil, errors.New("无法读取备份记录")
-	}
-	buf := make([]byte, info.Size())
-	_, err = f.Read(buf)
-	return buf, err
 }

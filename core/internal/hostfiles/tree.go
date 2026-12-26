@@ -313,16 +313,7 @@ func copyEntry(root *os.Root, src, dst string, info os.FileInfo, budget *treeBud
 		return err
 	}
 	defer in.Close()
-	out, err := root.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		return err
-	}
-	_, err = io.Copy(out, io.LimitReader(in, info.Size()))
-	closeErr := out.Close()
-	if err == nil {
-		err = closeErr
-	}
-	return err
+	return writeCopy(root, dst, in, info.Size(), "")
 }
 
 func spend(budget *treeBudget, size int64) error {
