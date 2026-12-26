@@ -25,10 +25,16 @@ async function selectNode(page: Page, label: string) {
   await expect(page.locator('.node-select-btn')).toContainText(label)
 }
 async function noOverflow(page: Page) {
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true)
-  for (const el of await page.locator('.hw:visible, .pane:visible, .utility:visible').all()) {
-    expect(await el.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true)
-  }
+  // Live updates can remove the hardware summary between two locator reads.
+  const layout = await page.locator('.hw:visible, .pane:visible, .utility:visible, .core-table:visible')
+    .evaluateAll(nodes => ({
+      pageOverflow: document.documentElement.scrollWidth - window.innerWidth,
+      count: nodes.length,
+      overflow: nodes.filter(node => node.scrollWidth > node.clientWidth + 1).map(node => node.className),
+    }))
+  expect(layout.count).toBeGreaterThan(0)
+  expect(layout.pageOverflow).toBeLessThanOrEqual(1)
+  expect(layout.overflow).toEqual([])
 }
 
 test('hardware inventory follows the actual local agent into the operations resource view', async ({ page, request }) => {
