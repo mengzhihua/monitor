@@ -33,7 +33,8 @@
 | `make test-fast` | 版本、脚本 fixture、前端模型/架构/类型和启动/API/Registry/Trapper 等重点 Go 包 | 已生成内嵌 UI、Go/Node 与 Web 依赖 |
 | `make test-web` | Node 原生模型及进程 fixture、架构检查、应用与全部 Playwright 夹具/配置的 TypeScript 检查 | Node 与 Web 依赖，无需编译服务端或启动浏览器 |
 | `make test-docs` | README、脚本说明及 `docs/*.md` 中的本地行内 Markdown 链接、标题锚点及检查器 fixture | Python 3，无需网络 |
-| `make test-scripts` | 打包、版本同步、App 版本写入、运行基准、soak 时间线和资源采样器 fixture | Python 3，无需真实服务 |
+| `make check-storage` | 按[体积与存储规范](../README.md#体积与存储规范)检查 Git 索引，报告原始字节数、产物、大文件和重复副本 | Git、Python 3，先暂存要提交的文件 |
+| `make test-scripts` | 文档与存储检查、打包、版本同步、App 版本写入、运行基准、soak 时间线和资源采样器 fixture | Git、Python 3，无需真实服务 |
 | `make test` | 脚本、全量 Go vet/race 和前端检查 | 已生成内嵌 UI、Go/Node 与 Web 依赖 |
 | `make test-platform` | 顺序重建 Web/服务端，平台相关 Go 竞态、真实插件和 SAML-only 认证、插件管理与 API 浏览器验收 | macOS/Linux、Go/Node/Python 与 Playwright Chromium |
 

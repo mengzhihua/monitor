@@ -10,6 +10,16 @@ const evidence = () => ({
  services: { services: [{ status: 'CLEAR' }] },
 })
 const states = e => Object.fromEntries(readiness(e, now).map(c => [c.id, c.state]))
+test('an idle check can confirm a prior checkpoint but cannot replace the first successful write', () => {
+ const e = evidence(), p = e.info.db.persistence
+ p.finished = 400
+ assert.equal(states(e).storage, 'attention')
+ p.last_checked = 999
+ assert.equal(states(e).storage, 'ready')
+ assert.match(readiness(e, now).find(c => c.id === 'storage').detail, /没有新增数据/)
+ p.finished = 0
+ assert.equal(states(e).storage, 'attention')
+})
 test('missing sources never report completion', () => {
  assert.deepEqual(Object.values(states({})), Array(5).fill('unknown'))
  assert.deepEqual(Object.values(states(evidence())), Array(5).fill('ready'))

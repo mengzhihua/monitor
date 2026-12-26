@@ -12,6 +12,17 @@ export interface Chart {
   anomaly?: boolean
 }
 export interface ChartsResponse { hostname: string; update_every: number; charts_count: number; charts: Record<string, Chart> }
+export interface HistoryUsage {
+  tiers: {
+    tier: number; update_every: number; block_size?: number; retention?: number
+    retention_bytes?: number; blocks?: number; bytes?: number
+  }[]
+  persistence: {
+    last_checkpoint: number; finished: number; interval_seconds: number; error?: string
+    checkpoint_bytes?: number; wal_bytes?: number; last_checked?: number
+    checkpoints_written?: number; checkpoints_skipped?: number
+  }
+}
 export interface Info {
   version: string; mode: string; uptime: number; charts_count: number; metrics_count: number
   commit?: string; build_time?: string; dirty?: boolean
@@ -20,11 +31,7 @@ export interface Info {
   collectors: { name: string; enabled: boolean; error?: string; runs: number; failures: number; last_run_ms: number }[]
   plugins?: PluginStatus[]
   platform?: PlatformInfo
-  db?: {
-    block_size?: number
-    tiers?: { tier: number; update_every: number; block_size?: number; retention?: number }[]
-    persistence?: { last_checkpoint: number; finished: number; interval_seconds: number; error?: string }
-  }
+  db?: Partial<HistoryUsage> & { block_size?: number }
   alarms: AlarmSummary | null
   user?: { name: string; role: 'admin' | 'troubleshooter' | 'viewer'; personal?: boolean }
   nodes_count?: number

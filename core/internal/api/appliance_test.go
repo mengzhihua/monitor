@@ -76,7 +76,7 @@ func TestBackupSchedulerAndContainersAPI(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "docs", "a.txt"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ts, _ := newTestServer(t, Options{
+	ts, reg := newTestServer(t, Options{
 		Files:            &hostfiles.Store{Dir: root},
 		FileRoot:         root,
 		DataDir:          t.TempDir(),
@@ -231,8 +231,18 @@ func TestBackupSchedulerAndContainersAPI(t *testing.T) {
 	if code, _ := pluginRequest(t, ts.URL+"/api/v1/info-center?node=remote", "alice-admin", ""); code != http.StatusBadRequest {
 		t.Fatalf("remote info center: %d", code)
 	}
+	reg.Host.Hardware = &registry.Hardware{CPUModel: "local fixture", MemoryType: "DDR5"}
+	reg.AddChart(&registry.Chart{ID: registry.FrequencyChart, UpdateEvery: 60, Dimensions: []*registry.Dimension{{ID: "average"}}})
+	if err := reg.Ingest(registry.FrequencyChart, time.Now().Unix(), map[string]float64{"average": 2712.5}); err != nil {
+		t.Fatal(err)
+	}
 	code, body = pluginRequest(t, ts.URL+"/api/v1/resource-monitor", "alice-admin", "")
-	if code != 200 {
+	var resources struct {
+		Hardware registry.Hardware `json:"hardware"`
+		Readings registry.Readings `json:"readings"`
+	}
+	if code != 200 || json.Unmarshal([]byte(body), &resources) != nil || resources.Hardware.CPUModel != "local fixture" ||
+		resources.Readings[registry.FrequencyChart].Values["average"] != 2712.5 {
 		t.Fatalf("resource monitor: %d %s", code, body)
 	}
 	code, body = pluginRequest(t, ts.URL+"/api/v1/accounts", "alice-admin", "")

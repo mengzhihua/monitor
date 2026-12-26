@@ -1,4 +1,6 @@
 import { download, get, send } from '../transport'
+import type { Hardware, HardwareReadings } from '../monitoring/hardware'
+import type { HistoryUsage } from '../monitoring/types'
 
 export interface BackupItem { id: string; name: string; path: string; created: number; size: number }
 export interface SchedulerJob {
@@ -12,7 +14,7 @@ export interface ContainerSnapshot { available: boolean; reason?: string; contai
 export interface StorageDisk { name: string; model?: string; size: number; rotational?: boolean; smart?: string; temperature?: number }
 export interface StorageVolume { mount: string; device: string; fstype: string; total: number; free: number; used: number }
 export interface StorageArray { name: string; level?: string; state?: string; devices?: string[]; detail?: string }
-export interface StorageSnapshot { disks: StorageDisk[]; volumes: StorageVolume[]; arrays: StorageArray[]; smart_available: boolean; smart_reason?: string }
+export interface StorageSnapshot { disks: StorageDisk[]; volumes: StorageVolume[]; arrays: StorageArray[]; smart_available: boolean; smart_reason?: string; history?: HistoryUsage }
 export interface ShareService { name: string; port: number; listening: boolean }
 export interface DownloadJob { id: string; url: string; path: string; state: string; error?: string; size?: number; written: number }
 export interface NetworkSnapshot { interfaces: { name: string; mac?: string; flags?: string[]; addrs: string[]; mtu?: number }[]; gateway?: string; dns: string[] }
@@ -35,6 +37,7 @@ export interface SnapshotInventory {
   items: { name: string; kind: string; source?: string; created?: string }[]
 }
 export interface ResourceSnapshot {
+  hardware?: Hardware; readings?: HardwareReadings; update_every?: number
   cpu_percent: number; memory_used: number; memory_total: number; memory_percent: number
   disks: { name: string; read: number; write: number }[]
   networks: { name: string; recv: number; sent: number }[]

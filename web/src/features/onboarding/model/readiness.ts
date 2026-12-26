@@ -18,8 +18,10 @@ export function readiness(e: Evidence, now: number): Check[] {
   if (!p) add('storage', '2. 检查历史保存', 'config', 'unknown', '服务端未提供历史保存状态。')
   else if (p.error) add('storage', '2. 检查历史保存', 'config', 'attention', '最近一次保存失败，请检查数据目录权限、容量和服务日志。')
   else {
-    const fresh = p.finished > 0 && p.finished <= now + 5 && now - p.finished <= Math.max(60, 3 * p.interval_seconds)
-    add('storage', '2. 检查历史保存', 'config', fresh ? 'ready' : 'attention', fresh ? `近期完成历史保存：${new Date(p.finished * 1000).toLocaleString()}。重启恢复和备份仍需单独验证。` : '尚无近期保存成功记录。等待检查点完成，或检查保存配置；这不等于历史已安全落盘。')
+    const checked = p.last_checked ?? p.finished
+    const fresh = p.finished > 0 && checked >= p.finished && checked <= now + 5 && now - checked <= Math.max(60, 3 * p.interval_seconds)
+    const detail = checked > p.finished ? '最近检查时没有新增数据。' : ''
+    add('storage', '2. 检查历史保存', 'config', fresh ? 'ready' : 'attention', fresh ? `${detail}上次保存于 ${new Date(p.finished * 1000).toLocaleString()}。重启恢复和备份仍需单独验证。` : '尚无近期保存成功记录。请等待检查点完成，或检查保存配置。')
   }
   const n = e.notifications, alarms = e.alarms
   if (!n || !alarms) add('alarms', '3. 核对告警覆盖', 'rules', 'unknown', '未能读取告警引擎或当前告警，请重试。')

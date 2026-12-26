@@ -1,36 +1,16 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
-import { applianceApi, type NtpServerSnapshot } from '../../api/appliance/client'
-import AppIcon from '../../components/AppIcon.vue'
-
-defineEmits<{ close: [] }>()
-const snap = ref<NtpServerSnapshot | null>(null)
-const error = ref('')
-async function refresh() {
-  error.value = ''
-  try { snap.value = await applianceApi.ntpServer() }
-  catch (reason) { error.value = reason instanceof Error ? reason.message : '无法读取 NTP 服务' }
-}
-onMounted(() => { void refresh() })
+import { applianceApi } from '../../api/appliance/client'
+import InventoryPanel from './InventoryPanel.vue'
 </script>
 
 <template>
-  <section class="appliance" aria-label="NTP 服务">
-    <header><h2><AppIcon name="ntp" :size="22" />NTP 服务</h2><p>查看本机 NTP 是否监听，以及上游服务器。这与信息中心的客户端同步状态不同。不改配置。</p></header>
-    <button @click="refresh">刷新</button>
-    <p v-if="error" class="error" role="alert">{{ error }}</p>
-    <p v-if="snap">{{ snap.listening ? '123 端口正在监听' : '123 端口未监听' }}{{ snap.engine ? ' · ' + snap.engine : '' }}</p>
-    <p v-if="snap?.reason" class="empty">{{ snap.reason }}</p>
-    <ul v-else-if="snap">
+  <InventoryPanel title="NTP 服务" icon="ntp" :load="applianceApi.ntpServer"
+    description="查看本机 NTP 是否监听，以及上游服务器。这与信息中心的客户端同步状态不同。不改配置。" v-slot="{ snap }">
+    <p>{{ snap.listening ? '123 端口正在监听' : '123 端口未监听' }}{{ snap.engine ? ' · ' + snap.engine : '' }}</p>
+    <p v-if="snap.reason" class="empty">{{ snap.reason }}</p>
+    <ul v-else>
       <li v-for="item in snap.servers" :key="'s-' + item"><b>{{ item }}</b><span>上游服务器</span></li>
       <li v-for="item in snap.allow" :key="'a-' + item"><b>{{ item }}</b><span>允许访问</span></li>
     </ul>
-  </section>
+  </InventoryPanel>
 </template>
-
-<style scoped>
-.appliance { color:#cbd5e1; } header h2 { display:flex; align-items:center; gap:8px; margin:0; } header p,.empty,li span { color:#94a3b8; font-size:13px; display:block; }
-button { border:1px solid #475569; border-radius:7px; background:#111e30; color:#e2e8f0; font:inherit; padding:8px 11px; cursor:pointer; }
-ul { list-style:none; padding:0; display:grid; gap:10px; margin-top:12px; } li { border:1px solid #334155; border-radius:10px; padding:12px; background:#0f172a; }
-.error { color:#fca5a5; }
-</style>

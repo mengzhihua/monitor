@@ -36,6 +36,7 @@ import (
 	"github.com/mengzhihua/monitor/core/internal/proxyinv"
 	"github.com/mengzhihua/monitor/core/internal/quotainv"
 	"github.com/mengzhihua/monitor/core/internal/radiusinv"
+	"github.com/mengzhihua/monitor/core/internal/registry"
 	"github.com/mengzhihua/monitor/core/internal/resmon"
 	"github.com/mengzhihua/monitor/core/internal/rsyncd"
 	"github.com/mengzhihua/monitor/core/internal/scheduler"
@@ -47,6 +48,7 @@ import (
 	"github.com/mengzhihua/monitor/core/internal/sysloginv"
 	"github.com/mengzhihua/monitor/core/internal/telnetinv"
 	"github.com/mengzhihua/monitor/core/internal/tftpinv"
+	"github.com/mengzhihua/monitor/core/internal/tsdb"
 	"github.com/mengzhihua/monitor/core/internal/ups"
 	"github.com/mengzhihua/monitor/core/internal/vpninv"
 	"github.com/mengzhihua/monitor/core/internal/webdavinv"
@@ -205,14 +207,21 @@ func (s *Server) handleStorage(w http.ResponseWriter, r *http.Request) {
 	if !s.allowAppliance(w, r) {
 		return
 	}
+	type history struct {
+		Tiers       []tsdb.TierInfo        `json:"tiers"`
+		Persistence tsdb.PersistenceStatus `json:"persistence"`
+	}
 	out := struct {
 		storage.Snapshot
-		History any `json:"history,omitempty"`
+		History *history `json:"history,omitempty"`
 	}{Snapshot: storage.Inspect(r.Context())}
 	if s.db != nil {
 		// Use the in-memory block index. Do not walk the data directory or
 		// include configuration paths in the disk inventory.
-		out.History = map[string]any{"tiers": s.db.Tiers(), "persistence": s.db.Persistence()}
+		out.History = &history{Tiers: s.db.Tiers(), Persistence: s.db.Persistence()}
+		if out.History.Persistence.Error != "" {
+			out.History.Persistence.Error = "checkpoint failed"
+		}
 	}
 	writeJSON(w, out)
 }
@@ -372,7 +381,16 @@ func (s *Server) handleResourceMonitor(w http.ResponseWriter, r *http.Request) {
 	if !s.allowAppliance(w, r) {
 		return
 	}
-	writeJSON(w, resmon.Inspect())
+	// Resource monitor is local even while the chart selector points at an
+	// Agent. Take the latest readings from this registry without resampling.
+	snapshot := resmon.Inspect()
+	h := s.reg.Host
+	writeJSON(w, struct {
+		resmon.Snapshot
+		Hardware    *registry.Hardware `json:"hardware,omitempty"`
+		Readings    registry.Readings  `json:"readings,omitempty"`
+		UpdateEvery int                `json:"update_every"`
+	}{snapshot, h.Hardware, s.reg.HardwareReadings(time.Now().Unix(), true), h.UpdateEvery})
 }
 
 func (s *Server) handleAccounts(w http.ResponseWriter, r *http.Request) {
