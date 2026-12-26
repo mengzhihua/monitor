@@ -9,8 +9,28 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 )
+
+func TestBackupRejectsUnreadableMetadataBeforeCopy(t *testing.T) {
+	// Each ampersand expands to six bytes in JSON. The three components
+	// fit on disk but the path and display name together exceed the limit.
+	s := &Store{Dir: t.TempDir()}
+	defer s.Close()
+	part := strings.Repeat("&", 180)
+	path := strings.Join([]string{part, part, part}, "/")
+	if err := os.MkdirAll(filepath.Join(s.Dir, filepath.FromSlash(path)), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Run("backup-create", map[string]string{"path": path}); err == nil || !strings.Contains(err.Error(), "路径过长") {
+		t.Fatal("expected encoded metadata limit", err)
+	}
+	slots, err := os.ReadDir(filepath.Join(s.Dir, backupName))
+	if len(slots) != 0 || (err != nil && !os.IsNotExist(err)) {
+		t.Fatal("unreachable backup", slots, err)
+	}
+}
 
 func versions(t *testing.T, s *Store, path string) []FileVersion {
 	t.Helper()

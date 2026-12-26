@@ -2,10 +2,23 @@ package hostfiles
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
 )
+
+const maxSlotMeta = 4096
+
+// Check the encoded size before copying any content. A record the reader
+// cannot load would leave an invisible backup or version on disk.
+func slotMetadata(meta any) ([]byte, error) {
+	raw, err := json.Marshal(meta)
+	if len(raw) > maxSlotMeta {
+		return nil, errors.New("存储记录的路径过长")
+	}
+	return raw, err
+}
 
 // Read all directory batches. A single ReadDir(n) misses later slots and
 // returns EOF after the last backup has been removed.
@@ -50,7 +63,7 @@ func readFile(root *os.Root, name string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !st.Mode().IsRegular() || st.Size() > 4096 {
+	if !st.Mode().IsRegular() || st.Size() > maxSlotMeta {
 		return nil, errors.New("存储记录无效")
 	}
 	f, err := root.Open(name)

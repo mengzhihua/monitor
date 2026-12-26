@@ -79,10 +79,10 @@ func sameContents(dir *os.Root, name string, before os.FileInfo, incoming io.Rea
 		return false, err
 	}
 	defer f.Close()
-	n := min(size, 32<<10)
-	left, right := make([]byte, n), make([]byte, n)
-	for remaining := size; remaining > 0; remaining -= n {
-		n := min(n, remaining)
+	chunk := min(size, 32<<10)
+	left, right := make([]byte, chunk), make([]byte, chunk)
+	for offset := int64(0); offset < size; offset += chunk {
+		n := min(chunk, size-offset)
 		if _, err = io.ReadFull(f, left[:n]); err != nil {
 			return false, err
 		}
@@ -217,12 +217,9 @@ func snapshotVersion(root *os.Root, path string, info os.FileInfo) (string, erro
 	}
 	id := versionPrefix(path) + rand.Text()
 	now := time.Now()
-	raw, err := json.Marshal(versionMeta{ID: id, Path: path, Created: now.Unix(), CreatedNS: now.UnixNano(), Mode: formatMode(info.Mode())})
+	raw, err := slotMetadata(versionMeta{ID: id, Path: path, Created: now.Unix(), CreatedNS: now.UnixNano(), Mode: formatMode(info.Mode())})
 	if err != nil {
 		return "", err
-	}
-	if len(raw) > 4096 {
-		return "", errors.New("版本记录的路径过长")
 	}
 	f, err := root.Open(filepath.FromSlash(path))
 	if err != nil {

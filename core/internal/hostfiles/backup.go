@@ -57,6 +57,11 @@ func (s *Store) createBackup(root *os.Root, src string) (json.RawMessage, error)
 	if err != nil {
 		return nil, err
 	}
+	meta := backupMeta{ID: id, Name: filepath.Base(src), Path: src, Created: time.Now().Unix()}
+	raw, err := slotMetadata(meta)
+	if err != nil {
+		return nil, err
+	}
 	slot := filepath.Join(backupName, id)
 	if err := root.Mkdir(slot, 0o700); err != nil {
 		return nil, err
@@ -81,12 +86,6 @@ func (s *Store) createBackup(root *os.Root, src string) (json.RawMessage, error)
 	if writeErr != nil {
 		_ = removeTree(root, slot)
 		return nil, writeErr
-	}
-	meta := backupMeta{ID: id, Name: filepath.Base(src), Path: src, Created: time.Now().Unix()}
-	raw, err := json.Marshal(meta)
-	if err != nil {
-		_ = removeTree(root, slot)
-		return nil, err
 	}
 	if err := writeFile(root, filepath.Join(slot, "meta.json"), raw); err != nil {
 		_ = removeTree(root, slot)
