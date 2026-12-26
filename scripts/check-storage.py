@@ -17,10 +17,12 @@ OUTPUTS = (
 )
 CACHE = {
     "node_modules", "__pycache__", "build", ".gradle", ".dart_tool", ".pub-cache", "coverage",
-    ".monitor-trash", ".monitor-versions", ".monitor-backups",
+    ".monitor-trash", ".monitor-versions", ".monitor-backups", ".cache", ".venv", "deriveddata",
 }
-ARTIFACTS = (".log", ".pyc", ".test", ".exe", ".apk", ".aab", ".ipa", ".dmg", ".msi",
-             ".tar", ".tar.gz", ".tar.xz", ".tgz", ".zip", ".7z", ".db", ".sqlite", ".pprof")
+ARTIFACTS = (".log", ".pyc", ".test", ".out", ".exe", ".apk", ".aab", ".ipa", ".dmg", ".msi",
+             ".o", ".obj", ".so", ".dll", ".dylib", ".class", ".deb", ".rpm", ".aar",
+             ".tar", ".tar.gz", ".tar.xz", ".tgz", ".zip", ".7z", ".db", ".sqlite", ".sqlite3",
+             ".pprof", ".blk", ".tmp")
 
 
 def generated(name: str, size: int) -> bool:
