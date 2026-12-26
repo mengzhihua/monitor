@@ -70,8 +70,13 @@ test-platform: all
 	python3 scripts/auth-fixtures/verify_saml_e2e.py --bin core/bin/monitord
 	cd web && npm run test:e2e -- e2e/plugins.spec.ts e2e/plugin-runtime.spec.ts e2e/api-contract.spec.ts e2e/functions.spec.ts
 
+.PHONY: check-storage
+check-storage:
+	python3 scripts/check-storage.py
+
 ## test-scripts: all local build/acceptance-script fixtures, no live services
-test-scripts: test-docs
+test-scripts: test-docs check-storage
+	python3 scripts/check_storage_test.py
 	bash scripts/build-android-server_test.sh
 	python3 scripts/check_release_assets_test.py
 	python3 scripts/package-server-release_test.py

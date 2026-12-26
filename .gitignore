@@ -29,3 +29,11 @@ __pycache__/
 # Browser acceptance artifacts
 web/test-results/
 web/playwright-report/
+web/blob-report/
+web/coverage/
+
+# Private storage created below a managed file root
+.monitor-trash/
+.monitor-versions/
+.monitor-backups/
+.monitor-upload-*
