@@ -46,17 +46,29 @@ func Inspect() Snapshot {
 }
 
 func parseAFP(raw string) ([]Target, bool) {
+	return parseTimeMachine(raw, "afp", "Global", "time machine", true)
+}
+
+func parseSMB(raw string) ([]Target, bool) {
+	return parseTimeMachine(raw, "smb", "global", "fruit:time machine", false)
+}
+
+func parseTimeMachine(raw, protocol, globalSection, keyName string, afp bool) ([]Target, bool) {
+	global := timeMachineGlobal(raw, globalSection, keyName)
 	out := make([]Target, 0)
 	section := ""
 	path := ""
 	enabled := false
-	global := false
 	flush := func() {
-		if section != "" && !strings.EqualFold(section, "Global") && enabled {
-			out = append(out, Target{Name: section, Protocol: "afp", Path: path})
+		if section == "" || strings.EqualFold(section, globalSection) {
+			return
 		}
-		path = ""
-		enabled = false
+		if !afp && (strings.EqualFold(section, "homes") || strings.EqualFold(section, "printers")) {
+			return
+		}
+		if enabled {
+			out = append(out, Target{Name: section, Protocol: protocol, Path: path})
+		}
 	}
 	for _, line := range strings.Split(raw, "\n") {
 		line = strings.TrimSpace(line)
@@ -66,6 +78,8 @@ func parseAFP(raw string) ([]Target, bool) {
 		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
 			flush()
 			section = strings.TrimSpace(line[1 : len(line)-1])
+			path = ""
+			enabled = global
 			continue
 		}
 		key, value, ok := strings.Cut(line, "=")
@@ -77,14 +91,13 @@ func parseAFP(raw string) ([]Target, bool) {
 		if strings.Contains(key, "password") {
 			continue
 		}
-		if strings.EqualFold(section, "Global") && key == "time machine" {
-			global = yes(value)
+		if strings.EqualFold(section, globalSection) {
 			continue
 		}
 		if key == "path" {
 			path = value
 		}
-		if key == "time machine" {
+		if key == keyName {
 			enabled = yes(value)
 		}
 	}
@@ -92,53 +105,27 @@ func parseAFP(raw string) ([]Target, bool) {
 	return out, global || len(out) > 0
 }
 
-func parseSMB(raw string) ([]Target, bool) {
-	out := make([]Target, 0)
+func timeMachineGlobal(raw, globalSection, keyName string) bool {
 	section := ""
-	path := ""
-	enabled := false
 	global := false
-	flush := func() {
-		if section != "" && !strings.EqualFold(section, "global") && !strings.EqualFold(section, "homes") && !strings.EqualFold(section, "printers") && enabled {
-			out = append(out, Target{Name: section, Protocol: "smb", Path: path})
-		}
-		path = ""
-		enabled = false
-	}
 	for _, line := range strings.Split(raw, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
 			continue
 		}
 		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
-			flush()
 			section = strings.TrimSpace(line[1 : len(line)-1])
 			continue
 		}
+		if !strings.EqualFold(section, globalSection) {
+			continue
+		}
 		key, value, ok := strings.Cut(line, "=")
-		if !ok {
-			continue
-		}
-		key = strings.ToLower(strings.TrimSpace(key))
-		value = strings.TrimSpace(value)
-		if strings.Contains(key, "password") {
-			continue
-		}
-		if strings.EqualFold(section, "global") && (key == "fruit:time machine" || key == "fruit:time machine max size") {
-			if key == "fruit:time machine" {
-				global = yes(value)
-			}
-			continue
-		}
-		if key == "path" {
-			path = value
-		}
-		if key == "fruit:time machine" {
-			enabled = yes(value)
+		if ok && strings.EqualFold(strings.TrimSpace(key), keyName) {
+			global = yes(value)
 		}
 	}
-	flush()
-	return out, global || len(out) > 0
+	return global
 }
 
 func yes(value string) bool {
