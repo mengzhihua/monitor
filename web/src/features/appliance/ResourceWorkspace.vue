@@ -1,40 +1,14 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { applianceApi, type ResourceSnapshot } from '../../api/appliance/client'
+import { applianceApi } from '../../api/appliance/client'
 import InventoryPanel from './InventoryPanel.vue'
-import { bytes } from './size'
+import ResourceProcesses from './ResourceProcesses.vue'
 import ResourceOverview from './ResourceOverview.vue'
-
-const search = ref('')
-const query = computed(() => search.value.trim().toLowerCase())
-function matches(item: ResourceSnapshot['processes'][number]) {
-  return (item.name || '未知进程').toLowerCase().includes(query.value) || String(item.pid).includes(query.value)
-}
 </script>
 
 <template>
   <InventoryPanel title="资源监视器" icon="resources" :load="applianceApi.resources"
     description="展开磁盘或网络查看传输速率。点击刷新可重读设备清单、累计量和进程。" v-slot="{ snap, busy, invalidate }">
     <ResourceOverview :snap="snap" :busy="busy" @denied="invalidate" />
-    <div class="processes">
-      <h3>进程</h3>
-      <input v-if="snap.processes.length" v-model="search" type="search" placeholder="筛选名称或 PID" aria-label="筛选进程名称或 PID">
-    </div>
-    <p v-if="snap.processes.length" class="empty">按进程启动以来的平均 CPU 占用排序，最多显示 20 个进程。</p>
-    <p v-else class="empty">暂无可用进程信息</p>
-    <p v-if="snap.processes.length && !snap.processes.some(matches)" class="empty" role="status">当前快照中没有匹配的进程</p>
-    <ul v-else>
-      <li v-for="item in snap.processes.filter(matches)" :key="item.pid">
-        <b>{{ item.name || '未知进程' }} · PID {{ item.pid }}</b>
-        <span>CPU {{ item.cpu.toFixed(1) }}% · 内存 {{ bytes(item.memory) }}</span>
-      </li>
-    </ul>
+    <ResourceProcesses :snap="snap" />
   </InventoryPanel>
 </template>
-
-<style scoped>
-.processes { margin-top:16px; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; }
-.processes h3 { margin:0; }
-input { background:#0f172a; color:#e2e8f0; border:1px solid #475569; padding:8px 10px; font:inherit; border-radius:7px; max-width:100%; min-width:0; }
-li { display:flex; flex-wrap:wrap; gap:4px 16px; justify-content:space-between; align-items:baseline; }
-</style>

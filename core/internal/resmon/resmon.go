@@ -29,10 +29,12 @@ type NetIO struct {
 }
 
 type Proc struct {
-	PID    int32   `json:"pid"`
-	Name   string  `json:"name"`
-	CPU    float64 `json:"cpu"`
-	Memory uint64  `json:"memory"`
+	PID               int32   `json:"pid"`
+	Name              string  `json:"name"`
+	CPU               float64 `json:"cpu"`
+	Memory            uint64  `json:"memory"`
+	CPUUnavailable    bool    `json:"cpu_unavailable,omitempty"`
+	MemoryUnavailable bool    `json:"memory_unavailable,omitempty"`
 }
 
 type Snapshot struct {
@@ -44,12 +46,16 @@ type Snapshot struct {
 	Disks          []DiskIO `json:"disks"`
 	Networks       []NetIO  `json:"networks"`
 	Processes      []Proc   `json:"processes"`
+	// The original list remains the CPU top 20 for existing clients. Only send
+	// additional process details for RSS leaders outside that list.
+	MemoryPIDs []int32 `json:"memory_pids"`
+	MemoryOnly []Proc  `json:"memory_only,omitempty"`
 }
 
 // Inspect reuses a complete recent CPU sample when available. Hosts without
 // a CPU collector still have an on-demand measurement.
 func Inspect(ctx context.Context, recentCPU *float64) Snapshot {
-	out := Snapshot{Disks: []DiskIO{}, Networks: []NetIO{}, Processes: []Proc{}}
+	out := Snapshot{Disks: []DiskIO{}, Networks: []NetIO{}, Processes: []Proc{}, MemoryPIDs: []int32{}}
 	if ctx.Err() != nil {
 		return out
 	}
@@ -77,54 +83,95 @@ func Inspect(ctx context.Context, recentCPU *float64) Snapshot {
 			out.Networks = append(out.Networks, NetIO{Name: item.Name, Recv: item.BytesRecv, Sent: item.BytesSent})
 		}
 	}
-	out.Processes = topProcesses(ctx, 20)
+	out.inspectProcesses(ctx)
 	return out
 }
 
 type candidate struct {
-	proc   *process.Process
-	cpu    float64
-	memory uint64
+	proc            *process.Process
+	cpu             float64
+	memory          uint64
+	cpuOK, memoryOK bool
 }
 
-func topProcesses(ctx context.Context, limit int) []Proc {
-	out := make([]Proc, 0, limit)
+func (s *Snapshot) inspectProcesses(ctx context.Context) {
 	if ctx.Err() != nil {
-		return out
+		return
 	}
 	procs, err := process.ProcessesWithContext(ctx)
 	if err != nil {
-		return out
+		return
 	}
 	rows := make([]candidate, 0, len(procs))
 	for _, proc := range procs {
 		if ctx.Err() != nil {
-			return out
+			return
 		}
-		percent, err := proc.CPUPercentWithContext(ctx)
-		if err != nil || percent < 0 || math.IsNaN(percent) || math.IsInf(percent, 0) {
-			continue
+		row := candidate{proc: proc}
+		if pct, err := proc.CPUPercentWithContext(ctx); err == nil && pct >= 0 && !math.IsNaN(pct) && !math.IsInf(pct, 0) {
+			row.cpu, row.cpuOK = pct, true
 		}
-		var rss uint64
-		if memInfo, err := proc.MemoryInfoWithContext(ctx); err == nil && memInfo != nil {
-			rss = memInfo.RSS
+		if info, err := proc.MemoryInfoWithContext(ctx); err == nil && info != nil {
+			row.memory, row.memoryOK = info.RSS, true
 		}
-		rows = append(rows, candidate{proc, percent, rss})
+		if row.cpuOK || row.memoryOK {
+			rows = append(rows, row)
+		}
+	}
+	s.rankProcesses(ctx, rows, 20, func(p *process.Process) string {
+		name, _ := p.NameWithContext(ctx)
+		return name
+	})
+}
+
+func (s *Snapshot) rankProcesses(ctx context.Context, rows []candidate, limit int, name func(*process.Process) string) {
+	// Each rank is computed over all readable rows. Defer potentially expensive
+	// name lookups until selection, once per PID in the union of the two lists.
+	detail := func(row candidate) Proc {
+		return Proc{PID: row.proc.Pid, Name: name(row.proc), CPU: row.cpu, Memory: row.memory,
+			CPUUnavailable: !row.cpuOK, MemoryUnavailable: !row.memoryOK}
 	}
 	sort.Slice(rows, func(i, j int) bool {
-		if rows[i].cpu == rows[j].cpu {
-			return rows[i].memory > rows[j].memory
+		a, b := rows[i], rows[j]
+		if a.cpuOK != b.cpuOK {
+			return a.cpuOK
 		}
-		return rows[i].cpu > rows[j].cpu
+		if a.cpu != b.cpu {
+			return a.cpu > b.cpu
+		}
+		if a.memory != b.memory {
+			return a.memory > b.memory
+		}
+		return a.proc.Pid < b.proc.Pid
 	})
-	// Name lookup can require an extra OS query or a command line read.
-	// Only do that work for the processes actually shown.
+	selected := make(map[int32]bool, limit)
 	for _, row := range rows[:min(limit, len(rows))] {
 		if ctx.Err() != nil {
+			return
+		}
+		if !row.cpuOK {
 			break
 		}
-		name, _ := row.proc.NameWithContext(ctx)
-		out = append(out, Proc{PID: row.proc.Pid, Name: name, CPU: row.cpu, Memory: row.memory})
+		selected[row.proc.Pid] = true
+		s.Processes = append(s.Processes, detail(row))
 	}
-	return out
+	sort.Slice(rows, func(i, j int) bool {
+		a, b := rows[i], rows[j]
+		if a.memoryOK != b.memoryOK {
+			return a.memoryOK
+		}
+		if a.memory != b.memory {
+			return a.memory > b.memory
+		}
+		return a.proc.Pid < b.proc.Pid
+	})
+	for _, row := range rows[:min(limit, len(rows))] {
+		if ctx.Err() != nil || !row.memoryOK {
+			return
+		}
+		s.MemoryPIDs = append(s.MemoryPIDs, row.proc.Pid)
+		if !selected[row.proc.Pid] {
+			s.MemoryOnly = append(s.MemoryOnly, detail(row))
+		}
+	}
 }

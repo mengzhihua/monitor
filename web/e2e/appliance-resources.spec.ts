@@ -154,6 +154,56 @@ test('disabled collectors leave a labelled snapshot, process search and I/O deta
   expect({ full, live }).toEqual({ full: 1, live: 0 })
 })
 
+test('independent CPU and RSS rankings share one snapshot and keep rank numbers through search', async ({ page }) => {
+  let full = 0
+  await page.route('**/api/v1/resource-monitor', route => {
+    full++
+    return route.fulfill({ json: {
+      captured_at: 1700000000 + full, update_every: 0, cpu_percent: 0, memory_total: 1024 ** 3, memory_used: 0,
+      disks: [], networks: [],
+      processes: [
+        { name: 'Compiler', pid: 12, cpu: 135, memory: 0, memory_unavailable: true },
+        { name: 'Shared', pid: 34, cpu: 40, memory: 256 * 1024 ** 2 },
+      ],
+      memory_pids: [56, 34, 78],
+      memory_only: [
+        { name: 'Cache-' + full, pid: 56, cpu: 0, cpu_unavailable: true, memory: 512 * 1024 ** 2 },
+        { name: 'Idle', pid: 78, cpu: 0, memory: 4096 },
+      ],
+    } })
+  })
+  await page.goto('/?view=resources&token=browser-admin-token')
+  const panel = page.getByRole('region', { name: '进程排名' })
+  const rows = panel.getByRole('listitem')
+  const search = panel.getByRole('searchbox')
+  await expect(rows).toHaveCount(2)
+  await expect(rows.first()).toContainText('135.0%')
+  await expect(rows.first()).toContainText('—')
+  await search.fill('cache')
+  await panel.getByRole('button', { name: '查看内存排名中的匹配项' }).click()
+  await expect(rows).toHaveCount(1)
+  await expect(rows.first()).toContainText('Cache-1')
+  await expect(rows.first()).toContainText('50.0%')
+  await expect(rows.first()).toContainText('—')
+  await search.fill('78')
+  await expect(rows.first()).toContainText('0.0%')
+  await expect(rows.first()).toContainText('<0.1%')
+  await expect(rows.first()).toHaveText(/^3\s*Idle/)
+  await search.clear()
+  await expect(rows).toHaveCount(3)
+  await expect(rows.nth(1)).toContainText('Shared')
+  await expect(rows.nth(1)).toContainText('25.0%')
+  expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  expect(full).toBe(1)
+  await search.fill('56')
+  await page.getByRole('region', { name: '资源监视器', exact: true }).getByRole('button', { name: '刷新', exact: true }).click()
+  await expect(rows.first()).toContainText('Cache-2')
+  await expect(search).toHaveValue('56')
+  await panel.getByRole('button', { name: 'CPU 排名', exact: true }).click()
+  await expect(panel.getByRole('status')).toContainText('没有匹配')
+  expect(full).toBe(2)
+})
+
 test('I/O rates follow expanded groups, expire separately and share one poll without refreshing counters', async ({ page }) => {
   const pausedAt = new Date()
   await page.clock.install({ time: new Date(pausedAt.getTime() - 60_000) })

@@ -40,12 +40,17 @@ export interface ResourceReadings {
   captured_at?: number; readings?: HardwareReadings; update_every?: number
 }
 export type ResourceIOGroup = '' | 'disk' | 'net' | 'both'
+export interface ResourceProcess {
+  pid: number; name: string; cpu: number; memory: number
+  cpu_unavailable?: boolean; memory_unavailable?: boolean
+}
 export interface ResourceSnapshot extends ResourceReadings {
   hardware?: Hardware; os?: string; arch?: string
   cpu_percent: number; cpu_unavailable?: boolean; memory_used: number; memory_total: number; memory_percent: number
   disks: { name: string; read: number; write: number; has_rate?: boolean }[]
   networks: { name: string; recv: number; sent: number; has_rate?: boolean }[]
-  processes: { pid: number; name: string; cpu: number; memory: number }[]
+  processes: ResourceProcess[]
+  memory_pids?: number[]; memory_only?: ResourceProcess[]
 }
 export interface AccountSnapshot {
   users: { name: string; uid: string; gid: string; home?: string; shell?: string }[]
