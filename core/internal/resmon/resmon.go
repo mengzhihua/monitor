@@ -15,15 +15,17 @@ import (
 )
 
 type DiskIO struct {
-	Name  string `json:"name"`
-	Read  uint64 `json:"read"`
-	Write uint64 `json:"write"`
+	Name    string `json:"name"`
+	HasRate bool   `json:"has_rate,omitempty"`
+	Read    uint64 `json:"read"`
+	Write   uint64 `json:"write"`
 }
 
 type NetIO struct {
-	Name string `json:"name"`
-	Recv uint64 `json:"recv"`
-	Sent uint64 `json:"sent"`
+	Name    string `json:"name"`
+	HasRate bool   `json:"has_rate,omitempty"`
+	Recv    uint64 `json:"recv"`
+	Sent    uint64 `json:"sent"`
 }
 
 type Proc struct {

@@ -384,24 +384,27 @@ type resourceReadings struct {
 	Readings    registry.Readings `json:"readings,omitempty"`
 }
 
-func (s *Server) resourceReadings() resourceReadings {
+func (s *Server) resourceReadings(ioGroup string) resourceReadings {
 	now := time.Now().Unix()
-	result := resourceReadings{CapturedAt: now, UpdateEvery: s.reg.Host.UpdateEvery, Readings: s.reg.ResourceReadings(now)}
-	if len(result.Readings) == 0 {
-		// No automatic requests on hosts without either collector. A chart
-		// registered but still waiting for its first sample should keep polling.
-		_, cpu := s.reg.Chart("system.cpu")
-		_, ram := s.reg.Chart("system.ram")
-		if !cpu && !ram {
-			result.UpdateEvery = 0
-		}
+	disk, network := ioGroup == "disk" || ioGroup == "both", ioGroup == "net" || ioGroup == "both"
+	readings, active := s.reg.ResourceReadings(now, disk, network)
+	result := resourceReadings{CapturedAt: now, Readings: readings}
+	if active {
+		result.UpdateEvery = s.reg.Host.UpdateEvery
 	}
 	return result
 }
 
 func (s *Server) handleResourceReadings(w http.ResponseWriter, r *http.Request) {
-	if s.allowAppliance(w, r) {
-		writeJSON(w, s.resourceReadings())
+	if !s.allowAppliance(w, r) {
+		return
+	}
+	group := r.URL.Query().Get("io")
+	switch group {
+	case "", "disk", "net", "both":
+		writeJSON(w, s.resourceReadings(group))
+	default:
+		http.Error(w, "io must be disk, net or both", http.StatusBadRequest)
 	}
 }
 
@@ -411,7 +414,7 @@ func (s *Server) handleResourceMonitor(w http.ResponseWriter, r *http.Request) {
 	}
 	// Resource monitor is local even while the chart selector points at an
 	// Agent. Take the latest readings from this registry without resampling.
-	readings := s.resourceReadings()
+	readings := s.resourceReadings("")
 	var recentCPU *float64
 	if idle, ok := readings.Readings["system.cpu"].Values["idle"]; ok {
 		busy := 100 - idle
@@ -422,7 +425,13 @@ func (s *Server) handleResourceMonitor(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if time.Now().Unix() != readings.CapturedAt {
-		readings = s.resourceReadings()
+		readings = s.resourceReadings("")
+	}
+	for i, item := range snapshot.Disks {
+		snapshot.Disks[i].HasRate = s.reg.HasResourceRate("disk." + item.Name)
+	}
+	for i, item := range snapshot.Networks {
+		snapshot.Networks[i].HasRate = s.reg.HasResourceRate("net." + item.Name)
 	}
 	h := s.reg.Host
 	writeJSON(w, struct {

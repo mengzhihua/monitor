@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue'
-import { applianceApi, type ResourceReadings, type ResourceSnapshot } from '../../api/appliance/client'
+import { applianceApi, type ResourceIOGroup, type ResourceReadings, type ResourceSnapshot } from '../../api/appliance/client'
 import { auth } from '../../api/auth'
 import { ApiError } from '../../api/transport'
 import HardwarePanel from '../../components/HardwarePanel.vue'
@@ -9,13 +9,24 @@ import { usePolling } from '../../polling'
 import { useHardwareClock } from '../../useHardwareClock'
 import { pageVisible } from '../../visibility'
 import { bytes } from './size'
+import ResourceIO from './ResourceIO.vue'
 
 const props = defineProps<{ snap: ResourceSnapshot; busy: boolean }>()
 const emit = defineEmits<{ denied: [] }>()
 const sample = shallowRef<ResourceReadings>(props.snap)
 const paused = ref(false)
 const interrupted = ref(false)
-const supported = computed(() => !!sample.value.captured_at && sample.value.update_every !== 0)
+const diskOpen = ref(false)
+const netOpen = ref(false)
+const io = computed<ResourceIOGroup>(() => {
+  const disk = diskOpen.value && props.snap.disks.some(d => d.has_rate)
+  const net = netOpen.value && props.snap.networks.some(n => n.has_rate)
+  return disk && net ? 'both' : disk ? 'disk' : net ? 'net' : ''
+})
+// An I/O-only host starts polling when a group opens. A live response with
+// update_every=0 stops polling if collectors were disabled on restart.
+const supported = computed(() => !!props.snap.captured_at && (props.snap.update_every !== 0 || !!io.value)
+  && (sample.value === props.snap || sample.value.update_every !== 0))
 const enabled = computed(() => supported.value && !props.busy && !paused.value)
 const seconds = computed(() => Math.max(3, Math.min(30, sample.value.update_every || 1)))
 const clock = useHardwareClock()
@@ -37,7 +48,7 @@ const refresh = usePolling(async signal => {
   const base = props.snap
   const token = auth.token
   try {
-    const next = await applianceApi.resourceReadings(signal)
+    const next = await applianceApi.resourceReadings(signal, io.value)
     if (signal.aborted || base !== props.snap || token !== auth.token) return
     if (!next.captured_at || next.captured_at < (sample.value.captured_at || 0)) {
       interrupted.value = true
@@ -50,9 +61,11 @@ const refresh = usePolling(async signal => {
     else interrupted.value = true
   }
 }, () => enabled.value ? 1000 * Math.max(seconds.value, interrupted.value ? 10 : 0) : 0)
-watch([() => props.snap, enabled], ([snap, active], [previous]) => {
-  if (snap !== previous) accept(snap)
-  skip = active && snap !== previous && pageVisible.value
+watch(() => props.snap, accept)
+watch([() => props.snap, enabled, io], ([snap, active, group], [previous, wasActive, oldGroup]) => {
+  // Cancel an obsolete request on collapse without sending an extra one.
+  // A new inventory already contains all readings except open device rates.
+  skip = active && pageVisible.value && !group && (snap !== previous || (wasActive && !!oldGroup))
   void refresh()
 })
 
@@ -87,7 +100,7 @@ function valid(n?: number): n is number {
       <span v-else class="active">每 {{ seconds }} 秒读取一次</span>
       <button type="button" :disabled="busy" @click="paused = !paused">{{ paused ? '继续更新' : '暂停更新' }}</button>
     </div>
-    <p v-else-if="snap.captured_at" class="empty">本机未启用 CPU 和内存采集，点击刷新可重读快照。</p>
+    <p v-else-if="snap.captured_at" class="empty">当前没有自动更新的读数，点击刷新可重读。</p>
     <div class="usage">
       <div v-for="item of usage" :key="item.label">
         <div class="line">
@@ -105,6 +118,9 @@ function valid(n?: number): n is number {
     </div>
     <HardwarePanel v-if="hardware" :hardware="snap.hardware" :os="snap.os" :arch="snap.arch"
       :readings="sample.readings" :interval="sample.update_every" :now="now" :live="enabled && !interrupted" />
+    <p class="empty">设备累计量与进程快照<template v-if="snap.captured_at"> · {{ new Date(snap.captured_at * 1000).toLocaleTimeString('zh-CN', { hour12: false }) }}</template></p>
+    <ResourceIO v-model:open="diskOpen" kind="disk" :items="snap.disks" :sample="sample" :now="now" />
+    <ResourceIO v-model:open="netOpen" kind="net" :items="snap.networks" :sample="sample" :now="now" />
   </div>
 </template>
 

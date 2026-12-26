@@ -39,11 +39,12 @@ export interface SnapshotInventory {
 export interface ResourceReadings {
   captured_at?: number; readings?: HardwareReadings; update_every?: number
 }
+export type ResourceIOGroup = '' | 'disk' | 'net' | 'both'
 export interface ResourceSnapshot extends ResourceReadings {
   hardware?: Hardware; os?: string; arch?: string
   cpu_percent: number; cpu_unavailable?: boolean; memory_used: number; memory_total: number; memory_percent: number
-  disks: { name: string; read: number; write: number }[]
-  networks: { name: string; recv: number; sent: number }[]
+  disks: { name: string; read: number; write: number; has_rate?: boolean }[]
+  networks: { name: string; recv: number; sent: number; has_rate?: boolean }[]
   processes: { pid: number; name: string; cpu: number; memory: number }[]
 }
 export interface AccountSnapshot {
@@ -130,7 +131,8 @@ export const applianceApi = {
   ups: (signal?: AbortSignal) => get<UpsSnapshot>('/api/v1/ups', signal),
   snapshots: (signal?: AbortSignal) => get<SnapshotInventory>('/api/v1/snapshots', signal),
   resources: (signal?: AbortSignal) => get<ResourceSnapshot>('/api/v1/resource-monitor', signal),
-  resourceReadings: (signal: AbortSignal) => get<ResourceReadings>('/api/v1/resource-monitor/live', signal, 8000),
+  resourceReadings: (signal: AbortSignal, io: ResourceIOGroup = '') =>
+    get<ResourceReadings>('/api/v1/resource-monitor/live' + (io ? '?io=' + io : ''), signal, 8000),
   accounts: (signal?: AbortSignal) => get<AccountSnapshot>('/api/v1/accounts', signal),
   ddns: (signal?: AbortSignal) => get<DdnsSnapshot>('/api/v1/ddns', signal),
   reverseProxy: (signal?: AbortSignal) => get<ProxySnapshot>('/api/v1/reverse-proxy', signal),

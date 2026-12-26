@@ -50,8 +50,53 @@ func (r *Registry) HardwareReadings(now int64, online bool) Readings {
 
 // ResourceReadings is local to the resource monitor. Do not expand the
 // readings included in node inventories or revisit the OS on each refresh.
-func (r *Registry) ResourceReadings(now int64) Readings {
-	return r.latestReadings(now, true, FrequencyChart, PowerChart, TemperatureChart, "system.cpu", "system.ram")
+// The second result includes collectors still waiting for their first sample.
+func (r *Registry) ResourceReadings(now int64, disk, network bool) (Readings, bool) {
+	readings := r.latestReadings(now, true, FrequencyChart, PowerChart, TemperatureChart, "system.cpu", "system.ram")
+	// Take a snapshot of just the requested devices. Release the registry
+	// lock before reading individual charts. No process, device or TSDB query.
+	var devices []*Chart
+	r.mu.RLock()
+	active := len(readings) > 0 || r.charts["system.cpu"] != nil || r.charts["system.ram"] != nil
+	if disk || network {
+		for _, c := range r.charts {
+			if ((disk && c.Module == "disk") || (network && c.Module == "net")) && c.resourceRate() {
+				devices = append(devices, c)
+			}
+		}
+	}
+	r.mu.RUnlock()
+	for _, chart := range devices {
+		at, values := chart.LatestValues()
+		if at <= 0 {
+			continue
+		}
+		if readings == nil {
+			readings = Readings{}
+		}
+		readings[chart.ID] = r.reading(chart, now, true, at, values)
+	}
+	return readings, active || len(devices) > 0
+}
+
+// Only the built-in bandwidth charts have the units and signs used by the
+// resource monitor. A plugin sharing the context or ID prefix is insufficient.
+func (c *Chart) resourceRate() bool {
+	if c.Plugin != "system" {
+		return false
+	}
+	switch c.Module {
+	case "disk":
+		return c.Context == "disk.io" && c.Units == "KiB/s" && c.ID == "disk."+c.Family
+	case "net":
+		return c.Context == "net.net" && c.Units == "kilobits/s" && c.ID == "net."+c.Family
+	}
+	return false
+}
+
+func (r *Registry) HasResourceRate(id string) bool {
+	c, ok := r.Chart(id)
+	return ok && c.resourceRate()
 }
 
 // An incremental CPU row is unusable until all counters have a baseline.
@@ -100,18 +145,24 @@ func (r *Registry) latestReadings(now int64, online bool, ids ...string) Reading
 		if at <= 0 {
 			continue
 		}
-		stale := !online || at > now+5 || now-at > int64(max(15, chart.UpdateEvery*3))
-		if stale {
-			values = nil
-		}
 		if readings == nil {
 			readings = Readings{}
 		}
-		sample := Reading{At: at, Source: chart.LabelsSnapshot()["source"], Values: values, Stale: stale}
-		if r.Host == nil || chart.UpdateEvery != r.Host.UpdateEvery {
-			sample.UpdateEvery = chart.UpdateEvery
-		}
+		sample := r.reading(chart, now, online, at, values)
+		sample.Source = chart.LabelsSnapshot()["source"]
 		readings[id] = sample
 	}
 	return readings
+}
+
+func (r *Registry) reading(chart *Chart, now int64, online bool, at int64, values map[string]float64) Reading {
+	stale := !online || at > now+5 || now-at > int64(max(15, chart.UpdateEvery*3))
+	if stale {
+		values = nil
+	}
+	sample := Reading{At: at, Values: values, Stale: stale}
+	if r.Host == nil || chart.UpdateEvery != r.Host.UpdateEvery {
+		sample.UpdateEvery = chart.UpdateEvery
+	}
+	return sample
 }

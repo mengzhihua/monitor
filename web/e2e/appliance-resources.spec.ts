@@ -154,6 +154,114 @@ test('disabled collectors leave a labelled snapshot, process search and I/O deta
   expect({ full, live }).toEqual({ full: 1, live: 0 })
 })
 
+test('I/O rates follow expanded groups, expire separately and share one poll without refreshing counters', async ({ page }) => {
+  const pausedAt = new Date()
+  await page.clock.install({ time: new Date(pausedAt.getTime() - 60_000) })
+  await page.clock.pauseAt(pausedAt)
+  const requests: string[] = []
+  let full = 0
+  await page.route('**/api/v1/resource-monitor', route => {
+    full++
+    return route.fulfill({ json: {
+      captured_at: 1700000000, update_every: 0, cpu_percent: 3, memory_total: 1024, memory_used: 256,
+      disks: [{ name: 'disk0', read: 3072, write: 4096, has_rate: true }, { name: 'disk1', read: 0, write: 0, has_rate: true }],
+      networks: [{ name: 'port.12', recv: 8192, sent: 1, has_rate: true }, { name: 'lo', recv: 16, sent: 0 }],
+      processes: [{ name: 'job-' + full, pid: 1, cpu: 1, memory: 0 }],
+    } })
+  })
+  await page.route('**/api/v1/resource-monitor/live*', route => {
+    const group = new URL(route.request().url()).searchParams.get('io') ?? ''
+    requests.push(group)
+    const at = 1700000000 + requests.length
+    return route.fulfill({ json: {
+      captured_at: at, update_every: 1, readings: {
+        ...(group === 'net' ? {} : {
+          'disk.disk0': { at, values: { reads: 2, writes: -0.5 } },
+          'disk.disk1': { at, values: { reads: 0 } },
+        }),
+        ...(group === 'disk' ? {} : {
+          'net.port.12': { at, update_every: 30, values: { received: 8.192, sent: -16.384 } },
+        }),
+      },
+    } })
+  })
+  await page.goto('/?view=resources&token=browser-admin-token')
+  const panel = page.getByRole('region', { name: '资源监视器', exact: true })
+  const disk = panel.getByRole('heading', { name: '磁盘', exact: true })
+  const net = panel.getByRole('heading', { name: '网络', exact: true })
+  await expect(panel).toContainText('job-1')
+  await page.clock.fastForward(6000)
+  expect(requests).toEqual([])
+  await disk.click()
+  await expect(panel).toContainText('读取 2.0 KiB/s')
+  await expect(panel).toContainText('写入 512 B/s')
+  await expect(panel).toContainText('累计 3.0 KiB')
+  const idle = panel.getByRole('listitem').filter({ hasText: 'disk1' })
+  await expect(idle).toContainText('读取 0 B/s')
+  await expect(idle).toContainText('写入 —')
+  await panel.getByLabel('只看有传输的磁盘').check()
+  await expect(idle).toHaveCount(0)
+  await net.click()
+  await expect(panel).toContainText('接收 1.0 KiB/s')
+  await expect(panel).toContainText('发送 2.0 KiB/s')
+  await expect(panel.getByRole('listitem').filter({ hasText: 'lo' })).toContainText('仅累计量')
+  expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  await page.clock.fastForward(3000)
+  await expect.poll(() => requests).toEqual(['disk', 'both', 'both'])
+  await panel.getByRole('button', { name: '暂停更新' }).click()
+  await page.clock.fastForward(16000)
+  await expect(panel).not.toContainText('写入 512 B/s')
+  await expect(panel).toContainText('没有速率大于零')
+  await panel.getByLabel('只看有传输的磁盘').uncheck()
+  await expect(panel).toContainText('数据过期')
+  await expect(panel).toContainText('发送 2.0 KiB/s')
+  await disk.click()
+  await panel.getByRole('button', { name: '继续更新' }).click()
+  await expect.poll(() => requests).toEqual(['disk', 'both', 'both', 'net'])
+  await net.click()
+  await expect(panel.getByRole('button', { name: '暂停更新' })).toHaveCount(0)
+  await page.clock.fastForward(30000)
+  expect(requests).toHaveLength(4)
+  expect(full).toBe(1)
+})
+
+test('collapsing I/O cancels its request and a collector shutdown stops the remaining timer', async ({ page }) => {
+  const pausedAt = new Date()
+  await page.clock.install({ time: new Date(pausedAt.getTime() - 60_000) })
+  await page.clock.pauseAt(pausedAt)
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  const requests: string[] = []
+  await page.route('**/api/v1/resource-monitor', route => route.fulfill({ json: {
+    ...reading(1, 2400), memory_total: 2 ** 30, processes: [], disks: [],
+    networks: [{ name: 'en0', recv: 123, sent: 0, has_rate: true }],
+  } }))
+  await page.route('**/api/v1/resource-monitor/live*', async route => {
+    const group = new URL(route.request().url()).searchParams.get('io') ?? ''
+    requests.push(group)
+    if (group) {
+      await pending
+      return route.fulfill({ json: reading(2, 4400) })
+    }
+    return route.fulfill({ json: { captured_at: 1700000010, update_every: 0 } })
+  })
+  await page.goto('/?view=resources&token=browser-admin-token')
+  const panel = page.getByRole('region', { name: '资源监视器', exact: true })
+  const net = panel.getByRole('heading', { name: '网络', exact: true })
+  const cancelled = page.waitForEvent('requestfailed', r => r.url().endsWith('/live?io=net'))
+  await net.click()
+  await expect.poll(() => requests).toEqual(['net'])
+  await net.click()
+  await cancelled
+  release()
+  expect(requests).toEqual(['net'])
+  await expect(panel).toContainText('2.40 GHz')
+  await page.clock.fastForward(3000)
+  await expect(panel).toContainText('当前没有自动更新的读数')
+  await page.clock.fastForward(30000)
+  expect(requests).toEqual(['net', ''])
+})
+
 test('a missing CPU row and expired clock never borrow current values from another sensor', async ({ page }) => {
   const { panel } = await resources(page, route => route.fulfill({ json: {
     captured_at: 1700000040, update_every: 1, readings: {

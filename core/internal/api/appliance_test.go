@@ -433,6 +433,83 @@ func enableDesktop(t *testing.T, base, token string) {
 	resp.Body.Close()
 }
 
+func TestResourceReadingsDeviceRates(t *testing.T) {
+	const path = "/api/v1/resource-monitor/live"
+	s, _ := aiTestServer(t, Options{Token: "shared", Users: []User{
+		{Name: "alice", Token: "alice-admin", Role: RoleAdmin},
+		{Name: "reader", Token: "reader-fixture", Role: RoleViewer},
+	}})
+	viewRequest(t, s, "GET", path+"?io=both", "", "", 401)
+	viewRequest(t, s, "GET", path+"?io=both", "shared", "", 403)
+	viewRequest(t, s, "GET", path+"?io=both", "reader-fixture", "", 403)
+	viewRequest(t, s, "GET", path+"?io=both&node=remote", "alice-admin", "", 400)
+	viewRequest(t, s, "GET", path+"?io=processes", "alice-admin", "", 400)
+	read := func(query string, count int) registry.Readings {
+		t.Helper()
+		w := viewRequest(t, s, "GET", path+query, "alice-admin", "", 200)
+		var got resourceReadings
+		if json.Unmarshal(w.Body.Bytes(), &got) != nil || len(got.Readings) != count ||
+			w.Header().Get("Cache-Control") != "no-store" || (count > 0 && got.UpdateEvery != 1) {
+			t.Fatalf("%s: %s", query, w.Body)
+		}
+		return got.Readings
+	}
+	now := time.Now().Unix()
+	for _, device := range []struct{ name, plugin, units string }{
+		{"sda", "system", "KiB/s"}, {"other", "external", "KiB/s"}, {"wrong", "system", "B/s"},
+	} {
+		id := "disk." + device.name
+		s.reg.AddChart(&registry.Chart{ID: id, Plugin: device.plugin, Module: "disk", Family: device.name,
+			Context: "disk.io", Units: device.units, Dimensions: []*registry.Dimension{
+				{ID: "reads", Algorithm: registry.Incremental, Divisor: 1024},
+				{ID: "writes", Algorithm: registry.Incremental, Multiplier: -1, Divisor: 1024},
+			}})
+		if err := s.reg.Collect(id, time.Unix(now-3, 0), map[string]float64{"reads": 100, "writes": 100}); err != nil {
+			t.Fatal(err)
+		}
+		if s.reg.HasResourceRate(id) != (device.name == "sda") {
+			t.Fatalf("incorrect rate capability for %s", id)
+		}
+	}
+	s.reg.AddChart(&registry.Chart{ID: "net.en0", Plugin: "system", Module: "net", Family: "en0",
+		Context: "net.net", Units: "kilobits/s", UpdateEvery: 30,
+		Dimensions: []*registry.Dimension{{ID: "received"}, {ID: "sent"}}})
+	if err := s.reg.Ingest("net.en0", now-40, map[string]float64{"received": 8, "sent": -16}); err != nil {
+		t.Fatal(err)
+	}
+	read("", 0)
+	if d := read("?io=disk", 1)["disk.sda"]; d.At == 0 || d.Values != nil || d.Stale {
+		t.Fatalf("first counter baseline became a rate: %+v", d)
+	}
+	if n := read("?io=net", 1)["net.en0"]; n.Stale || n.UpdateEvery != 30 || n.Values["sent"] != -16 {
+		t.Fatalf("incorrect network reading: %+v", n)
+	}
+	if err := s.reg.Collect("disk.sda", time.Unix(now-1, 0), map[string]float64{"reads": 2148, "writes": 4196}); err != nil {
+		t.Fatal(err)
+	}
+	if d := read("?io=both", 2)["disk.sda"]; d.Values["reads"] != 1 || d.Values["writes"] != -2 {
+		t.Fatalf("unexpected disk rates: %+v", d)
+	}
+	if err := s.reg.Collect("disk.sda", time.Unix(now, 0), map[string]float64{"reads": 2148, "writes": 0}); err != nil {
+		t.Fatal(err)
+	}
+	reset := read("?io=disk", 1)["disk.sda"].Values
+	if v, ok := reset["reads"]; !ok || v != 0 || len(reset) != 1 {
+		t.Fatalf("lost zero or reused write rate after reset: %+v", reset)
+	}
+	later, _ := s.reg.ResourceReadings(now+16, true, false)
+	if d := later["disk.sda"]; !d.Stale || d.Values != nil {
+		t.Fatalf("stale rate: %+v", d)
+	}
+	s.reg.RemoveChart("disk.sda")
+	if got := s.resourceReadings("disk"); got.UpdateEvery != 0 || got.Readings != nil {
+		t.Fatalf("removed collector still polling: %+v", got)
+	}
+	if len(s.reg.HardwareReadings(now, true)) != 0 {
+		t.Fatal("device readings leaked into node lists")
+	}
+}
+
 func TestResourceReadingsLocalScopeAndFreshness(t *testing.T) {
 	const path = "/api/v1/resource-monitor/live"
 	s, _ := aiTestServer(t, Options{Users: []User{
@@ -456,7 +533,7 @@ func TestResourceReadingsLocalScopeAndFreshness(t *testing.T) {
 		}
 	}
 	s.reg.AddChart(&registry.Chart{ID: "system.cpu", Dimensions: []*registry.Dimension{{ID: "idle"}, {ID: "user"}}})
-	if s.resourceReadings().UpdateEvery != 1 {
+	if s.resourceReadings("").UpdateEvery != 1 {
 		t.Fatal("a collector awaiting its first row must keep updating")
 	}
 	if err := s.reg.Ingest("system.cpu", now, map[string]float64{"idle": 83, "user": 17}); err != nil {
@@ -512,7 +589,7 @@ func TestResourceReadingsLocalScopeAndFreshness(t *testing.T) {
 		if err := s.reg.Ingest("system.cpu", now+2+int64(i), row); err != nil {
 			t.Fatal(err)
 		}
-		if got := s.resourceReadings().Readings["system.cpu"]; got.Values != nil || got.Stale {
+		if got := s.resourceReadings("").Readings["system.cpu"]; got.Values != nil || got.Stale {
 			t.Fatalf("incomplete CPU row reported a percentage: %+v", got)
 		}
 	}

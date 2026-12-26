@@ -187,7 +187,7 @@ SAML-only 配置不再创建额外的默认管理员密码。SAML 会话的身�
 - **信息中心。** 显示主机名、系统、内核、运行时间、处理器、内存、时区和 NTP 同步状态。不改系统设置。接口：`GET /api/v1/info-center`。
 - **UPS。** 读取本机电源、电池，以及可用时的 NUT 或 apcupsd 状态。不关机、不校准。接口：`GET /api/v1/ups`。
 - **快照。** 列出 btrfs 与 ZFS 快照。不创建、不删除、不回滚。接口：`GET /api/v1/snapshots`。
-- **资源监视器**通过 `GET /api/v1/resource-monitor` 查看本机资源和进程快照。前台自动更新通过 `GET /api/v1/resource-monitor/live` 只读取已有的 CPU、内存与硬件样本。两者都限本机个人管理员使用。详见[主机硬件与资源查看](33-host-hardware.md#本机管理)。
+- **资源监视器**通过 `GET /api/v1/resource-monitor` 查看本机资源和进程快照。前台自动更新通过 `GET /api/v1/resource-monitor/live` 读取已有的 CPU、内存与硬件样本，展开磁盘或网络时附带对应的速率样本。两者都限本机个人管理员使用。详见[主机硬件与资源查看](33-host-hardware.md#本机管理)。
 - **用户与群组。** 列出本机 `/etc/passwd` 与 `/etc/group`。不创建或修改账号。接口：`GET /api/v1/accounts`。
 - **DDNS。** 读取 ddclient 或 inadyn 配置中的服务商和主机名。不返回密码，也不改配置。接口：`GET /api/v1/ddns`。
 - **反向代理。** 读取 nginx 与 Caddy 的站点名、监听端口和上游。不改写配置。接口：`GET /api/v1/reverse-proxy`。
