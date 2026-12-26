@@ -3,6 +3,7 @@ package collect
 import (
 	"context"
 	"os/exec"
+	"slices"
 	"sync"
 	"time"
 	"unsafe"
@@ -14,7 +15,7 @@ import (
 
 // Resolve every required symbol before using an optional native interface.
 // No shell, sudo, writable registry keys, or process per sample.
-func bindHardwareLibrary(path string, symbols map[string]any) bool {
+func bindHardwareLibrary(path string, symbols map[string]any, optional ...string) bool {
 	handle, err := purego.Dlopen(path, purego.RTLD_LOCAL|purego.RTLD_LAZY)
 	if err != nil {
 		return false
@@ -22,6 +23,9 @@ func bindHardwareLibrary(path string, symbols map[string]any) bool {
 	for name, fn := range symbols {
 		addr, e := purego.Dlsym(handle, name)
 		if e != nil || addr == 0 {
+			if slices.Contains(optional, name) {
+				continue
+			}
 			_ = purego.Dlclose(handle)
 			return false
 		}

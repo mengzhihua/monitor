@@ -41,7 +41,7 @@ collectors:
 | Linux 和可访问相应文件的 Android 设备 | 优先读取 [CPUFreq](https://docs.kernel.org/admin-guide/pm/cpufreq.html) 的 `cpuinfo_cur_freq`，其次读取 `scaling_cur_freq`，后者可能是驱动请求值。缺少这些接口时尝试 `/proc/cpuinfo` 的 cpu MHz。内存优先读取 DMI 表，无法读取时尝试 EDAC。EDAC 通常只给出类型和容量。 |
 | Linux 功率与温度 | 使用 [powercap](https://docs.kernel.org/power/powercap/powercap.html) 的能量增量和实际间隔计算瓦数，首次读取只建立基准。兼容部分带明确名称的 [hwmon](https://docs.kernel.org/hwmon/sysfs-interface.html) 功率与温度接口及 CPU 热区。[电池](https://docs.kernel.org/power/power_supply_class.html)优先取 `power_now`，仅提供电压和电流时标记为 V × I。 |
 | Windows | 读取系统处理器名称、固件 SMBIOS、[处理器电源信息](https://learn.microsoft.com/en-us/windows/win32/power/processor-power-information-str)的 CurrentMhz 与可用的[电池充放电功率](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-system_battery_state)。系统上报频率的精度依平台而异。 |
-| Intel Mac | 通过 sysctl 和 AppleSMBIOS 获取规格。未读到内存插槽时尝试 `system_profiler`。仅在系统已有可用且签名匹配的 Intel Power Gadget 时读取主频、CPU 封装功率、内存功率和温度。支持的笔记本可另从 AppleSmartBattery 读取系统负载功率。 |
+| Intel Mac | 通过 sysctl 和 AppleSMBIOS 获取规格。未读到内存插槽时尝试 `system_profiler`。仅在系统已有可用且签名匹配的 Intel Power Gadget 时读取动态主频、CPU 封装功率、内存功率和温度。最高频率取该接口报告的单核最高睿频。接口缺失、读数无效或低于基础频率时省略该项，禁止用随负载变化的系统限频值代替。支持的笔记本可另从 AppleSmartBattery 读取系统负载功率。 |
 | Apple 芯片 Mac | 读取机型、处理器、系统内存信息和可用的电源遥测。仅当进程已具备相应权限时尝试 `powermetrics`，采样至少相隔 5 秒。报告 CPU 活跃频率或集群频率，集群读数不等同于每个核心的频率。 |
 | FreeBSD | 读取系统型号、CPU 拓扑、内存总量及可用的 `dev.cpu.N.freq`。 |
 
