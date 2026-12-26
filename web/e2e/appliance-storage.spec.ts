@@ -10,5 +10,5 @@ test('storage and share workspaces show local inventory', async ({ page }) => {
   await page.getByRole('button', { name: '共享与安全', exact: true }).click()
   await expect(page.getByRole('heading', { name: '共享与安全' })).toBeVisible()
   await expect(page.getByRole('heading', { name: '文件服务' })).toBeVisible()
-  await expect(page.getByText('SMB', { exact: true })).toBeVisible()
+  await expect(page.locator('section[aria-label="共享与安全"]').getByText('SMB', { exact: true })).toBeVisible()
 })
