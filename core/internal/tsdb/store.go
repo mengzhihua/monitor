@@ -249,21 +249,33 @@ func (s *Store) accept(id string, ts int64, v float64) (sr *series, full bool, f
 			flushes = append(flushes, tierFlush{t, tsr})
 		}
 	}
-	sr.mu.Unlock()
+	// Reserve the WAL position before another writer can advance sr.last.
+	// Release the series before any buffered write reaches the filesystem.
+	if w := s.wal; w != nil {
+		w.mu.Lock()
+		sr.mu.Unlock()
+		err := w.appendLocked(id, ts, v)
+		w.mu.Unlock()
+		if err != nil {
+			s.log.Warn("tsdb: wal append failed", "series", id, "err", err)
+		}
+	} else {
+		sr.mu.Unlock() // startup replay does not write another WAL record
+	}
 	return sr, full, flushes, true
 }
 
-func (s *Store) finishAppend(id string, sr *series, full bool, flushes []tierFlush) {
+func (s *Store) finishAppend(sr *series, full bool, flushes []tierFlush) {
 	// Archiving does not change logical data. A concurrent checkpoint can capture
 	// either side; recovery deduplicates buffers against completed block files.
 	if full {
 		if err := s.flushSeries(sr); err != nil {
-			s.log.Error("tsdb: flush failed", "series", id, "err", err)
+			s.log.Error("tsdb: flush failed", "series", sr.id, "err", err)
 		}
 	}
 	for _, p := range flushes {
 		if err := p.t.flush(p.sr); err != nil {
-			s.log.Error("tsdb: tier flush failed", "tier", p.t.idx, "series", id, "err", err)
+			s.log.Error("tsdb: tier flush failed", "tier", p.t.idx, "series", sr.id, "err", err)
 		}
 	}
 }
@@ -277,55 +289,42 @@ func (s *Store) Append(id string, ts int64, v float64) {
 		return
 	}
 	s.revision.Add(1)
-	s.walWrite(id, ts, v)
 	s.checkpointMu.RUnlock()
-	s.finishAppend(id, sr, full, flushes)
+	s.finishAppend(sr, full, flushes)
 }
 
-// AppendMany writes one timestamp across several series under a single WAL
-// lock. ids and vals are paired by index; a shorter slice ends the batch.
-// A timestamp that is not newer than the series is skipped, matching Append.
+// AppendMany writes one timestamp across several series. Log samples in
+// acceptance order per series, buffering only actual archive work until
+// after checkpointMu is released. A shorter slice ends the batch.
 func (s *Store) AppendMany(ts int64, ids []string, vals []float64) {
-	n := len(ids)
-	if len(vals) < n {
-		n = len(vals)
-	}
+	n := min(len(ids), len(vals))
 	if n == 0 {
 		return
 	}
-	type accepted struct {
-		id      string
-		v       float64
+	type pending struct {
 		sr      *series
 		full    bool
 		flushes []tierFlush
 	}
+	var batch []pending
+	var count uint64
 	s.checkpointMu.RLock()
-	batch := make([]accepted, 0, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		sr, full, flushes, ok := s.accept(ids[i], ts, vals[i])
 		if !ok {
 			continue
 		}
-		batch = append(batch, accepted{ids[i], vals[i], sr, full, flushes})
-	}
-	if len(batch) == 0 {
-		s.checkpointMu.RUnlock()
-		return
-	}
-	s.revision.Add(uint64(len(batch)))
-	if s.wal != nil {
-		s.wal.mu.Lock()
-		for _, p := range batch {
-			if err := s.wal.appendLocked(p.id, ts, p.v); err != nil {
-				s.log.Warn("tsdb: wal append failed", "series", p.id, "err", err)
-			}
+		count++
+		if full || len(flushes) > 0 {
+			batch = append(batch, pending{sr, full, flushes})
 		}
-		s.wal.mu.Unlock()
+	}
+	if count > 0 {
+		s.revision.Add(count)
 	}
 	s.checkpointMu.RUnlock()
 	for _, p := range batch {
-		s.finishAppend(p.id, p.sr, p.full, p.flushes)
+		s.finishAppend(p.sr, p.full, p.flushes)
 	}
 }
 

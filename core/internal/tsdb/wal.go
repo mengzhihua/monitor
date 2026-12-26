@@ -80,6 +80,13 @@ func (s *Store) openWAL() (*walLog, error) {
 
 func (s *Store) replayWAL(f *os.File, size int64) (int64, error) {
 	if size < walHeader {
+		var prefix [walHeader]byte
+		if _, err := f.ReadAt(prefix[:size], 0); err != nil {
+			return 0, err
+		}
+		if string(prefix[:size]) != walMagic[:size] {
+			return 0, fmt.Errorf("wal: bad partial header")
+		}
 		return 0, nil
 	}
 	r := bufio.NewReaderSize(f, walBuffer)
@@ -100,7 +107,10 @@ func (s *Store) replayWAL(f *os.File, size int64) (int64, error) {
 		}
 		n := int(binary.LittleEndian.Uint16(prefix))
 		length := 2 + n + 16
-		if n == 0 || n > walMaxIDLen || int64(length) > size-off {
+		if n == 0 || n > walMaxIDLen {
+			return 0, fmt.Errorf("wal: invalid series length %d at byte %d", n, off)
+		}
+		if int64(length) > size-off {
 			break
 		}
 		record, err := r.Peek(length)
@@ -130,12 +140,6 @@ func (s *Store) replayWAL(f *os.File, size int64) (int64, error) {
 		s.log.Info("tsdb: wal replayed", "records", count)
 	}
 	return off, nil
-}
-
-func (w *walLog) append(id string, ts int64, v float64) error {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.appendLocked(id, ts, v)
 }
 
 func (w *walLog) appendLocked(id string, ts int64, v float64) error {
@@ -298,15 +302,6 @@ func (w *walLog) close() error {
 	}
 	w.f = nil
 	return err
-}
-
-func (s *Store) walWrite(id string, ts int64, v float64) {
-	if s.wal == nil {
-		return
-	}
-	if err := s.wal.append(id, ts, v); err != nil {
-		s.log.Warn("tsdb: wal append failed", "series", id, "err", err)
-	}
 }
 
 func (s *Store) walSync() error {

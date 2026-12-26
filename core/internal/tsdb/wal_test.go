@@ -10,7 +10,51 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
+
+// A slow series later in a batch must not let a newer sample get ahead
+// of the first one in the WAL. Replay ignores non-increasing timestamps.
+func TestWALOrderDuringPartialBatch(t *testing.T) {
+	opt := Options{Dir: t.TempDir(), Tiers: []TierSpec{}}
+	s, err := Open(opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slow := s.getOrCreate("slow")
+	slow.mu.Lock()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.AppendMany(10, []string{"cpu", "slow"}, []float64{1, 2})
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, last, ok := s.Bounds("cpu"); ok && last == 10 {
+			break
+		}
+		if time.Now().After(deadline) {
+			slow.mu.Unlock()
+			<-done
+			s.Close()
+			t.Fatal("first sample did not arrive")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	s.Append("cpu", 11, 3)
+	slow.mu.Unlock()
+	<-done
+	stopWithoutCheckpoint(s)
+	s, err = Open(opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	points, err := s.Query("cpu", 10, 11)
+	if err != nil || len(points) != 2 || points[0].Value != 1 || points[1].Value != 3 {
+		t.Fatalf("replayed %v, err=%v", points, err)
+	}
+}
 
 func TestWALCrashRecovery(t *testing.T) {
 	if dir := os.Getenv("MONITOR_WAL_DIR"); dir != "" {
@@ -209,15 +253,16 @@ func TestWALAlreadyCoveredByCheckpointIsReclaimed(t *testing.T) {
 func TestUnknownWALHeaderNeverTruncates(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, walFile)
-	raw := []byte("MWAL\x02untouched")
-	if err := os.WriteFile(path, raw, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if s, err := Open(Options{Dir: dir}); err == nil {
-		s.Close()
-		t.Fatal("accepted unknown WAL")
-	}
-	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(raw, got) {
-		t.Fatal("changed unsupported log", err)
+	for _, raw := range []string{"oops", "MWAL\x02untouched", walMagic + "\x00\x00rest", walMagic + "\xff\xffrest"} {
+		if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if s, err := Open(Options{Dir: dir}); err == nil {
+			s.Close()
+			t.Fatalf("accepted invalid WAL %q", raw)
+		}
+		if got, err := os.ReadFile(path); err != nil || string(got) != raw {
+			t.Fatal("changed unsupported log", err)
+		}
 	}
 }
