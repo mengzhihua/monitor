@@ -4,30 +4,9 @@ import (
 	"encoding/json"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/mengzhihua/monitor/core/internal/registry"
 )
-
-// Intel Power Gadget can temporarily lose access to its energy driver. Probe
-// again on a later collector tick, with short waits during the first 30s.
-// Persistent failures back off to at most one native call per minute.
-type intelSampleRetry struct {
-	since, next time.Time
-	delay       time.Duration
-}
-
-func (r *intelSampleRetry) failed(now time.Time) {
-	if r.since.IsZero() {
-		r.since = now
-	}
-	if now.Sub(r.since) < 30*time.Second {
-		r.delay = min(5*time.Second, r.delay+time.Second)
-	} else {
-		r.delay = min(time.Minute, r.delay*2)
-	}
-	r.next = now.Add(r.delay)
-}
 
 func appleMemory(data []byte, h *registry.Hardware) {
 	type bank struct {
