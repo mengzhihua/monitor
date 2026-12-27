@@ -4,7 +4,7 @@ import { chunkSize, maxTransfer } from './transferLimits'
 
 // Each host has a single staging slot. Keep it reserved through cancellation,
 // including when the user reopens the file manager while a reply is in flight.
-const pending = new Map<string, Promise<void>>()
+const pending = new Map<string, Set<() => void>>()
 
 function encodeChunk(data: Uint8Array) {
   let binary = ''
@@ -12,17 +12,36 @@ function encodeChunk(data: Uint8Array) {
   return btoa(binary)
 }
 
-export async function uploadHostFile(node: string, path: string, file: File, signal: AbortSignal, progress: (percent: number) => void, overwrite = false) {
+export async function uploadHostFile(node: string, path: string, file: File, signal: AbortSignal, progress: (percent: number | null) => void, overwrite = false) {
   if (file.size > maxTransfer) throw new Error('单个文件上限为 128 MiB')
   const token = auth.token
   const endpoint = (action: string) => '/api/v1/files/' + action + '?node=' + encodeURIComponent(node)
-  const previous = pending.get(node)
-  const task = transfer()
-  pending.set(node, task)
+  // Only the owner can release a slot. Stopping a queued upload must leave
+  // the old account's cleanup intact, even if the new account resumes at once.
+  for (;;) {
+    signal.throwIfAborted()
+    const owner = pending.get(node)
+    if (!owner) break
+    progress(null)
+    await new Promise<void>(resolve => {
+      const wake = () => {
+        owner.delete(wake)
+        signal.removeEventListener('abort', wake)
+        resolve()
+      }
+      owner.add(wake)
+      signal.addEventListener('abort', wake, { once: true })
+      if (signal.aborted) wake()
+    })
+  }
+  const waiting = new Set<() => void>()
+  pending.set(node, waiting)
   try {
-    await task
+    progress(0)
+    await transfer()
   } finally {
-    if (pending.get(node) === task) pending.delete(node)
+    pending.delete(node)
+    for (const wake of waiting) wake()
   }
 
   function call<T>(action: string, args: Record<string, string> = {}) {
@@ -31,7 +50,6 @@ export async function uploadHostFile(node: string, path: string, file: File, sig
   }
 
   async function transfer() {
-    if (previous) await previous.catch(() => {})
     signal.throwIfAborted()
     let id = ''
     let receipt = ''

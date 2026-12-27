@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { expect, test, type Page } from '@playwright/test'
+import { holdReply } from './file-reply'
 import type { NodesResponse } from '../src/api/hub/types'
 
 const token = 'browser-admin-token'
@@ -173,35 +174,58 @@ test('a conflicting large file can be saved under a new name and located after a
   expect(await read.json()).toBe(Buffer.from('keep').toString('base64'))
 })
 
-test('an account switch releases an in-flight chunked upload before another account uploads', async ({ page }, info) => {
+test('an account switch releases an in-flight chunked upload before another account uploads', async ({ page, request, baseURL }, info) => {
   await page.goto('/?view=files&fileNode=local&file=/&token=' + token)
   const input = page.locator('input[type=file]')
   const batch = ['old-', 'later-', 'new-'].map(prefix => ({
-    name: prefix + info.project.name + '.bin', buffer: Buffer.alloc(700000, 77), mimeType: 'application/octet-stream',
+    name: prefix + info.project.name + '-' + info.repeatEachIndex + '.bin', buffer: Buffer.alloc(700000, 77), mimeType: 'application/octet-stream',
   }))
   await expect(input).toBeEnabled()
-  let release!: () => void
-  const gate = new Promise<void>(resolve => { release = resolve })
-  let staged = false
+  // Hold the acknowledgement after Chromium receives it. Removing a one-shot
+  // network route during cleanup can leave the following cancel request pending.
+  const release = await holdReply(page, '/api/v1/files/upload-start')
   const started: string[] = []
   page.on('request', req => {
     if (new URL(req.url()).pathname === '/api/v1/files/upload-start') started.push(req.postDataJSON().path)
   })
-  await page.route('**/api/v1/files/upload-start?*', async route => {
-    const response = await route.fetch()
-    expect(response.ok()).toBe(true)
-    staged = true
-    await gate
-    await route.fulfill({ response })
-  }, { times: 1 })
+  const [staged] = await Promise.all([
+    page.waitForResponse(r => new URL(r.url()).pathname === '/api/v1/files/upload-start'),
+    input.setInputFiles(batch.slice(0, 2)),
+  ])
+  expect(staged.ok()).toBe(true)
+  let cleaned = false
   try {
-    await input.setInputFiles(batch.slice(0, 2))
-    await expect.poll(() => staged).toBe(true)
     await switchAccount(page)
     await page.locator('.pane .item.host').filter({ hasText: 'browser-test' }).click()
     await expect(input).toBeEnabled()
     await input.setInputFiles(batch[2]!)
-  } finally { release() }
+    const waiting = page.getByRole('progressbar', { name: /等待上次上传结束/ })
+    await expect(waiting).toBeVisible()
+    await expect(waiting).not.toHaveAttribute('aria-valuenow')
+    await expect(page.locator('.transfer-progress')).not.toContainText(batch[0]!.name)
+    await page.getByRole('button', { name: '停止上传' }).click()
+    const resume = page.getByRole('button', { name: '继续上传' })
+    await expect(resume).toBeEnabled()
+    await resume.click()
+    await expect(waiting).toBeVisible()
+    expect(started).toEqual([batch[0]!.name])
+    const cleanup = page.waitForResponse(r => new URL(r.url()).pathname === '/api/v1/files/upload-cancel')
+    release()
+    const response = await cleanup
+    // Chromium may not read the response body until the app resumes.
+    expect(response.request().postDataJSON().id).toBe((await staged.json()).id)
+    expect(response.ok()).toBe(true)
+    cleaned = true
+  } finally {
+    release()
+    // A failed assertion must not leave this test's slot for the next case.
+    if (!cleaned) {
+      const { id, receipt } = await staged.json()
+      await request.post('/api/v1/files/upload-cancel', {
+        headers: { Authorization: 'Bearer ' + token, Origin: baseURL! }, data: { path: batch[0]!.name, id, receipt },
+      })
+    }
+  }
   await expect(page.locator('.pane .item.chosen')).toContainText(batch[2]!.name)
   await expect(page.getByRole('region', { name: '上传队列' })).toHaveCount(0)
   expect(started).toEqual([batch[0]!.name, batch[2]!.name])
@@ -269,7 +293,7 @@ test('a lost finish response can be checked byte for byte before continuing with
   await page.route('**/api/v1/files/upload-finish?*', async route => {
     expect((await route.fetch()).ok()).toBe(true)
     await route.abort('failed')
-  }, { times: 1 })
+  })
   // The backend has committed the file. Start checking recovery only once
   // the browser has actually observed the missing acknowledgement.
   const [failed] = await Promise.all([

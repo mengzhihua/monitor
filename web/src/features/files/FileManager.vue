@@ -155,7 +155,7 @@ const sortDesc = ref(false)
 const address = ref('')
 const menu = ref<{ x: number; y: number; name: string } | null>(null)
 const dropping = ref(false)
-const progress = ref<{ label: string; percent: number }>()
+const progress = ref<{ label: string; percent: number | null }>()
 const uploading = ref(false)
 type PausedUpload = {
   remaining: File[]
@@ -206,7 +206,7 @@ const downloadProgress = computed(() => {
 })
 const meter = computed(() => progress.value ?? downloadProgress.value)
 const transferStatus = computed(() => {
-  if (meter.value) return meter.value.percent + '%'
+  if (meter.value) return meter.value.percent == null ? '排队中' : meter.value.percent + '%'
   if (pausedUpload.value || download.value?.reason) return '待处理'
   return download.value ? '已暂停' : ''
 })
@@ -1044,9 +1044,9 @@ async function uploadFiles(list: File[], total = list.length, skipped = 0, overw
       if (signal.aborted) break
       const ordinal = total - list.length + completed + 1
       const label = `正在上传 ${ordinal}/${total} · ${file.name}`
-      progress.value = { label, percent: 0 }
       await uploadHostFile(node, filePath(file.name), file, signal, percent => {
-        if (progress.value) progress.value.percent = percent
+        if (current !== epoch || signal.aborted) return
+        progress.value = { label: percent == null ? `等待上次上传结束 · ${file.name}` : label, percent }
       }, overwriteFirst && completed === 0)
       // A stop may arrive while the host is acknowledging an already saved file.
       completed++
@@ -1485,7 +1485,7 @@ onBeforeUnmount(() => {
           </button>
         </div>
         <div v-if="progress" class="transfer-progress" role="status">
-          <strong>{{ progress.percent }}%</strong>
+          <strong>{{ progress.percent == null ? '排队中' : progress.percent + '%' }}</strong>
           <span :title="progress.label">{{ progress.label }}</span>
           <button v-if="uploading" :disabled="stopping" @click="stopUpload">停止上传</button>
           <button v-if="readRequest" @click="stopRead">停止核对</button>
@@ -1712,8 +1712,8 @@ onBeforeUnmount(() => {
             {{ Math.ceil(entries.length / 100) }}
             <button :disabled="place.page * 100 >= entries.length" @click="place.page++">下一页</button>
           </div>
-          <span v-if="meter" class="meter" role="progressbar" :aria-label="meter.label" :aria-valuenow="meter.percent" aria-valuemin="0" aria-valuemax="100"
-            ><i :style="{ width: meter.percent + '%' }"
+          <span v-if="meter" class="meter" role="progressbar" :aria-label="meter.label" :aria-valuenow="meter.percent ?? undefined" aria-valuemin="0" aria-valuemax="100"
+            ><i v-if="meter.percent != null" :style="{ width: meter.percent + '%' }"
           /></span>
           <span v-else-if="notice || clipboardHint">{{ notice || clipboardHint }}</span>
           <button v-if="selected && selected.kind !== 'other'" class="open-entry" :disabled="busy" @click="open(selected)">
