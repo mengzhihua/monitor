@@ -13,7 +13,12 @@ export type Rank = keyof typeof rankings
 type Kind = keyof typeof groups
 type Total = { size: number; count: number }
 export type Sample = { path: string; kind: Kind; size: number; modified: number }
+export type DuplicateReport = {
+  checked: number; links: number; overflow: number; unreadable: number; over_budget: number; timed_out: number
+  count: number; extra: number; groups: { count: number; extra: number; files: Sample[] }[]
+}
 export type AnalysisReport = {
+  duplicates?: DuplicateReport
   at: number; visited: number; skipped: number; limit?: string
   total: Total; direct: Total; kinds: Partial<Record<Kind, Total>>
   top: number; folder_count: number; folders: (Total & { name: string })[]; files: Sample[]
@@ -74,8 +79,13 @@ export function breakdown(report: AnalysisReport) {
 }
 
 export function partialNote(report: AnalysisReport) {
+  const d = report.duplicates
   return [report.limit === 'time' ? '到达时间上限' : report.limit ? '到达条目上限' : '',
-    report.skipped ? '跳过 ' + report.skipped + ' 项' : ''].filter(Boolean).join('，')
+    report.skipped ? '跳过 ' + report.skipped + ' 项' : '',
+    d?.overflow && d.overflow + ' 个文件超出查重条目上限',
+    d?.over_budget && d.over_budget + ' 个文件超出查重读取预算',
+    d?.unreadable && d.unreadable + ' 个文件已变化或无法核对',
+    d?.timed_out && d.timed_out + ' 个文件查重超时'].filter(Boolean).join('，')
 }
 
 // Export exactly the in-memory snapshot. Never re-read paths or contents.
@@ -98,6 +108,16 @@ export function reportCSV(r: AnalysisReport, host: string, path: string, filter:
   for (const d of r.folders) rows.push(['子目录', d.name, d.count, d.size])
   for (const k of Object.keys(rankings) as Rank[]) {
     for (const f of ranked(r, k)) rows.push([rankings[k], f.path, 1, f.size, groups[f.kind].title, new Date(f.modified * 1000).toISOString()])
+  }
+  const d = r.duplicates
+  if (d) {
+    rows.push([], ['查重', '已核对文件', d.checked], ['查重', '跳过的硬链接路径', d.links],
+      ['重复组数', d.count], ['重复逻辑大小 (B)', d.extra], ['已列出的组数', d.groups.length])
+    d.groups.forEach((group, i) => {
+      const label = '重复组 ' + (i + 1)
+      rows.push([label, '共 ' + group.count + ' 个文件，列出 ' + group.files.length + ' 个，重复逻辑大小 (B)', group.extra])
+      for (const f of group.files) rows.push([label, f.path, 1, f.size, groups[f.kind].title, new Date(f.modified * 1000).toISOString()])
+    })
   }
   return '\uFEFF' + rows.map(row => row.map(cell => typeof cell === 'number' ? String(cell) : textCell(cell)).join(',')).join('\r\n') + '\r\n'
 }

@@ -68,6 +68,15 @@ func TestHostFileRouting(t *testing.T) {
 			if strings.Contains(shellRequest(t, server, analyze, "alice-test", "{}", server.URL, 200), "agent-only") {
 				t.Fatal("remote file present in local report")
 			}
+			if err := os.WriteFile(filepath.Join(remote, "agent-only", "copy.txt"), []byte("sample data"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			const check = `{"path":"agent-only","duplicates":"1"}`
+			shellRequest(t, server, agentReport, "reader-test", check, server.URL, 403)
+			result = shellRequest(t, server, agentReport, "alice-test", check, server.URL, 200)
+			if err := json.Unmarshal([]byte(result), &report); err != nil || report.Duplicates == nil || report.Duplicates.Count != 1 || report.Duplicates.Extra != 11 || strings.Contains(result, "sample data") {
+				t.Fatalf("remote duplicate check: %s, %v", result, err)
+			}
 			url := "/api/v1/files/mkdir?node=agent-1"
 			body := `{"path":"reports"}`
 			for _, token := range []string{"shared", "reader-test"} {

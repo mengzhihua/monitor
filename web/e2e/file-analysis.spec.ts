@@ -219,3 +219,76 @@ test('closing the analyzer retires a pending scan without reviving private resul
   await expect(panel.getByRole('button', { name: '开始分析' })).toBeEnabled()
   await expect(panel).not.toContainText('obsolete.bin')
 })
+
+test('duplicate checks are explicit, content-based and scoped to the applied filter', async ({ page, request, baseURL }, info) => {
+  const folder = 'duplicates-' + info.project.name
+  const create = async (path: string, data?: string) => {
+    const res = await request.post('/api/v1/files/' + (data ? 'upload' : 'mkdir'), {
+      headers: headers(baseURL!), data: { path, data: data && Buffer.from(data).toString('base64') },
+    })
+    expect(res.status()).toBe(200)
+  }
+  await create(folder)
+  await create(folder + '/旅行备份')
+  const backup = folder + '/旅行备份/山景.png'
+  await create(backup, 'sample-a')
+  await create(folder + '/原始照片.jpg', 'sample-a')
+  await create(folder + '/其他照片.jpg', 'sample-b')
+  const modes: string[] = []
+  page.on('request', req => {
+    if (req.url().includes('/api/v1/files/analyze')) modes.push(req.postDataJSON().duplicates ?? 'off')
+  })
+  await page.goto('/?view=files&fileNode=local&file=' + folder + '/&token=browser-admin-token')
+  await page.getByRole('button', { name: '分析此目录' }).click()
+  const panel = page.getByRole('region', { name: '空间分析', exact: true })
+  const result = panel.getByRole('region', { name: '重复文件', exact: true })
+  const click = (name: string) => panel.getByRole('button', { name, exact: true }).click()
+  await expect(panel.getByRole('region', { name: '文件榜单' })).toBeVisible()
+  await expect(result).toHaveCount(0)
+  await click('查找重复文件')
+  await expect(result).toContainText('重复逻辑大小 8 B')
+  await expect(result).toContainText('已核对 3 个文件')
+  await expect(result).not.toContainText('其他照片')
+  await expect(result).toContainText(backup)
+  await result.scrollIntoViewIfNeeded()
+  expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  await page.screenshot({ path: info.outputPath('duplicates.png') })
+  const event = page.waitForEvent('download')
+  await click('导出 CSV')
+  const csv = await readFile(await (await event).path(), 'utf8')
+  expect(csv).toContain('"重复组 1","' + backup + '"')
+  expect(csv).not.toContain('sample-a')
+  await click('高级筛选')
+  await panel.getByLabel('扩展名').fill('jpg')
+  await click('应用筛选')
+  await expect(result).toHaveCount(0)
+  await click('查找重复文件')
+  await expect(result).toContainText('未发现重复文件')
+  await click('清除筛选')
+  await click('查找重复文件')
+  await click('定位重复文件 ' + backup)
+  await expect(page.locator('.pane .item.chosen')).toContainText('山景.png')
+  expect(modes).toEqual(['off', '1', 'off', '1', 'off', '1'])
+})
+
+test('old agents cannot silently turn a duplicate check into a clean result', async ({ page }) => {
+  await page.route('**/api/v1/files/analyze*', route => route.fulfill({ json: { total: { count: 0 }, files: [], folders: [] } }))
+  await page.goto('/?view=files&token=browser-admin-token')
+  await page.getByRole('region', { name: '桌面快捷方式' }).getByRole('button', { name: '空间分析' }).click()
+  const panel = page.getByRole('region', { name: '空间分析', exact: true })
+  await panel.getByRole('button', { name: '查找重复文件' }).click()
+  await expect(panel.getByRole('alert')).toContainText('尚不支持查重')
+  await expect(panel).not.toContainText('未发现重复文件')
+})
+
+test('malformed duplicate groups do not break the analyzer', async ({ page }) => {
+  await page.route('**/api/v1/files/analyze*', route => route.fulfill({ json: {
+    total: { count: 2 }, files: [], folders: [], duplicates: { count: 1, groups: [{ count: 2, files: [] }] },
+  } }))
+  await page.goto('/?view=files&token=browser-admin-token')
+  await page.getByRole('region', { name: '桌面快捷方式' }).getByRole('button', { name: '空间分析' }).click()
+  const panel = page.getByRole('region', { name: '空间分析', exact: true })
+  await panel.getByRole('button', { name: '查找重复文件' }).click()
+  await expect(panel.getByRole('alert')).toContainText('分组不完整')
+  await expect(panel.getByRole('button', { name: '开始分析' })).toBeEnabled()
+})

@@ -34,3 +34,16 @@ test('rankings keep deterministic ties and export only the current partial snaps
   assert.match(csv, /部分结果，.*时间上限.*跳过 3 项/)
   assert.equal(csv.split('"大文件"').length, 3)
 })
+
+test('duplicate groups export bounded paths, safe CSV cells and incomplete coverage', () => {
+  const report = {
+    at: 1700000000, visited: 13300, skipped: 0, total: { count: 13300, size: 50000 }, direct: { count: 0, size: 0 },
+    top: 20, kinds: {}, folders: [], files: [],
+    duplicates: { checked: 200, links: 3, overflow: 3300, over_budget: 7, unreadable: 1, timed_out: 5, count: 1, extra: 9,
+      groups: [{ count: 4, extra: 9, files: [{ path: '=bad.csv', size: 3, modified: 1700000000, kind: 'document' }] }] },
+  }
+  const csv = reportCSV(report, 'host', '/', '')
+  assert.match(csv, /部分结果，3300 个文件超出查重条目上限，7 个文件超出查重读取预算，1 个文件已变化或无法核对，5 个文件查重超时/)
+  assert.ok(csv.includes('"重复组 1","\'=bad.csv"'))
+  assert.ok(csv.includes('共 4 个文件，列出 1 个'))
+})

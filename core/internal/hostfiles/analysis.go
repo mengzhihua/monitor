@@ -63,6 +63,7 @@ type FileReport struct {
 	Top         int                   `json:"top"`
 	Files       []fileSample          `json:"files"`
 	Volume      *Usage                `json:"root_volume,omitempty"`
+	Duplicates  *DuplicateReport      `json:"duplicates,omitempty"`
 	Retained    *retainedBytes        `json:"retained,omitempty"`
 }
 
@@ -140,6 +141,9 @@ func (s *Store) analyze(parent context.Context, args map[string]string) (json.Ra
 	if !valid(dir) || len(dir) > analysisPath || strings.Count(dir, "/") >= analysisDepth {
 		return nil, errors.New("无效的分析目录")
 	}
+	if mode := args["duplicates"]; mode != "" && mode != "1" {
+		return nil, errors.New("无效的查重选项")
+	}
 	filter, err := parseAnalysisFilter(args)
 	if err != nil {
 		return nil, err
@@ -174,6 +178,9 @@ func (s *Store) analyze(parent context.Context, args map[string]string) (json.Ra
 		return nil, err
 	}
 	a := newAnalysis(filter)
+	if args["duplicates"] == "1" {
+		a.Duplicates = &DuplicateReport{Groups: []duplicateGroup{}}
+	}
 	root, err := os.OpenRoot(s.Dir)
 	if err != nil {
 		if s.Create && dir == "." && errors.Is(err, os.ErrNotExist) {
@@ -202,6 +209,9 @@ func (s *Store) analyze(parent context.Context, args map[string]string) (json.Ra
 	}
 	if err := a.walk(ctx, target, dir, 0, nil); err != nil {
 		return nil, errors.New("分析目录读取失败")
+	}
+	if a.Duplicates != nil {
+		a.Duplicates.verify(ctx, root, a.candidates)
 	}
 	if dir == "." && args["retained"] == "1" && a.Limit == "" {
 		a.retainedUsage(ctx, root)
@@ -234,6 +244,7 @@ type analysis struct {
 	filter                  analysisFilter
 	largest, newest, oldest []fileSample
 	budget                  int
+	candidates              []duplicateCandidate
 }
 
 func newAnalysis(filter analysisFilter) *analysis {
@@ -370,6 +381,13 @@ func (a *analysis) addFile(rel string, info os.FileInfo, direct bool) {
 	bucket.Size += size
 	a.Kinds[kind] = bucket
 	f := fileSample{rel, size, modified, kind}
+	if a.Duplicates != nil && size > 0 {
+		if len(a.candidates) < duplicateCandidates {
+			a.candidates = append(a.candidates, duplicateCandidate{f, info})
+		} else {
+			a.Duplicates.Overflow++
+		}
+	}
 	a.largest = topEntries(a.largest, f, func(x, y fileSample) int { return cmp.Or(cmp.Compare(y.Size, x.Size), strings.Compare(x.Path, y.Path)) })
 	a.newest = topEntries(a.newest, f, func(x, y fileSample) int {
 		return cmp.Or(cmp.Compare(y.Modified, x.Modified), strings.Compare(x.Path, y.Path))

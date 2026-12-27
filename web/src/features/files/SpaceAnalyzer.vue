@@ -8,6 +8,7 @@ import { bytes } from '../../size'
 import { blankFilter, filterParams, filterSummary, groups, partialNote, reportCSV, type AnalysisReport, type Filter, type Sample } from './analysis'
 import { disconnected, fileMessage } from './fileErrors'
 import { saveFile } from './useFileDownload'
+import DuplicateFiles from './DuplicateFiles.vue'
 import SpaceReport from './SpaceReport.vue'
 
 const props = defineProps<{
@@ -34,6 +35,7 @@ const applied = ref(blankFilter())
 const draft = ref(blankFilter())
 const summary = computed(() => filterSummary(applied.value))
 const request = shallowRef<AbortController>()
+const checking = ref(false)
 const report = shallowRef<AnalysisReport>()
 const volume = computed(() => report.value?.root_volume)
 const retained = computed(() => report.value?.retained)
@@ -63,7 +65,7 @@ function resetHost() {
 const unsubscribe = auth.onChange(() => { resetHost(); hostID.value = undefined })
 onBeforeUnmount(() => { unsubscribe(); stop() })
 
-async function analyze(nextPath = path.value, filter: Filter = applied.value) {
+async function analyze(nextPath = path.value, filter: Filter = applied.value, duplicates = false) {
   const node = host.value
   if (!node || !connected.value || request.value) return
   let params: Record<string, string>
@@ -78,6 +80,8 @@ async function analyze(nextPath = path.value, filter: Filter = applied.value) {
   pane.value?.scrollTo({ top: 0 })
   const token = auth.token
   const controller = new AbortController()
+  checking.value = duplicates
+  if (duplicates) params.duplicates = '1'
   request.value = controller
   if (!nextPath.length && !summary.value) params.retained = '1'
   try {
@@ -85,6 +89,11 @@ async function analyze(nextPath = path.value, filter: Filter = applied.value) {
       { path: directory.value, ...params }, controller.signal, 20000)
     if (controller.signal.aborted || token !== auth.token) return
     if (!result?.total || !Array.isArray(result.files) || !Array.isArray(result.folders)) throw new Error('主机未返回有效报告，请检查版本')
+    if (duplicates && !Array.isArray(result.duplicates?.groups)) throw new Error('该主机尚不支持查重，请升级对应的 Monitor 服务。')
+    if (result.duplicates && (!Array.isArray(result.duplicates.groups) || result.duplicates.groups.some(group =>
+      !Array.isArray(group?.files) || group.files.length < 2 || group.files.some(file => !file?.path || !Object.hasOwn(groups, file.kind))))) {
+      throw new Error('主机返回的重复文件分组不完整，请重新查找。')
+    }
     report.value = result
   } catch (e) {
     if (controller.signal.aborted || token !== auth.token) return
@@ -138,6 +147,8 @@ function locate(file?: Sample) {
         <button :aria-expanded="advanced" :disabled="!!request" @click="editFilter"><AppIcon name="search" :size="16" />高级筛选</button>
         <button v-if="request" @click="stop">取消分析</button>
         <button v-else-if="!advanced" class="primary" :disabled="!connected" @click="analyze()">{{ report ? '重新分析' : '开始分析' }}</button>
+        <button v-if="!request && !advanced" :disabled="!connected" aria-describedby="duplicate-help"
+          @click="analyze(path, applied, true)">查找重复文件</button>
         <button v-if="report" :disabled="!!request" @click="exportReport"><AppIcon name="download" :size="16" />导出 CSV</button>
       </div>
       <div class="path">
@@ -146,6 +157,7 @@ function locate(file?: Sample) {
         <b>/{{ path.join(' / ') }}</b>
         <button :disabled="!connected || blocked || !!request" @click="locate()"><AppIcon name="files" :size="16" />在文件管理中打开</button>
       </div>
+      <p v-if="!advanced" id="duplicate-help" class="note">仅「查找重复文件」会在所选主机读取同大小的非空文件，按当前筛选核对内容。最多纳入 1 万个文件，累计最多读取 256 MiB，可能唤醒硬盘，不自动删除。</p>
       <form v-if="advanced" aria-label="分析筛选" @submit.prevent="analyze(path, draft)">
         <label>文件名包含<input v-model="draft.query" type="search" maxlength="255" placeholder="不限"></label>
         <label>文件类型<select v-model="draft.kind">
@@ -167,7 +179,7 @@ function locate(file?: Sample) {
       </p>
       <p v-if="inventoryError || (!host && !loading)" role="alert">{{ inventoryError || '主机不可见，请重新选择或刷新主机列表。' }}</p>
       <p v-else-if="host?.status === 'offline'" class="notice" role="status">主机离线，请在重新连接后分析。{{ report ? '下方为上次结果。' : '' }}</p>
-      <p v-else-if="request" class="scanning" role="status">正在统计目录和文件大小…</p>
+      <p v-else-if="request" class="scanning" role="status">{{ checking ? '正在所选主机核对文件内容…' : '正在统计目录和文件大小…' }}</p>
       <p v-if="error" role="alert">{{ error }}{{ report ? ' 下方保留上次结果。' : '' }}</p>
       <p v-if="blocked" class="notice">请先完成或取消文件窗口中待处理的操作，再定位文件。</p>
       <template v-if="report">
@@ -176,6 +188,8 @@ function locate(file?: Sample) {
           <span>榜单各显示前 {{ report.top }} 项</span>
         </div>
         <p v-if="warning" class="notice" role="status">部分结果 · {{ warning }}。可进入子目录单独分析。</p>
+        <DuplicateFiles v-if="report.duplicates" :key="report.at" :result="report.duplicates"
+          :disabled="!connected || !!request || blocked" @locate="locate" />
         <div v-if="volume || retained" class="storage" role="group" aria-label="管理根目录空间">
           <div v-if="volume" class="volume">
             <span>管理根目录所在卷</span>
