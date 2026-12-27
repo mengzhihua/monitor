@@ -292,3 +292,113 @@ test('malformed duplicate groups do not break the analyzer', async ({ page }) =>
   await expect(panel.getByRole('alert')).toContainText('分组不完整')
   await expect(panel.getByRole('button', { name: '开始分析' })).toBeEnabled()
 })
+
+test('compare two real directory reports and reuse an aggregate baseline after reopening', async ({ page, request, baseURL }, info) => {
+  const root = '工作资料-' + info.project.name
+  async function write(action: string, path: string, size?: number) {
+    const res = await request.post('/api/v1/files/' + action, { headers: headers(baseURL!),
+      data: { path, data: size && Buffer.alloc(size, 17).toString('base64') } })
+    expect(res.status()).toBe(200)
+  }
+  const photo = root + '/照片/待整理.jpg'
+  await write('mkdir', root)
+  await write('mkdir', root + '/照片')
+  await write('mkdir', root + '/报告')
+  await write('upload', photo, 16384)
+  await write('upload', root + '/报告/周报.pdf', 4096)
+  const url = '/?view=files&fileNode=local&file=' + encodeURIComponent(root + '/') + '&token=browser-admin-token'
+  const panel = page.getByRole('region', { name: '空间分析', exact: true })
+  const changes = panel.getByRole('region', { name: '空间变化', exact: true })
+  const click = (name: string) => panel.getByRole('button', { name, exact: true }).click()
+  async function open() {
+    await page.goto(url)
+    await page.getByRole('button', { name: '分析此目录' }).click()
+    await click('对比空间变化')
+  }
+  async function download(label: string) {
+    const pending = page.waitForEvent('download')
+    await click(label)
+    return readFile(await (await pending).path(), 'utf8')
+  }
+  await open()
+  await click('设为基准')
+  const saved = await download('保存基准文件')
+  expect(saved).not.toContain('待整理.jpg')
+  expect(JSON.parse(saved).total.size).toBe(20480)
+  await write('delete', photo)
+  await write('upload', root + '/报告/年度计划.pdf', 49152)
+  await click('重新分析')
+  await expect(changes).toContainText('净变化 +32 KiB')
+  await expect(changes).toContainText('−16 KiB')
+  await expect(changes).toContainText('+48 KiB')
+  await changes.scrollIntoViewIfNeeded()
+  expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  await page.screenshot({ path: info.outputPath('changes.png') })
+  const csv = await download('导出变化 CSV')
+  expect(csv).toContain('"子目录","照片",16384,0,-16384,-1')
+  expect(csv).toContain('"子目录","报告",4096,53248,49152,1')
+  expect(csv).not.toContain('年度计划.pdf')
+  await expect(changes.getByRole('button', { name: '打开变化目录 照片' })).toHaveCount(0)
+  await click('打开变化目录 报告')
+  await expect(page.getByRole('textbox', { name: '地址' })).toHaveValue('/' + root + '/报告')
+  await expect(page.locator('.pane .item').filter({ hasText: '年度计划.pdf' })).toBeVisible()
+  await page.locator('.taskbar').getByRole('button', { name: '空间分析' }).click()
+  await expect(changes).toContainText('净变化 +32 KiB')
+  await click('清除基准')
+  await expect(changes).not.toContainText('净变化')
+  await page.goto('about:blank')
+  await open()
+  const input = changes.locator('input[type=file]')
+  const upload = (text: string) => input.setInputFiles({ name: 'saved.json', mimeType: 'application/json', buffer: Buffer.from(text) })
+  await upload(' '.repeat(65537))
+  await expect(changes.getByRole('alert')).toContainText('64 KiB')
+  const wrong = JSON.parse(saved)
+  wrong.scope.id = 'different'
+  await upload(JSON.stringify(wrong))
+  await expect(changes.getByRole('alert')).toContainText('不一致')
+  await upload(saved)
+  await expect(changes).toContainText('净变化 +32 KiB')
+  await click('高级筛选')
+  await panel.getByLabel('扩展名').fill('pdf')
+  await click('应用筛选')
+  await expect(panel.getByText(/^当前筛选 · 扩展名 pdf/)).toBeVisible()
+  await expect(panel.getByRole('button', { name: '对比空间变化' })).toHaveAttribute('aria-expanded', 'false')
+  await expect(panel).not.toContainText('基准 ·')
+})
+
+test('partial scans block comparison, recovered reports reuse the baseline and access denial clears it', async ({ page }) => {
+  let state = 'ok'
+  await page.route('**/api/v1/files/analyze*', route => {
+    if (state === 'denied') return route.fulfill({ status: 403, body: 'denied' })
+    const total = { count: 1, size: state === 'ok' ? 123 : 45 }
+    return route.fulfill({ json: { at: 1700000000, total, direct: total, folders: [], files: [], kinds: { other: total },
+      skipped: 0, folder_count: 0, top: 20, visited: 1, limit: state === 'partial' ? 'time' : '',
+      retained: { trash: state === 'ok' ? 10 : 128, versions: 12, backups: 8 } } })
+  })
+  await page.goto('/?view=files&token=browser-admin-token')
+  await page.getByRole('region', { name: '桌面快捷方式' }).getByRole('button', { name: '空间分析' }).click()
+  const panel = page.getByRole('region', { name: '空间分析', exact: true })
+  const changes = panel.getByRole('region', { name: '空间变化', exact: true })
+  const click = (name: string) => panel.getByRole('button', { name, exact: true }).click()
+  await click('开始分析')
+  await click('对比空间变化')
+  await click('设为基准')
+  state = 'partial'
+  await click('重新分析')
+  await expect(changes).toContainText('统计不完整')
+  await expect(changes).not.toContainText('净变化')
+  state = 'complete'
+  await click('重新分析')
+  await expect(changes).toContainText('净变化 −78 B')
+  await expect(changes).toContainText('+118 B')
+  if (test.info().project.name === 'mobile') {
+    const list = changes.getByRole('list', { name: '占用变化明细' })
+    expect(await list.evaluate(el => el.scrollHeight <= el.clientHeight + 1)).toBe(true)
+  }
+  state = 'denied'
+  await click('重新分析')
+  await expect(changes).toHaveCount(0)
+  state = 'complete'
+  await click('开始分析')
+  await expect(changes).toContainText('查看两次分析')
+})

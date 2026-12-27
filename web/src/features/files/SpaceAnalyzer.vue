@@ -9,6 +9,8 @@ import { blankFilter, filterParams, filterSummary, groups, partialNote, reportCS
 import { disconnected, fileMessage } from './fileErrors'
 import { saveFile } from './useFileDownload'
 import DuplicateFiles from './DuplicateFiles.vue'
+import SpaceChanges from './SpaceChanges.vue'
+import type { Scope } from './spaceChanges'
 import SpaceReport from './SpaceReport.vue'
 
 const props = defineProps<{
@@ -37,6 +39,7 @@ const summary = computed(() => filterSummary(applied.value))
 const request = shallowRef<AbortController>()
 const checking = ref(false)
 const report = shallowRef<AnalysisReport>()
+const scope = shallowRef<Scope>()
 const volume = computed(() => report.value?.root_volume)
 const retained = computed(() => report.value?.retained)
 const warning = computed(() => report.value && partialNote(report.value))
@@ -51,6 +54,7 @@ function stop() {
 function clear() {
   stop()
   report.value = undefined
+  scope.value = undefined
   error.value = ''
   validation.value = ''
 }
@@ -80,6 +84,8 @@ async function analyze(nextPath = path.value, filter: Filter = applied.value, du
   pane.value?.scrollTo({ top: 0 })
   const token = auth.token
   const controller = new AbortController()
+  const requestedScope = { origin: window.location.origin, local: node.local, id: node.id, hostname: node.hostname,
+    path: directory.value, filters: { ...params } }
   checking.value = duplicates
   if (duplicates) params.duplicates = '1'
   request.value = controller
@@ -94,6 +100,7 @@ async function analyze(nextPath = path.value, filter: Filter = applied.value, du
       !Array.isArray(group?.files) || group.files.length < 2 || group.files.some(file => !file?.path || !Object.hasOwn(groups, file.kind))))) {
       throw new Error('主机返回的重复文件分组不完整，请重新查找。')
     }
+    scope.value = requestedScope
     report.value = result
   } catch (e) {
     if (controller.signal.aborted || token !== auth.token) return
@@ -124,6 +131,12 @@ function exportReport() {
   const r = report.value
   const csv = reportCSV(r, host.value.hostname, '/' + path.value.join('/'), summary.value)
   saveFile('空间分析-' + r.at + '.csv', new Blob([csv], { type: 'text/csv;charset=utf-8' }))
+}
+function openFolder(name: string) {
+  const node = host.value
+  if (node && connected.value && !props.blocked && !request.value && report.value?.folders.some(f => f.name === name)) {
+    emit('locate', node, [...path.value, name])
+  }
 }
 function locate(file?: Sample) {
   const node = host.value
@@ -188,6 +201,8 @@ function locate(file?: Sample) {
           <span>榜单各显示前 {{ report.top }} 项</span>
         </div>
         <p v-if="warning" class="notice" role="status">部分结果 · {{ warning }}。可进入子目录单独分析。</p>
+        <SpaceChanges v-if="scope" :key="JSON.stringify(scope)" :report="report" :scope="scope"
+          :busy="!!request" :blocked="!connected || blocked" @folder="openFolder" />
         <DuplicateFiles v-if="report.duplicates" :key="report.at" :result="report.duplicates"
           :disabled="!connected || !!request || blocked" @locate="locate" />
         <div v-if="volume || retained" class="storage" role="group" aria-label="管理根目录空间">
