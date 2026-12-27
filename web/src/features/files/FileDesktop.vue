@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
+import { computed, defineAsyncComponent, nextTick, ref } from 'vue'
 import HardwarePanel from '../../components/HardwarePanel.vue'
 import { useHardwareClock } from '../../useHardwareClock'
 import AppIcon from '../../components/AppIcon.vue'
@@ -7,8 +7,10 @@ import type { NodeInfo } from '../../api/hub/types'
 import { shortcutKey, type DesktopShortcut } from './desktopShortcuts'
 import FileDiagnostics from './FileDiagnostics.vue'
 import DesktopClock from './DesktopClock.vue'
+import type { Sample } from './analysis'
 
-type App = 'files' | 'hosts' | 'recent' | 'diagnostics' | 'help'
+const SpaceAnalyzer = defineAsyncComponent(() => import('./SpaceAnalyzer.vue'))
+type App = 'files' | 'hosts' | 'recent' | 'diagnostics' | 'analysis' | 'help'
 type Window = App | 'desktop'
 const props = defineProps<{
   shortcuts: DesktopShortcut[]
@@ -18,11 +20,13 @@ const props = defineProps<{
   inventoryError: string
   loading: boolean
   busy: boolean
+  locateBlocked: boolean
   transferStatus: string
   httpMode: boolean
 }>()
 const emit = defineEmits<{
-  navigate: [node: NodeInfo | null, path: string[]]
+  navigate: [node: NodeInfo | null, path: string[], trash?: boolean]
+  locate: [node: NodeInfo, path: string[], file?: Sample]
   closeFiles: []
   unpin: [item: DesktopShortcut]
   refresh: []
@@ -32,6 +36,7 @@ const apps = {
   files: { title: '文件管理', shortcut: '我的电脑', icon: 'computer' },
   hosts: { title: '主机信息', shortcut: '主机信息', icon: 'server' },
   recent: { title: '最近位置', shortcut: '最近位置', icon: 'history' },
+  analysis: { title: '空间分析', shortcut: '空间分析', icon: 'analysis' },
   diagnostics: { title: '文件诊断', shortcut: '文件诊断', icon: 'charts' },
   help: { title: '使用帮助', shortcut: '使用帮助', icon: 'info' },
 } as const
@@ -86,6 +91,7 @@ function openLocation(node: NodeInfo | null, path: string[] = []) {
 function closeWindow() {
   if (active.value === 'files') emit('closeFiles')
   if (active.value === 'diagnostics') diagnosticLocation.value = undefined
+  if (active.value === 'analysis') analysisLocation.value = undefined
   running.value = running.value.filter((id) => id !== active.value)
   activate('desktop')
 }
@@ -99,7 +105,24 @@ function diagnoseLocation(node: NodeInfo, path: string[]) {
   diagnosticLocation.value = { nodeID: node.id, path: path.join('/') || '.' }
   activate('diagnostics')
 }
-defineExpose({ showingHosts, showFiles: () => activate('files'), diagnoseLocation })
+const analysisLocation = ref<{ nodeID: string; path: string[] }>()
+const analysisSession = ref(0)
+function analyzeLocation(node?: NodeInfo, path: string[] = []) {
+  analysisSession.value++
+  analysisLocation.value = node ? { nodeID: node.id, path: [...path] } : undefined
+  activate('analysis')
+}
+function locate(node: NodeInfo, path: string[], file?: Sample) {
+  if (props.locateBlocked) return
+  activate('files')
+  emit('locate', node, path, file)
+}
+function openTrash(node: NodeInfo) {
+  if (props.locateBlocked) return
+  activate('files')
+  emit('navigate', node, [], true)
+}
+defineExpose({ showingHosts, showFiles: () => activate('files'), diagnoseLocation, analyzeLocation })
 </script>
 
 <template>
@@ -237,6 +260,9 @@ defineExpose({ showingHosts, showFiles: () => activate('files'), diagnoseLocatio
         </div>
         <FileDiagnostics v-if="running.includes('diagnostics')" v-show="active === 'diagnostics'"
           :key="diagnosticSession" :nodes="nodes" :location="diagnosticLocation" />
+        <SpaceAnalyzer v-if="running.includes('analysis')" v-show="active === 'analysis'" :key="'analysis-' + analysisSession"
+          :nodes="nodes" :location="analysisLocation" :loading="loading" :inventory-error="inventoryError" :blocked="locateBlocked"
+          @refresh="emit('refresh')" @locate="locate" @trash="openTrash" />
         <div v-if="active === 'help'" class="utility guide">
           <h3>桌面使用帮助</h3>
           <template v-if="httpMode">
@@ -245,6 +271,8 @@ defineExpose({ showingHosts, showFiles: () => activate('files'), diagnoseLocatio
           </template>
           <h4>打开主机文件</h4>
           <p>点击桌面的「我的电脑」，选择在线主机。可以双击文件夹进入，也可以选中项目后点「打开」。</p>
+          <h4>分析存储空间</h4>
+          <p>在「空间分析」中选择主机，或在文件管理中点「分析此目录」。点击子目录可继续分析，点「定位」会打开文件所在目录并选中它。榜单按文件的逻辑大小和修改时间排列，报告不会自动删除文件。</p>
           <h4>在应用间切换</h4>
           <p>
             左侧应用栏可切换到桌面、文件管理或主机信息。最小化后，任务栏会显示传输进度或待处理提示。点「文件管理」可回到原来的目录。

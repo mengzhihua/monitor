@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mengzhihua/monitor/core/internal/diskhealth"
 	"github.com/mengzhihua/monitor/core/internal/registry"
 )
 
@@ -86,11 +87,19 @@ func (p *procCollector) collectExtras(reg *registry.Registry, now time.Time) {
 	}
 	if p.haveMD {
 		if raw, err := readTrim(p.mdPath); err == nil {
-			for _, a := range parseMDStat(raw) {
+			for _, a := range diskhealth.ParseMDStat(raw) {
 				p.ensureMDCharts(reg, a.Name)
-				_ = reg.Collect("md.health."+a.Name, now, map[string]float64{"mismatch": a.Mismatch})
-				_ = reg.Collect("md.disks."+a.Name, now, map[string]float64{"inuse": a.InUse, "down": a.Down, "total": a.Total})
-				_ = reg.Collect("md.status."+a.Name, now, map[string]float64{"synced": a.Synced})
+				if text, err := readTrim(filepath.Join("/sys/block", a.Name, "md/mismatch_cnt")); err == nil {
+					if n, err := strconv.ParseUint(text, 10, 64); err == nil {
+						_ = reg.Collect("md.health."+a.Name, now, map[string]float64{"mismatch": float64(n)})
+					}
+				}
+				if a.Expected > 0 {
+					_ = reg.Collect("md.disks."+a.Name, now, map[string]float64{"inuse": float64(a.Active), "down": float64(a.Expected - a.Active), "total": float64(a.Expected)})
+				}
+				if pct, ok := mdSynced(a); ok {
+					_ = reg.Collect("md.status."+a.Name, now, map[string]float64{"synced": pct})
+				}
 			}
 		}
 	}
@@ -140,6 +149,20 @@ func (p *procCollector) collectIPC(reg *registry.Registry, now time.Time) {
 		n, sems := parseIPCTable(raw, "nsems")
 		_ = reg.Collect("system.ipc_semaphores", now, map[string]float64{"arrays": n, "semaphores": sems})
 	}
+}
+
+func mdSynced(a diskhealth.Array) (float64, bool) {
+	if a.State != "active" {
+		return 0, false
+	}
+	switch a.Operation {
+	case "recovery", "resync", "reshape":
+		if a.Progress != nil {
+			return *a.Progress, true
+		}
+		return 0, false
+	}
+	return 100, a.Expected > 0 && a.Expected == a.Active
 }
 
 func (p *procCollector) ensureMDCharts(reg *registry.Registry, name string) {
@@ -268,72 +291,6 @@ func parseIPCTable(s, sumCol string) (rows, sum float64) {
 		}
 	}
 	return
-}
-
-type mdArray struct {
-	Name     string
-	InUse    float64
-	Total    float64
-	Down     float64
-	Synced   float64
-	Mismatch float64
-}
-
-func parseMDStat(s string) []mdArray {
-	var out []mdArray
-	var cur *mdArray
-	flush := func() {
-		if cur != nil && cur.Name != "" {
-			out = append(out, *cur)
-		}
-		cur = nil
-	}
-	for _, line := range strings.Split(s, "\n") {
-		t := strings.TrimSpace(line)
-		switch {
-		case strings.HasPrefix(t, "Personalities") || strings.HasPrefix(t, "unused devices"):
-			flush()
-		case strings.Contains(t, " : "):
-			flush()
-			name, _, _ := strings.Cut(t, " : ")
-			cur = &mdArray{Name: strings.TrimSpace(name), Synced: 100}
-		case cur != nil && strings.Contains(t, "["):
-			// blocks line: "... [2/2] [UU]" or recovery "... resync = 30.1%"
-			if i := strings.Index(t, "resync = "); i >= 0 {
-				rest := t[i+len("resync = "):]
-				pct, _, _ := strings.Cut(rest, "%")
-				if v, err := strconv.ParseFloat(strings.TrimSpace(pct), 64); err == nil {
-					cur.Synced = v
-				}
-			} else if i := strings.Index(t, "recovery = "); i >= 0 {
-				rest := t[i+len("recovery = "):]
-				pct, _, _ := strings.Cut(rest, "%")
-				if v, err := strconv.ParseFloat(strings.TrimSpace(pct), 64); err == nil {
-					cur.Synced = v
-				}
-			} else if i := strings.LastIndex(t, "["); i >= 0 {
-				inner := strings.TrimSuffix(t[i+1:], "]")
-				if strings.Contains(inner, "/") {
-					a, b, _ := strings.Cut(inner, "/")
-					cur.Total, _ = strconv.ParseFloat(b, 64)
-					cur.InUse, _ = strconv.ParseFloat(a, 64)
-					cur.Down = cur.Total - cur.InUse
-				} else {
-					// [UU_] bitmap
-					cur.Total = float64(len(inner))
-					for _, r := range inner {
-						if r == 'U' {
-							cur.InUse++
-						} else {
-							cur.Down++
-						}
-					}
-				}
-			}
-		}
-	}
-	flush()
-	return out
 }
 
 type powerSupply struct {

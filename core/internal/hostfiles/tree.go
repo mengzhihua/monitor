@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"os"
 	"path"
 	"path/filepath"
@@ -367,6 +368,33 @@ func removeTree(root *os.Root, target string) error {
 		}
 	}
 	return root.Remove(target)
+}
+
+// Read-only scans can stop early without retaining an entire large directory.
+// Keep mutation helpers on readEntries: changing a live stream can skip files.
+func directoryEntries(root *os.Root, path string) iter.Seq2[os.DirEntry, error] {
+	return func(yield func(os.DirEntry, error) bool) {
+		d, err := root.Open(path)
+		if err != nil {
+			yield(nil, err)
+			return
+		}
+		defer d.Close()
+		for {
+			entries, err := d.ReadDir(128)
+			for _, e := range entries {
+				if !yield(e, nil) {
+					return
+				}
+			}
+			if err != nil {
+				if err != io.EOF {
+					yield(nil, err)
+				}
+				return
+			}
+		}
+	}
 }
 
 func readEntries(root *os.Root, dir string) ([]os.DirEntry, error) {

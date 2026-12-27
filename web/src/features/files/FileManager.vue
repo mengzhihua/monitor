@@ -2,6 +2,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { hardwareSearch, memoryDetails, memorySize, topology } from '../../hardware'
 import FileDesktop from './FileDesktop.vue'
+import type { Sample } from './analysis'
+import { bytes as storageBytes } from '../../size'
 import DownloadManifest from './DownloadManifest.vue'
 import { compareHostFile, downloadSize, type HostChunk } from './download'
 import { useFileDownload, type DownloadSource } from './useFileDownload'
@@ -17,16 +19,18 @@ import { disconnected, fileMessage } from './fileErrors'
 import { shortcutKey, useDesktopShortcuts, type DesktopShortcut } from './desktopShortcuts'
 import { useFileFavorites } from './favorites'
 
-const props = defineProps<{ account: string; httpMode: boolean }>()
+const props = defineProps<{ account: string; httpMode: boolean; startAnalysis?: boolean }>()
 const { shortcuts, save } = useDesktopShortcuts(() => props.account)
 const { favorites, save: saveFavorite, has: isFavorite } = useFileFavorites(() => props.account)
 defineEmits<{ close: [] }>()
 type Entry = { name: string; kind: 'folder' | 'file' | 'other'; size: number; modified: number; mode?: string }
+type DirectoryWindow = { items: Entry[]; batch: number; batches: number; count: number; skipped: number; partial?: boolean }
 type SearchHit = Entry & { path: string }
 type TrashItem = Entry & { id: string; original: string; deleted: number }
 type Usage = { free: number; total: number }
 type FileStat = Entry & { path: string; files?: number }
 type Place = {
+  batch?: number
   node: NodeInfo | null
   path: string[]
   filter: string
@@ -43,7 +47,7 @@ const places = ref<Place[]>([newPlace(null, [])])
 const index = ref(0)
 const place = computed(() => places.value[index.value]!)
 // A failed request keeps its share target until it opens or the user navigates elsewhere.
-let pendingShare: { nodeID: string; path: string[]; pick: string } | undefined
+let pendingShare: { nodeID: string; path: string[]; pick: string; sample?: Sample } | undefined
 let pendingSavedName: string | undefined
 const nodes = ref<NodeInfo[]>([])
 const recent = ref<{ nodeID: string; path: string[] }[]>([])
@@ -82,7 +86,9 @@ function rememberDirectory(nodeID: string, path: string[]) {
   recent.value = [{ nodeID, path: [...path] }, ...existing].slice(0, 20)
 }
 const files = ref<Entry[]>([])
+const listingWindow = shallowRef<DirectoryWindow>()
 const hits = ref<SearchHit[]>([])
+const hitQuery = ref('')
 const trashItems = ref<TrashItem[]>([])
 const usage = ref<Usage>()
 const inspected = ref<FileStat>()
@@ -228,6 +234,13 @@ const hosts = computed(() => {
   const status = place.value.hostStatus
   return status === 'all' ? matched.value : matched.value.filter(n => (n.status === 'live') === (status === 'live'))
 })
+watch(() => place.value.filter, () => {
+  if (hitQuery.value && !searching()) {
+    hits.value = []
+    hitQuery.value = ''
+    clearSelection()
+  }
+})
 function clearSearch(event: KeyboardEvent) {
   if (event.isComposing || !place.value.filter) return
   event.preventDefault()
@@ -261,11 +274,11 @@ function kindLabel(entry: Entry) {
 }
 const listing = computed(() => {
   if (place.value.trash) return trashItems.value
-  if (place.value.deep && hits.value.length) return hits.value
+  if (searching()) return hits.value
   return files.value
 })
 const entries = computed(() =>
-  listing.value.filter((f) => (place.value.deep && hits.value.length ? true : matches(f.name)) && matchesType(f)).sort((a, b) => {
+  listing.value.filter((f) => (searching() || matches(f.name)) && matchesType(f)).sort((a, b) => {
     if ((a.kind === 'folder') !== (b.kind === 'folder')) return a.kind === 'folder' ? -1 : 1
     let difference = 0
     if (sort.value === 'size') difference = a.size - b.size
@@ -326,7 +339,7 @@ function filePath(child?: string) {
   return [...place.value.path, ...(child ? [child] : [])].join('/') || '.'
 }
 function searching() {
-  return place.value.deep && hits.value.length > 0
+  return place.value.deep && !!hitQuery.value && place.value.filter.trim() === hitQuery.value
 }
 function entryPath(entry: Entry) {
   if (searching() && 'path' in entry && (entry as SearchHit).path) return (entry as SearchHit).path
@@ -344,7 +357,7 @@ function entryKey(entry: Entry) {
 }
 function entryLabel(entry: Entry) {
   if (place.value.trash) return (entry as TrashItem).original
-  if (place.value.deep && hits.value.length) return (entry as SearchHit).path
+  if (searching()) return (entry as SearchHit).path
   return entry.name
 }
 function parentPath(value: string) {
@@ -410,7 +423,10 @@ function reset() {
   error.value = ''
   busy.value = false
   files.value = []
+  listingWindow.value = undefined
+  usage.value = undefined
   hits.value = []
+  hitQuery.value = ''
   trashItems.value = []
   inspected.value = undefined
   dialog.value?.close()
@@ -441,12 +457,23 @@ async function refresh() {
       files.value = []
       hits.value = []
     } else {
-      const list = await call<Entry[]>('list', { path: filePath() })
+      const focus = pendingSavedName ?? pendingShare?.pick
+      const args: Record<string, string> = { path: filePath(), window: '1', batch: String(place.value.batch || 1) }
+      if (focus) args.focus = focus
+      const list = await call<Entry[] | DirectoryWindow>('list', args)
       if (current !== epoch) return
-      files.value = list
-      if (place.value.deep && place.value.filter.trim()) {
-        hits.value = await call<SearchHit[]>('search', { path: filePath(), query: place.value.filter.trim() })
-      } else hits.value = []
+      listingWindow.value = Array.isArray(list) ? undefined : list
+      files.value = Array.isArray(list) ? list : list.items
+      place.value.batch = listingWindow.value?.batch
+      const query = place.value.filter.trim()
+      if (place.value.deep && query) {
+        const found = await call<SearchHit[]>('search', { path: filePath(), query })
+        if (current !== epoch) return
+        if (place.value.filter.trim() === query) {
+          hits.value = found
+          hitQuery.value = query
+        }
+      }
     }
     if (current !== epoch) return
     const node = place.value.node
@@ -467,7 +494,13 @@ async function refresh() {
       }
       const position = entries.value.findIndex(entry => entry.name === pick)
       if (position >= 0) {
-        selectOne(entryKey(entries.value[position]!))
+        const candidate = entries.value[position]!
+        const sample = pendingShare?.sample
+        if (sample && (candidate.kind !== 'file' || candidate.size !== sample.size || candidate.modified !== sample.modified)) {
+          error.value = '分析后此项目已变化，请核对后再操作'
+          return
+        }
+        selectOne(entryKey(candidate))
         place.value.page = Math.floor(position / 100) + 1
         await nextTick()
         if (current !== epoch) return
@@ -477,7 +510,7 @@ async function refresh() {
           ? `已保存「${pick}」，当前筛选未显示此项`
           : `已保存「${pick}」，重新读取的目录中未找到此项`
       } else {
-        error.value = '分享的项目已移动或删除'
+        error.value = pendingShare?.sample ? '分析后此文件已移动或删除' : '分享的项目已移动或删除'
         return
       }
     }
@@ -495,6 +528,21 @@ async function refresh() {
 function pushLocation(next: Place) {
   places.value.splice(index.value + 1, Infinity, next)
   index.value++
+}
+function changeBatch(batch: number) {
+  if (busy.value || pausedUpload.value || !listingWindow.value || batch < 1 || batch > listingWindow.value.batches) return
+  place.value.page = 1
+  place.value.batch = batch
+  place.value.deep = false
+  readLocation()
+}
+function locate(node: NodeInfo, path: string[], file?: Sample) {
+  if (busy.value || pausedUpload.value) return
+  pushLocation(newPlace(node, [...path]))
+  pendingShare = file ? { nodeID: node.id, path, pick: baseName(file.path), sample: file } : undefined
+  pendingSavedName = undefined
+  syncLocation()
+  void refresh()
 }
 function go(node: NodeInfo | null, path: string[] = [], trash = false) {
   if (node?.id === place.value.node?.id && path.join('/') === place.value.path.join('/') && trash === place.value.trash) {
@@ -793,7 +841,7 @@ function open(f: Entry) {
   selectOne(entryKey(f))
   menu.value = null
   if (place.value.trash) return
-  if (place.value.deep && hits.value.length) {
+  if (searching()) {
     const hit = f as SearchHit
     const parts = hit.path.split('/').filter(Boolean)
     if (f.kind === 'folder') go(place.value.node, parts)
@@ -1256,7 +1304,7 @@ onMounted(() => {
     const pick = file.endsWith('/') ? '' : path.pop() ?? ''
     pendingShare = { nodeID: (params.get('fileNode') ?? params.get('node')) || 'local', path, pick }
     desktop.value?.showFiles()
-  }
+  } else if (props.startAnalysis) desktop.value?.analyzeLocation()
   void refresh()
   inventoryTimer = window.setInterval(() => {
     const interval = desktop.value?.showingHosts ? 10000 : 30000
@@ -1280,7 +1328,8 @@ onBeforeUnmount(() => {
   <Teleport to="body"
     ><dialog ref="windowDialog" class="explorer" @cancel.prevent="$emit('close')" aria-label="文件管理">
       <FileDesktop ref="desktop" :http-mode="httpMode" :nodes="nodes" :recent="recentHosts" :shortcuts="shortcuts" :shortcut-error="shortcutError" @unpin="setPinned($event, false)" :busy="busy || downloading" :inventory-error="inventoryError" :loading="loadingNodes"
-        :transfer-status="transferStatus" @refresh="loadNodes" @navigate="go" @close-files="closeFiles" @exit="$emit('close')">
+        :transfer-status="transferStatus" :locate-blocked="busy || !!pausedUpload" @locate="locate"
+        @refresh="loadNodes" @navigate="go" @close-files="closeFiles" @exit="$emit('close')">
       <aside class="rail">
         <h1><AppIcon name="files" :size="23" /> 文件管理</h1>
         <p class="group">位置</p>
@@ -1343,7 +1392,7 @@ onBeforeUnmount(() => {
             ><AppIcon name="search" :size="16" /><input
               v-model="place.filter"
               @input="place.page = 1"
-              :placeholder="place.node ? '搜索当前目录' : '搜索主机或硬件'"
+              :placeholder="listingWindow ? '筛选本批，回车搜索子目录' : place.node ? '搜索当前目录' : '搜索主机或硬件'"
               :title="place.node ? undefined : '可组合搜索主机名、系统、处理器和内存，例如 Linux DDR4 3200'"
               @keydown.esc="clearSearch"
               @keydown.enter.prevent="runSearch"
@@ -1359,10 +1408,6 @@ onBeforeUnmount(() => {
           </template>
           <template v-else-if="place.node"
             ><button :disabled="busy" @click="up">上级</button>
-            <button :disabled="busy" @click="openTrash">回收站</button>
-            <button :aria-pressed="place.deep" :disabled="busy" @click="place.deep = !place.deep; place.deep ? runSearch() : refresh()">
-              {{ place.deep ? '搜索子目录' : '当前目录' }}
-            </button><span class="split" />
             <button v-if="selection.length" class="download-action"
               :disabled="busy || downloading"
               :title="selection.some(item => item.kind !== 'file') ? '先在主机上压缩所选项目，再下载生成的 ZIP' : selection.length > 1 ? '打包为一个 ZIP 下载，不在主机上生成文件' : undefined"
@@ -1370,6 +1415,11 @@ onBeforeUnmount(() => {
             >
               <AppIcon name="download" :size="16" />{{ selection.length > 1 || selected?.kind !== 'file' ? '打包下载' : '下载' }}
             </button>
+            <button :disabled="busy" @click="openTrash">回收站</button>
+            <button :aria-pressed="place.deep" :disabled="busy" @click="place.deep = !place.deep; place.deep ? runSearch() : refresh()">
+              {{ place.deep ? '搜索子目录' : '当前目录' }}
+            </button><span class="split" />
+            <button :disabled="busy" @click="desktop?.analyzeLocation(place.node, place.path)"><AppIcon name="analysis" :size="16" />分析此目录</button>
             <button :disabled="busy" @click="ask('mkdir')"><AppIcon name="files" />新建文件夹</button
             ><button :disabled="busy" @click="ask('mkfile')">新建文件</button
             ><button :disabled="busy" @click="uploader?.click()"><AppIcon name="save" />上传</button
@@ -1508,6 +1558,16 @@ onBeforeUnmount(() => {
             @keydown="onPaneKey"
           >
             <h2>{{ title }}</h2>
+            <div v-if="listingWindow && !searching()" class="directory-window" role="group" aria-label="大目录分批浏览" @click.stop>
+              <b>目录共 {{ listingWindow.count }}{{ listingWindow.partial ? '+' : '' }} 项</b>
+              <button :disabled="busy || !!pausedUpload || listingWindow.batch === 1" @click="changeBatch(listingWindow.batch - 1)">上一批</button>
+              <select aria-label="目录批次" :value="listingWindow.batch" :disabled="busy || !!pausedUpload"
+                @change="changeBatch(Number(($event.target as HTMLSelectElement).value))">
+                <option v-for="batch in listingWindow.batches" :key="batch" :value="batch">第 {{ batch }} / {{ listingWindow.batches }} 批</option>
+              </select>
+              <button :disabled="busy || !!pausedUpload || listingWindow.batch === listingWindow.batches" @click="changeBatch(listingWindow.batch + 1)">下一批</button>
+              <small>按名称分批，排序和筛选仅作用于本批。可用「分析此目录」跨批查找大文件。<template v-if="listingWindow.skipped">跳过 {{ listingWindow.skipped }} 项。</template><template v-if="listingWindow.partial">已达到 10 万项读取上限，仅显示部分目录。</template></small>
+            </div>
             <p v-if="shortcutError" role="alert">{{ shortcutError }}</p>
             <p v-if="error || (!place.node && inventoryError)" role="alert">
               {{ error || inventoryError }}
@@ -1643,9 +1703,9 @@ onBeforeUnmount(() => {
         </div>
         <footer>
           <span
-            >{{ place.node ? entries.length : hosts.length }} {{ place.node ? '个项目' : '台主机'
+            ><template v-if="listingWindow && !searching()">本批 </template>{{ place.node ? entries.length : hosts.length }} {{ place.node ? '个项目' : '台主机'
             }}<template v-if="selection.length"> · 已选 {{ selection.length }} 项<template v-if="selectedBytes">，{{ bytes(selectedBytes) }}</template></template>
-            <template v-if="usage"> · 可用 {{ bytes(usage.free) }} / {{ bytes(usage.total) }}</template></span
+            <template v-if="usage"> · 可用 {{ storageBytes(usage.free) }} / {{ storageBytes(usage.total) }}</template></span
           >
           <div v-if="place.node && entries.length > 100">
             <button :disabled="place.page === 1" @click="place.page--">上一页</button> {{ place.page }} /

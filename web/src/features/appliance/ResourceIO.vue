@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import type { ResourceReadings, ResourceSnapshot } from '../../api/appliance/client'
 import { isFresh } from '../../hardware'
-import { bytes } from './size'
+import { bytes } from '../../size'
 
 const props = defineProps<{
   kind: 'disk' | 'net'

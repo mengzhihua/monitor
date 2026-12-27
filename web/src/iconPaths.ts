@@ -21,6 +21,7 @@ export const iconPaths = {
   scheduler: 'M12 3a9 9 0 1 0 9 9 M12 7v5l3 2 M16 3h5v5',
   containers: 'M4 8h16v11H4z M8 8V5h8v3 M8 12h3 M13 12h3',
   storage: 'M4 6h16v4H4z M4 14h16v4H4z M7 8h.01 M7 16h.01',
+  analysis: 'M10 3a9 9 0 1 0 11 11H10Z M14 2v8h8a9 9 0 0 0-8-8Z',
   shares: 'M4 7h10v10H4z M10 7V5h10v10h-6',
   downloads: 'M12 3v12 M7 10l5 5 5-5 M4 16v5h16v-5',
   advisor: 'M12 3 3 6v6c0 5 9 9 9 9s9-4 9-9V6Z M8 12l3 3 5-6',

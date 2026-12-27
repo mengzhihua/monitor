@@ -53,3 +53,60 @@ test('storage distinguishes archived bytes, idle writes, refresh failure and los
   await expect(panel.getByRole('alert')).toContainText('403')
   await expect(history).toHaveCount(0)
 })
+
+test('capacity pressure, unavailable data and degraded RAID stay distinct', async ({ page }, info) => {
+  const GiB = 1024 ** 3
+  const base = { mount: '/volume1', device: '/dev/md0', fstype: 'btrfs', total: 100 * GiB, free: 10 * GiB, used: 89 * GiB }
+  const snapshot = {
+    volumes: [
+      { ...base, mount: '/volume2', device: '/dev/md2', free: 15 * GiB, used: 85 * GiB },
+      { ...base, mount: '/image', device: 'installer', fstype: 'iso9660', free: 0, read_only: true },
+      { ...base, mount: '/data', device: 'external', total: 0, free: 0, used: 0 }, base,
+    ],
+    arrays: [
+      { name: 'md0', level: 'raid5', state: 'active', devices: ['sda', 'sdb', 'sdc', 'sdd'], active: 2, expected: 3, failed: ['sdb'], spares: ['sdd'], operation: 'recovery', progress: 31.4 },
+      { name: 'md2', level: 'raid1', state: 'active', devices: ['sde', 'sdf'], active: 2, expected: 2, operation: 'check', progress: 0 },
+    ],
+    smart_available: true,
+    disks: [
+      { name: 'sda', model: 'NVMe', size: 100 * GiB, smart: 'passed', rotational: false, temperature: 35, power_on_hours: 551, power_cycles: 0, percentage_used: 8 },
+      { name: 'sdb', size: 100 * GiB, smart: 'failed', temperature: 44 }, { name: 'sdc', size: 100 * GiB, smart: 'unavailable' },
+      { name: 'sdd', size: 100 * GiB, smart: 'standby' },
+    ],
+  }
+  await page.route('**/api/v1/storage', route => route.fulfill({ json: snapshot }))
+  await page.goto('/?view=storage&token=browser-admin-token')
+  const panel = page.getByRole('region', { name: '存储管理', exact: true })
+  const cards = panel.getByRole('list', { name: '挂载卷列表' }).getByRole('listitem')
+  await expect(cards).toHaveCount(4)
+  await expect(cards.first()).toContainText('/volume1')
+  await expect(cards.filter({ hasText: '空间紧张' })).toHaveCount(1)
+  await expect(cards.filter({ hasText: '/image' })).toContainText('只读')
+  await expect(cards.filter({ hasText: '/data' })).toContainText('容量未知')
+  await expect(cards.filter({ hasText: '/data' }).getByRole('progressbar')).toHaveCount(0)
+  const arrays = panel.getByRole('list', { name: '阵列列表' })
+  await expect(arrays).toContainText('降级')
+  await expect(arrays).toContainText('故障盘 sdb')
+  await expect(arrays).toContainText('热备盘 sdd')
+  await expect(arrays.getByRole('progressbar', { name: 'md0 操作进度' })).toHaveAttribute('value', '31.4')
+  await expect(arrays.getByRole('progressbar', { name: 'md2 操作进度' })).toHaveAttribute('value', '0')
+  const disks = panel.getByRole('list', { name: '磁盘列表' })
+  await expect(disks).toContainText('通电 551 小时')
+  await expect(disks).toContainText('上电 0 次')
+  await expect(disks).toContainText('SMART 故障')
+  await expect(disks).toContainText('SMART 无法读取')
+  await expect(disks).toContainText('SMART 待机，已跳过')
+  await expect(panel).toContainText('2 / 4')
+  expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  await page.screenshot({ path: info.outputPath('storage-fixture.png') })
+  await panel.getByRole('button', { name: '只看紧张卷 (1)' }).click()
+  await expect(cards).toHaveCount(1)
+  await panel.getByLabel('可用空间提示阈值').selectOption('15')
+  await expect(cards).toHaveCount(2)
+  await panel.getByLabel('搜索存储卷').fill('MD2')
+  await expect(cards).toHaveCount(1)
+  await expect(cards).toContainText('/volume2')
+  await panel.getByLabel('搜索存储卷').fill('not-present')
+  await panel.getByRole('button', { name: '清除筛选' }).click()
+  await expect(cards).toHaveCount(4)
+})

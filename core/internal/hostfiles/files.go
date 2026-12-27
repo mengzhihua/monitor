@@ -2,6 +2,7 @@
 package hostfiles
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -23,11 +24,13 @@ type Entry struct {
 	Mode     string `json:"mode,omitempty"`
 }
 type Store struct {
-	Dir    string
-	Create bool
-	mu     sync.Mutex
-	closed bool
-	upload *upload
+	Dir          string
+	Create       bool
+	mu           sync.Mutex
+	closed       bool
+	upload       *upload
+	scanMu       sync.Mutex
+	stopAnalysis context.CancelFunc
 }
 
 // Close discards any unfinished upload and stops accepting file operations.
@@ -35,6 +38,11 @@ func (s *Store) Close() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.closed = true
+	s.scanMu.Lock()
+	if s.stopAnalysis != nil {
+		s.stopAnalysis()
+	}
+	s.scanMu.Unlock()
 	if s.upload != nil {
 		s.clearUpload()
 	}
@@ -45,8 +53,8 @@ func reservedName(name string) bool {
 }
 
 func valid(path string) bool {
-	for _, part := range strings.Split(path, "/") {
-		if reservedName(part) {
+	for part := range strings.SplitSeq(path, "/") {
+		if reservedName(strings.ToLower(part)) {
 			return false
 		}
 	}
@@ -61,8 +69,15 @@ func allowsRoot(action string) bool {
 	return false
 }
 func (s *Store) Run(action string, args map[string]string) (json.RawMessage, error) {
+	return s.RunContext(context.Background(), action, args)
+}
+
+func (s *Store) RunContext(ctx context.Context, action string, args map[string]string) (json.RawMessage, error) {
 	if s == nil {
 		return nil, errors.New("此主机未启用文件管理")
+	}
+	if action == "analyze" {
+		return s.analyze(ctx, args)
 	}
 	// Disk space does not read or write host files. Keep it off the exclusive
 	// operation lock so a listing can refresh usage during a download or upload.
@@ -116,7 +131,7 @@ func (s *Store) Run(action string, args map[string]string) (json.RawMessage, err
 	case "read-chunk", "upload-start", "upload-chunk", "upload-finish", "upload-cancel":
 		return s.transfer(root, action, path, args)
 	case "search":
-		return s.search(root, filepath.ToSlash(path), args["query"])
+		return s.search(ctx, root, filepath.ToSlash(path), args["query"])
 	case "stat":
 		return s.stat(root, path)
 	case "trash-list":
@@ -154,16 +169,19 @@ func (s *Store) Run(action string, args map[string]string) (json.RawMessage, err
 			return nil, err
 		}
 		defer dir.Close()
-		items, err := dir.ReadDir(4097)
+		items, err := dir.ReadDir(listLimit + 1)
 		if err != nil && err != io.EOF {
 			return nil, err
 		}
-		if len(items) > 4096 {
+		if len(items) > listLimit {
+			if args["window"] == "1" {
+				return listWindow(ctx, root, path, dir, items, args)
+			}
 			return nil, errors.New("目录超过 4096 项，请选择较小的管理目录")
 		}
 		entries := make([]Entry, 0, len(items))
 		for _, item := range items {
-			if reservedName(item.Name()) {
+			if reservedName(strings.ToLower(item.Name())) {
 				continue
 			}
 			info, err := item.Info()

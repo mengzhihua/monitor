@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { HistoryUsage } from '../../api/monitoring/types'
-import { bytes } from './size'
+import { bytes } from '../../size'
 
 const props = defineProps<{ history: HistoryUsage }>()
 const saved = computed(() => props.history.persistence)

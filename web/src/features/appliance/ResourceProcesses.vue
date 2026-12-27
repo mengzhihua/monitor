@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { ResourceProcess, ResourceSnapshot } from '../../api/appliance/client'
-import { bytes } from './size'
+import { bytes } from '../../size'
 
 const props = defineProps<{ snap: ResourceSnapshot }>()
 const search = ref('')

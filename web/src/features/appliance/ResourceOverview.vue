@@ -8,7 +8,7 @@ import { clockID, isFresh, powerID, tempID } from '../../hardware'
 import { usePolling } from '../../polling'
 import { useHardwareClock } from '../../useHardwareClock'
 import { pageVisible } from '../../visibility'
-import { bytes } from './size'
+import { bytes } from '../../size'
 import ResourceIO from './ResourceIO.vue'
 
 const props = defineProps<{ snap: ResourceSnapshot; busy: boolean }>()

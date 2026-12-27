@@ -26,7 +26,7 @@ type DownloadHooks = {
   sent: (count: number) => void
 }
 
-function saveFile(name: string, file: Blob) {
+export function saveFile(name: string, file: Blob) {
   const url = URL.createObjectURL(file)
   const link = document.createElement('a')
   link.href = url

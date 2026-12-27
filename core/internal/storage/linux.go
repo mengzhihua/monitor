@@ -3,13 +3,14 @@
 package storage
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 )
 
-func disks() []Disk {
+func disks(_ context.Context) []Disk {
 	entries, err := os.ReadDir("/sys/block")
 	if err != nil {
 		return []Disk{}
@@ -37,13 +38,11 @@ func disks() []Disk {
 }
 
 func skipDisk(name string) bool {
-	return strings.HasPrefix(name, "loop") || strings.HasPrefix(name, "ram") || strings.HasPrefix(name, "zram") || strings.HasPrefix(name, "sr")
-}
-
-func arrays() []Array {
-	raw, err := os.ReadFile("/proc/mdstat")
-	if err != nil {
-		return []Array{}
+	// Volume and RAID maps are shown separately from their backing devices.
+	for _, prefix := range []string{"loop", "ram", "zram", "sr", "dm-", "md"} {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
 	}
-	return parseMDStat(string(raw))
+	return false
 }

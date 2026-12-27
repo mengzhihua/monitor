@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mengzhihua/monitor/core/internal/diskhealth"
 	"github.com/mengzhihua/monitor/core/internal/registry"
 )
 
@@ -125,14 +126,14 @@ func TestParseIPCTable(t *testing.T) {
 
 func TestParseMDStat(t *testing.T) {
 	raw := "Personalities : [raid1]\nmd0 : active raid1 sda1[0] sdb1[1]\n      1000 blocks super 1.2 [2/2] [UU]\n\nmd1 : active raid1 sdc1[0] sdd1[1](F)\n      2000 blocks [2/1] [U_]\n      [=====>...............]  recovery = 33.0% (1/3)\n\nunused devices: <none>\n"
-	arr := parseMDStat(raw)
+	arr := diskhealth.ParseMDStat(raw)
 	if len(arr) != 2 {
 		t.Fatalf("%+v", arr)
 	}
-	if arr[0].Name != "md0" || arr[0].InUse != 2 || arr[0].Down != 0 || arr[0].Synced != 100 {
+	if pct, ok := mdSynced(arr[0]); !ok || arr[0].Name != "md0" || arr[0].Active != 2 || arr[0].Expected != 2 || pct != 100 {
 		t.Fatalf("md0 %+v", arr[0])
 	}
-	if arr[1].Name != "md1" || arr[1].Down != 1 || arr[1].Synced != 33 {
+	if pct, ok := mdSynced(arr[1]); !ok || arr[1].Name != "md1" || arr[1].Expected-arr[1].Active != 1 || pct != 33 {
 		t.Fatalf("md1 %+v", arr[1])
 	}
 }

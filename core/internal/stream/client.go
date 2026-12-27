@@ -117,7 +117,7 @@ func NewClient(reg *registry.Registry, db *tsdb.Store, opt ClientOptions) *Clien
 	c.st.Claimed = opt.ClaimToken != "" || opt.APIKey != ""
 	c.st.Capabilities = append([]string{}, ACLKCapabilities...)
 	if opt.Files != nil {
-		c.st.Capabilities = append(c.st.Capabilities, TypeFileCall)
+		c.st.Capabilities = append(c.st.Capabilities, TypeFileCall, TypeFileCancel)
 	}
 	reg.Subscribe(c.onSample)
 	return c
@@ -607,6 +607,7 @@ type clientSession struct {
 
 	defMu    sync.Mutex
 	sentDefs map[string]string // chart id → fingerprint
+	scans    sync.Map          // call ID → cancel function, scoped to this connection
 	closed   sync.Once
 }
 
@@ -781,7 +782,9 @@ func (s *clientSession) reader(ctx context.Context) {
 		_ = refresh()
 		switch f.Type {
 		case TypeFileCall:
-			go s.runFile(f)
+			s.startFile(ctx, f)
+		case TypeFileCancel:
+			s.cancelScan(f.CallID)
 		case TypeFuncCall:
 			go s.runFunction(ctx, f)
 		case TypeQuery:
@@ -799,9 +802,36 @@ func (s *clientSession) reader(ctx context.Context) {
 	}
 }
 
-func (s *clientSession) runFile(call Frame) {
+func (s *clientSession) startFile(ctx context.Context, call Frame) {
+	if !FileScan(call.Name, call.Args) {
+		go s.runFile(ctx, call)
+		return
+	}
+	// Register synchronously before the reader can receive a cancel frame.
+	scan, cancel := context.WithCancel(ctx)
+	if _, duplicate := s.scans.LoadOrStore(call.CallID, cancel); duplicate {
+		cancel()
+		return
+	}
+	go func() {
+		defer cancel()
+		defer s.scans.Delete(call.CallID)
+		s.runFile(scan, call)
+	}()
+}
+
+func (s *clientSession) cancelScan(id uint64) {
+	if cancel, ok := s.scans.Load(id); ok {
+		cancel.(context.CancelFunc)()
+	}
+}
+
+func (s *clientSession) runFile(ctx context.Context, call Frame) {
 	res := Frame{Type: TypeFileResult, CallID: call.CallID}
-	out, err := s.c.opt.Files.Run(call.Name, call.Args)
+	out, err := s.c.opt.Files.RunContext(ctx, call.Name, call.Args)
+	if ctx.Err() != nil {
+		return
+	}
 	if err != nil {
 		res.Error = err.Error()
 	} else {

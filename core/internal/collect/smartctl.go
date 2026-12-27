@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mengzhihua/monitor/core/internal/diskhealth"
 	"github.com/mengzhihua/monitor/core/internal/registry"
 )
 
@@ -81,16 +82,30 @@ func (s *smartctlCollector) Collect(ctx context.Context, reg *registry.Registry,
 			last = err
 			continue
 		}
-		s.ensure(reg, info.Name)
-		id := sanitizeID(info.Name)
-		passed, failed := 1.0, 0.0
-		if !info.Passed {
-			passed, failed = 0, 1
+		if info.Smart == "standby" {
+			// A skipped check is normal and produces no new chart samples.
+			ok++
+			continue
 		}
-		_ = reg.Collect("smartctl.device_smart_status."+id, now, map[string]float64{"passed": passed, "failed": failed})
-		_ = reg.Collect("smartctl.device_temperature."+id, now, map[string]float64{"temperature": info.Temp})
-		_ = reg.Collect("smartctl.device_power_on_time."+id, now, map[string]float64{"power_on_time": info.PowerOn})
-		_ = reg.Collect("smartctl.device_power_cycles_count."+id, now, map[string]float64{"power": info.Cycles})
+		name := strings.TrimPrefix(d, "/dev/")
+		id := sanitizeID(name)
+		s.ensure(reg, name)
+		if info.Smart == "passed" || info.Smart == "failed" {
+			passed := 0.0
+			if info.Smart == "passed" {
+				passed = 1
+			}
+			_ = reg.Collect("smartctl.device_smart_status."+id, now, map[string]float64{"passed": passed, "failed": 1 - passed})
+		}
+		if info.Temperature != nil {
+			_ = reg.Collect("smartctl.device_temperature."+id, now, map[string]float64{"temperature": float64(*info.Temperature)})
+		}
+		if info.Hours != nil {
+			_ = reg.Collect("smartctl.device_power_on_time."+id, now, map[string]float64{"power_on_time": float64(*info.Hours) * 3600})
+		}
+		if info.Cycles != nil {
+			_ = reg.Collect("smartctl.device_power_cycles_count."+id, now, map[string]float64{"power": float64(*info.Cycles)})
+		}
 		ok++
 	}
 	if ok == 0 {
@@ -100,12 +115,6 @@ func (s *smartctlCollector) Collect(ctx context.Context, reg *registry.Registry,
 		return fmt.Errorf("smartctl: no device data")
 	}
 	return nil
-}
-
-type smartDev struct {
-	Name                  string
-	Passed                bool
-	Temp, PowerOn, Cycles float64
 }
 
 func (s *smartctlCollector) exec(ctx context.Context, args ...string) ([]byte, error) {
@@ -134,20 +143,14 @@ func (s *smartctlCollector) scan(ctx context.Context) ([]string, error) {
 	return devs, nil
 }
 
-func (s *smartctlCollector) device(ctx context.Context, dev string) (smartDev, error) {
-	out, err := s.exec(ctx, "-j", "-H", "-A", "-l", "error", dev)
-	if err != nil && len(out) == 0 {
-		return smartDev{}, err
-	}
-	info, err := parseSmartJSON(out)
-	if err != nil {
-		info, err = parseSmartText(string(out), dev)
-	}
-	if err != nil {
-		return smartDev{}, err
-	}
-	if info.Name == "" {
-		info.Name = strings.TrimPrefix(dev, "/dev/")
+func (s *smartctlCollector) device(ctx context.Context, dev string) (diskhealth.SMARTReading, error) {
+	out, err := s.exec(ctx, "-n", diskhealth.StandbyMode, "-j", "-H", "-A", "-l", "error", dev)
+	info := diskhealth.ParseSMART(out, err)
+	if info.Smart != "standby" && info.Smart != "passed" && info.Smart != "failed" && info.Temperature == nil && info.Hours == nil && info.Cycles == nil {
+		if err == nil {
+			err = fmt.Errorf("smartctl: no readings for %s", dev)
+		}
+		return info, err
 	}
 	return info, nil
 }
@@ -185,58 +188,6 @@ func parseSmartScan(s string) []string {
 		out = append(out, f[0])
 	}
 	return out
-}
-
-func parseSmartJSON(b []byte) (smartDev, error) {
-	var raw map[string]any
-	if err := json.Unmarshal(b, &raw); err != nil {
-		return smartDev{}, err
-	}
-	d := smartDev{}
-	if n, ok := raw["device"].(map[string]any); ok {
-		if name, ok := n["name"].(string); ok {
-			d.Name = strings.TrimPrefix(name, "/dev/")
-		}
-	}
-	if st, ok := raw["smart_status"].(map[string]any); ok {
-		if p, ok := st["passed"].(bool); ok {
-			d.Passed = p
-		}
-	}
-	if t, ok := raw["temperature"].(map[string]any); ok {
-		d.Temp = jsonNum(t["current"])
-	}
-	if p, ok := raw["power_on_time"].(map[string]any); ok {
-		d.PowerOn = jsonNum(p["hours"]) * 3600
-	}
-	d.Cycles = jsonNum(raw["power_cycle_count"])
-	return d, nil
-}
-
-func parseSmartText(s, dev string) (smartDev, error) {
-	d := smartDev{Name: strings.TrimPrefix(dev, "/dev/"), Passed: true}
-	found := false
-	for _, line := range strings.Split(s, "\n") {
-		l := strings.ToLower(line)
-		switch {
-		case strings.Contains(l, "smart overall-health") || strings.Contains(l, "smart health status"):
-			found = true
-			d.Passed = strings.Contains(l, "passed") || strings.Contains(l, "ok")
-		case strings.Contains(l, "temperature"):
-			if v := firstFloat(line); v != 0 {
-				d.Temp = v
-			}
-		case strings.Contains(l, "power_on_hours") || strings.Contains(l, "power-on hours"):
-			d.PowerOn = firstFloat(line) * 3600
-			found = true
-		case strings.Contains(l, "power_cycle_count") || strings.Contains(l, "power cycle"):
-			d.Cycles = firstFloat(line)
-		}
-	}
-	if !found && d.Temp == 0 {
-		return smartDev{}, fmt.Errorf("smartctl: cannot parse %s", dev)
-	}
-	return d, nil
 }
 
 func jsonNum(v any) float64 {

@@ -1,7 +1,7 @@
-//go:build !linux
+//go:build !linux && !darwin && !windows
 
 package storage
 
-func disks() []Disk { return []Disk{} }
+import "context"
 
-func arrays() []Array { return []Array{} }
+func disks(context.Context) []Disk { return []Disk{} }

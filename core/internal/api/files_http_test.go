@@ -94,11 +94,13 @@ func TestCloudDesktopHTTPConsentAndRevocation(t *testing.T) {
 		post(fileHTTP, filePlugin, body, 403)
 	}
 	platform(fileHTTP, false, false, true)
+	const analyze = "/api/v1/files/analyze"
+	post(fileTLS, analyze, "{}", 403)
 	post(fileTLS, filePlugin, desktopOn, 200)
 	post(fileHTTP, filePlugin, desktopOff, 403)
 	platform(fileHTTP, true, false, true)
 	post(fileTLS, fileList, `{"path":"."}`, 200)
-	for _, route := range []string{fileList, "/api/v1/files/diagnose", "/api/v1/files/diagnostic-history", "/api/v1/files/mkdir", "/api/v1/files/read-chunk?node=remote"} {
+	for _, route := range []string{fileList, analyze, "/api/v1/files/diagnose", "/api/v1/files/diagnostic-history", "/api/v1/files/mkdir", "/api/v1/files/read-chunk?node=remote"} {
 		if !strings.Contains(post(fileHTTP, route, `{"path":"private"}`, 403), "HTTP") {
 			t.Fatal("missing guidance")
 		}
@@ -110,11 +112,13 @@ func TestCloudDesktopHTTPConsentAndRevocation(t *testing.T) {
 	platform(fileHTTP, true, true, true)
 	platform(fileTLS, true, true, false)
 	post(fileHTTP, "/api/v1/files/mkdir", `{"path":"reports"}`, 200)
+	post(fileHTTP, analyze, `{"path":"reports"}`, 200)
 	post(fileHTTP, "/api/v1/files/diagnose", `{"mode":"directory"}`, 200)
 	post(fileHTTP, "/api/v1/files/diagnostic-history", "{}", 200)
 	post(fileHTTP, fileList+"?token=not-accepted", "{}", 403)
 	for _, origin := range []string{"", "null", "http://other.test:19999", fileTLS} {
 		fileRequest(t, s, fileHTTP, origin, "alice-fixture", fileList, "{}", 403)
+		fileRequest(t, s, fileHTTP, origin, "alice-fixture", analyze, "{}", 403)
 	}
 	fileRequest(t, s, fileTLS, fileTLS, "bob-fixture", filePlugin, desktopOn, 200)
 	for _, token := range []string{"shared", "read-fixture", "ops-fixture", "bob-fixture"} {
@@ -129,6 +133,8 @@ func TestCloudDesktopHTTPConsentAndRevocation(t *testing.T) {
 	}
 	post(fileHTTP, filePlugin, desktopHTTPOff, 200)
 	platform(fileHTTP, true, false, true)
+	post(fileHTTP, analyze, "{}", 403)
+	post(fileTLS, analyze, "{}", 200)
 	post(fileHTTP, fileList, "{}", 403)
 	post(fileTLS, fileList, `{"path":"."}`, 200)
 	post(fileHTTP, filePlugin, desktopHTTPOn, 200)

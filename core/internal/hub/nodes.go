@@ -682,6 +682,16 @@ func (nd *Node) callFrame(ctx context.Context, kind, name string, args map[strin
 	case <-s.done:
 		return nil, errors.New("agent disconnected")
 	case <-ctx.Done():
+		if kind == stream.TypeFileCall && s.cancelScan && stream.FileScan(name, args) {
+			// Never delay a disconnected HTTP caller on a full queue. The
+			// Agent also enforces a local deadline if delivery is impossible.
+			if b, err := s.encode(stream.Frame{Type: stream.TypeFileCancel, CallID: id}); err == nil {
+				select {
+				case s.out <- b:
+				default:
+				}
+			}
+		}
 		return nil, ctx.Err()
 	case res := <-ch:
 		if res.Error != "" {

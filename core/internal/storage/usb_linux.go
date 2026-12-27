@@ -3,6 +3,7 @@
 package storage
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,7 +11,7 @@ import (
 
 func usbDisks() []Disk {
 	out := make([]Disk, 0)
-	for _, disk := range disks() {
+	for _, disk := range disks(context.Background()) {
 		if removable(disk.Name) || usbBus(disk.Name) {
 			out = append(out, disk)
 		}

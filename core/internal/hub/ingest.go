@@ -144,25 +144,26 @@ func (n *Nodes) HandleStream(w http.ResponseWriter, r *http.Request) {
 
 // session is one agent connection.
 type session struct {
-	n       *Nodes
-	ws      *websocket.Conn
-	out     chan []byte
-	done    chan struct{}
-	remote  string
-	keyHash string
-	node    *Node
-	once    sync.Once
-	err     error
-	files   bool
-	mqtt    bool
+	n          *Nodes
+	ws         *websocket.Conn
+	out        chan []byte
+	done       chan struct{}
+	remote     string
+	keyHash    string
+	node       *Node
+	once       sync.Once
+	err        error
+	files      bool
+	cancelScan bool
+	mqtt       bool
 
 	hardwareAt map[string]int64 // three summary charts only, guarded by node.mu
 }
 
-func (s *session) send(f stream.Frame) error {
+func (s *session) encode(f stream.Frame) ([]byte, error) {
 	b, err := json.Marshal(f)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if s.mqtt {
 		id := "pending"
@@ -170,6 +171,14 @@ func (s *session) send(f stream.Frame) error {
 			id = s.node.ID
 		}
 		b = stream.EncodeMQTTPublish("agent/"+id+"/from-cloud", b)
+	}
+	return b, nil
+}
+
+func (s *session) send(f stream.Frame) error {
+	b, err := s.encode(f)
+	if err != nil {
+		return err
 	}
 	select {
 	case s.out <- b:
@@ -350,6 +359,7 @@ func (s *session) attach(hello stream.Frame, now time.Time) (*Node, error) {
 	}
 	node.keyHash = s.keyHash
 	s.files = slices.Contains(hello.Capabilities, stream.TypeFileCall)
+	s.cancelScan = slices.Contains(hello.Capabilities, stream.TypeFileCancel)
 	old := node.conn
 	node.conn = s
 	node.replica = false // a live stream always wins over a ring copy

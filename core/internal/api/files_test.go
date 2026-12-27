@@ -52,6 +52,22 @@ func TestHostFileRouting(t *testing.T) {
 					t.Fatalf("directory diagnostic: %q", result)
 				}
 			}
+			if err := os.WriteFile(filepath.Join(remote, "agent-only", "media.mkv"), []byte("sample data"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			const analyze = "/api/v1/files/analyze"
+			const agentReport = analyze + "?node=agent-1"
+			shellRequest(t, server, agentReport, "reader-test", "{}", server.URL, 403)
+			shellRequest(t, server, agentReport, "alice-test", `{"path":".."}`, server.URL, 400)
+			result := shellRequest(t, server, agentReport, "alice-test", `{"path":"agent-only","kind":"video"}`, server.URL, 200)
+			var report hostfiles.FileReport
+			if err := json.Unmarshal([]byte(result), &report); err != nil || report.Total.Count != 1 ||
+				report.Total.Size != 11 || len(report.Files) != 1 || report.Files[0].Path != "agent-only/media.mkv" || strings.Contains(result, "sample data") {
+				t.Fatalf("remote analysis: %s, %v", result, err)
+			}
+			if strings.Contains(shellRequest(t, server, analyze, "alice-test", "{}", server.URL, 200), "agent-only") {
+				t.Fatal("remote file present in local report")
+			}
 			url := "/api/v1/files/mkdir?node=agent-1"
 			body := `{"path":"reports"}`
 			for _, token := range []string{"shared", "reader-test"} {

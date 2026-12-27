@@ -1,6 +1,7 @@
 package hostfiles
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -131,7 +132,7 @@ func measureTree(root *os.Root, dir string) (int64, int, error) {
 	return size, files, walk(dir)
 }
 
-func (s *Store) search(root *os.Root, dir, query string) (json.RawMessage, error) {
+func (s *Store) search(ctx context.Context, root *os.Root, dir, query string) (json.RawMessage, error) {
 	query = strings.TrimSpace(query)
 	if query == "" || len(query) > 255 {
 		return nil, errors.New("请输入搜索关键词")
@@ -139,30 +140,34 @@ func (s *Store) search(root *os.Root, dir, query string) (json.RawMessage, error
 	needle := strings.ToLower(query)
 	hits := make([]SearchHit, 0)
 	visited := 0
-	var walk func(string) error
-	walk = func(current string) error {
-		entries, err := readEntries(root, current)
-		if err != nil {
-			return err
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	var walk func(string, int) error
+	walk = func(current string, depth int) error {
+		if depth > analysisDepth {
+			return errors.New("搜索层级过深，请进入更具体的目录")
 		}
-		for _, entry := range entries {
-			if reservedName(entry.Name()) {
-				continue
+		for entry, err := range directoryEntries(root, filepath.FromSlash(current)) {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if err != nil {
+				return err
 			}
 			visited++
 			if visited > maxSearchWalk {
 				return errors.New("搜索范围过大，请进入更具体的目录")
 			}
+			if !valid(entry.Name()) || entry.Type()&os.ModeSymlink != 0 {
+				continue
+			}
+			rel := joinSlash(current, entry.Name())
+			if len(rel) > analysisPath {
+				continue
+			}
 			info, err := entry.Info()
-			if err != nil {
+			if err != nil || info.Mode()&os.ModeSymlink != 0 {
 				continue
-			}
-			if info.Mode()&os.ModeSymlink != 0 {
-				continue
-			}
-			rel := entry.Name()
-			if current != "." {
-				rel = filepath.ToSlash(filepath.Join(current, entry.Name()))
 			}
 			if strings.Contains(strings.ToLower(entry.Name()), needle) {
 				hits = append(hits, SearchHit{Path: rel, Entry: entryFrom(info)})
@@ -171,14 +176,14 @@ func (s *Store) search(root *os.Root, dir, query string) (json.RawMessage, error
 				}
 			}
 			if info.IsDir() {
-				if err = walk(filepath.FromSlash(rel)); err != nil {
+				if err = walk(rel, depth+1); err != nil {
 					return err
 				}
 			}
 		}
 		return nil
 	}
-	if err := walk(dir); err != nil && err != io.EOF {
+	if err := walk(dir, 0); err != nil && err != io.EOF {
 		return nil, err
 	}
 	return json.Marshal(hits)

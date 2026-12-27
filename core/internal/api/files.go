@@ -114,7 +114,7 @@ func (s *Server) handleFiles(w http.ResponseWriter, r *http.Request) {
 	}
 	switch action {
 	case "list", "read", "mkdir", "upload", "rename", "delete", "copy", "move", "zip", "unzip", "read-chunk", "upload-start", "upload-chunk", "upload-finish", "upload-cancel",
-		"search", "usage", "stat", "trash-list", "trash-restore", "trash-purge", "trash-empty",
+		"search", "usage", "stat", "analyze", "trash-list", "trash-restore", "trash-purge", "trash-empty",
 		"backup-create", "backup-list", "backup-restore", "backup-delete",
 		"chmod", "versions-list", "versions-restore":
 	default:
@@ -173,7 +173,7 @@ func (s *Server) runFileAction(r *http.Request, action string, args map[string]s
 	var err error
 	node := r.URL.Query().Get("node")
 	if node == "" {
-		result, err = s.opt.Files.Run(action, args)
+		result, err = s.opt.Files.RunContext(r.Context(), action, args)
 	} else {
 		if s.opt.Nodes == nil {
 			return nil, 404, errors.New("未找到主机")

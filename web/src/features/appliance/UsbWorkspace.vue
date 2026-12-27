@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { applianceApi } from '../../api/appliance/client'
 import InventoryPanel from './InventoryPanel.vue'
-import { bytes } from './size'
+import { bytes } from '../../size'
 </script>
 
 <template>

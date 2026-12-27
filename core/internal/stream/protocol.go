@@ -33,6 +33,7 @@ const (
 	TypeAlarms      = "alarms" // full snapshot of the agent's current alarm state
 	TypeFileCall    = "file_call"
 	TypeFileResult  = "file_result"
+	TypeFileCancel  = "file_cancel" // optional capability, only for read-only scans
 	TypeFuncCall    = "func_call"
 	TypeFuncResult  = "func_result"
 	TypeFunctions   = "functions"    // full replacement, negotiated through welcome capabilities
@@ -42,6 +43,12 @@ const (
 	TypeConfigState = "config_state" // agent → hub: config file report / apply outcome
 	TypeError       = "error"
 )
+
+// FileScan reports which requests the Hub may retire on client disconnect.
+// Writes continue to use their existing completion and receipt semantics.
+func FileScan(name string, args map[string]string) bool {
+	return name == "analyze" || name == "search" || name == "list" && args["window"] == "1"
+}
 
 // ACLKCapabilities is advertised in hello / info.aclk.
 var ACLKCapabilities = []string{"stream", "functions", "alarms", "config", "query", FunctionCatalogCapability}

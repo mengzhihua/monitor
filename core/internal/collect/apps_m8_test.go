@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mengzhihua/monitor/core/internal/diskhealth"
 	"github.com/mengzhihua/monitor/core/internal/registry"
 )
 
@@ -236,6 +237,11 @@ func TestNTPCollectorLoopback(t *testing.T) {
 	}
 }
 
+type smartExit int
+
+func (e smartExit) ExitCode() int { return int(e) }
+func (e smartExit) Error() string { return "smartctl exited" }
+
 func TestSmartctlParse(t *testing.T) {
 	devs := parseSmartScan("/dev/sda -d sat # /dev/sda\n/dev/nvme0 -d nvme\n")
 	if len(devs) != 2 || devs[0] != "/dev/sda" {
@@ -248,17 +254,24 @@ func TestSmartctlParse(t *testing.T) {
 		"power_on_time":     map[string]any{"hours": 2},
 		"power_cycle_count": 9,
 	})
-	d, err := parseSmartJSON(js)
-	if err != nil || d.Name != "sda" || !d.Passed || d.Temp != 31 || d.PowerOn != 7200 || d.Cycles != 9 {
-		t.Fatalf("%+v %v", d, err)
+	d := diskhealth.ParseSMART(js, nil)
+	if d.Smart != "passed" || d.Temperature == nil || *d.Temperature != 31 || d.Hours == nil || *d.Hours != 2 || d.Cycles == nil || *d.Cycles != 9 {
+		t.Fatalf("%+v", d)
 	}
 	calls := 0
+	standby := false
 	s := &smartctlCollector{
 		cfg: smartctlConfig{Command: "smartctl", Timeout: time.Second},
 		run: func(_ context.Context, _ string, args ...string) ([]byte, error) {
 			calls++
 			if len(args) > 0 && args[0] == "--scan" {
 				return []byte("/dev/sda -d sat\n"), nil
+			}
+			if !strings.Contains(strings.Join(args, " "), "-n standby,3 ") {
+				t.Fatalf("missing standby guard: %v", args)
+			}
+			if standby {
+				return nil, smartExit(3)
 			}
 			return js, nil
 		},
@@ -271,8 +284,22 @@ func TestSmartctlParse(t *testing.T) {
 	if err := s.Collect(context.Background(), reg, now); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := reg.Chart("smartctl.device_smart_status.sda"); !ok {
-		t.Fatal("missing chart")
+	for _, want := range []struct {
+		chart, dim string
+		value      float64
+	}{
+		{"device_smart_status", "passed", 1},
+		{"device_temperature", "temperature", 31},
+		{"device_power_on_time", "power_on_time", 7200},
+		{"device_power_cycles_count", "power", 9},
+	} {
+		chart, ok := reg.Chart("smartctl." + want.chart + ".sda")
+		if !ok {
+			t.Fatal("missing chart", want.chart)
+		}
+		if ts, values := chart.LatestValues(); ts != now.Unix() || values[want.dim] != want.value {
+			t.Fatalf("%s got %v at %d, want %s=%v", want.chart, values, ts, want.dim, want.value)
+		}
 	}
 	after := calls
 	if err := s.Collect(context.Background(), reg, now.Add(time.Second)); err != nil {
@@ -286,6 +313,20 @@ func TestSmartctlParse(t *testing.T) {
 	}
 	if calls == after {
 		t.Fatal("smartctl did not run again after the sample interval")
+	}
+	standby = true
+	if err := s.Collect(context.Background(), reg, now.Add(2*smartctlEvery)); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range reg.Charts() {
+		if c.LastCollectionTime() != now.Add(smartctlEvery).Unix() {
+			t.Fatalf("standby must not create a sample for %s", c.ID)
+		}
+	}
+	for code, want := range map[smartExit]string{-1: "unavailable", 2: "unavailable", 3: "standby", 8: "failed", 40: "failed", 64: "unavailable"} {
+		if got := diskhealth.ParseSMART(nil, code).Smart; got != want {
+			t.Fatalf("smartctl exit %d: got %s, want %s", code, got, want)
+		}
 	}
 }
 

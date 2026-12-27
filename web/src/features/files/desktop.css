@@ -141,6 +141,9 @@ button:focus-visible {
 .app-art.recent {
   background: linear-gradient(150deg, #ffc795, #e77a45);
 }
+.app-art.analysis {
+  background: linear-gradient(150deg, #5cbbfa, #4364d7 65%, #5242ac);
+}
 .app-art.help {
   background: linear-gradient(150deg, #b6aaff, #7356c8);
 }

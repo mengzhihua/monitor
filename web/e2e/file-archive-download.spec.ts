@@ -176,7 +176,7 @@ test('grid checkboxes and the context menu download the same visible selection i
     else await checkbox.click()
     await expect(checkbox).toHaveAttribute('aria-checked', 'true')
   }
-  await expect(tool(page, '打包下载')).toBeInViewport()
+  await expect(tool(page, '打包下载')).toBeInViewport({ ratio: 1 })
   await page.screenshot({ path: info.outputPath('selection.png') })
   const done = page.waitForEvent('download')
   if (hasTouch) await tool(page, '打包下载').tap()

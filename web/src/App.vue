@@ -18,6 +18,7 @@ import AppIcon from './components/AppIcon.vue'
 
 const CloudDesktopSettings = defineAsyncComponent(() => import('./features/plugins/CloudDesktopSettings.vue'))
 const workspace = ref<WorkspaceId>(resolveWorkspace(new URL(location.href).searchParams.get('view')))
+const fromStorage = ref(false)
 const returnWorkspace = ref<WorkspaceId>('operations')
 const alarmHistoryVisible = computed(() => workspace.value === 'alarms')
 const aiProblem = shallowRef<AIProblemSelection | null>(null)
@@ -116,12 +117,13 @@ function navigate(value: WorkspaceId, guarded = true, push = true) {
   if (value === workspace.value) return true
   if (guarded && !canLeave()) return false
   if (['operations', 'charts', 'services', 'alarms'].includes(workspace.value)) returnWorkspace.value = workspace.value
+  fromStorage.value = false
   workspace.value = value
   writeURL(push)
   focusWorkspace()
   return true
 }
-function closeModule() { navigate(returnWorkspace.value === workspace.value ? 'operations' : returnWorkspace.value, false) }
+function closeModule() { navigate(fromStorage.value ? 'storage' : returnWorkspace.value === workspace.value ? 'operations' : returnWorkspace.value, false) }
 function activateTool(id: string) {
   if (id === 'logout') { if (canLeave()) void logout(); return }
   const next = resolveWorkspace(id)
@@ -159,7 +161,8 @@ watch([workspace, moduleView, pendingChart], () => {
 const moduleProps = computed(() => {
   const role = info.value?.user?.role || 'viewer'
   switch (workspace.value) {
-    case 'files': return { account: info.value?.user?.name || '', httpMode: context.value.platform?.cloud_desktop_http_required === true }
+    case 'storage': return { desktopEnabled: availableModules.value.some(m => m.id === 'files') }
+    case 'files': return { account: info.value?.user?.name || '', httpMode: context.value.platform?.cloud_desktop_http_required === true, startAnalysis: fromStorage.value }
     case 'operations': return { role }
     case 'setup': return { role }
     case 'services': return { role }
@@ -185,6 +188,7 @@ function desktopChanged(enabled: boolean, allowHTTP?: boolean) {
 }
 const moduleEvents = computed(() => ({
   close: closeModule,
+  ...(workspace.value === 'storage' ? { analyze: () => { if (navigate('files')) fromStorage.value = true }, plugins: () => navigate('plugins') } : {}),
   ...(workspace.value === 'plugins' ? {
     desktopChanged,
     openDesktop: () => navigate('files'),

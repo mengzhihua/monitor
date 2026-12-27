@@ -11,9 +11,15 @@ export interface SchedulerJob {
 export interface SchedulerSnapshot { jobs: SchedulerJob[]; functions: string[]; commands: string[] }
 export interface ContainerInfo { id: string; name: string; image: string; state: string; status: string }
 export interface ContainerSnapshot { available: boolean; reason?: string; containers: ContainerInfo[] }
-export interface StorageDisk { name: string; model?: string; size: number; rotational?: boolean; smart?: string; temperature?: number }
-export interface StorageVolume { mount: string; device: string; fstype: string; total: number; free: number; used: number }
-export interface StorageArray { name: string; level?: string; state?: string; devices?: string[]; detail?: string }
+export interface StorageDisk {
+  name: string; model?: string; bus?: string; size: number; rotational?: boolean; smart?: string; temperature?: number
+  power_on_hours?: number; power_cycles?: number; percentage_used?: number
+}
+export interface StorageVolume { mount: string; device: string; fstype: string; total: number; free: number; used: number; read_only?: boolean }
+export interface StorageArray {
+  name: string; level?: string; state?: string; devices?: string[]; detail?: string; read_only?: boolean
+  expected?: number; active?: number; failed?: string[]; spares?: string[]; operation?: string; progress?: number
+}
 export interface StorageSnapshot { disks: StorageDisk[]; volumes: StorageVolume[]; arrays: StorageArray[]; smart_available: boolean; smart_reason?: string; history?: HistoryUsage }
 export interface ShareService { name: string; port: number; listening: boolean }
 export interface DownloadJob { id: string; url: string; path: string; state: string; error?: string; size?: number; written: number }
