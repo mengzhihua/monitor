@@ -78,6 +78,28 @@ func TestHostFileRouting(t *testing.T) {
 				t.Fatalf("remote duplicate check: %s, %v", result, err)
 			}
 			url := "/api/v1/files/mkdir?node=agent-1"
+			// A desktop launched from a remote directory must keep that Agent
+			// throughout list, creation and restore, even on a name collision.
+			backup := func(action, args string) string {
+				return shellRequest(t, server, "/api/v1/files/backup-"+action+"?node=agent-1", "alice-test", args, server.URL, 200)
+			}
+			var item hostfiles.Backup
+			raw := backup("create", `{"path":"agent-only"}`)
+			if json.Unmarshal([]byte(raw), &item) != nil || item.ID == "" || item.Size == 0 || !strings.Contains(backup("list", "{}"), item.ID) {
+				t.Fatalf("missing remote backup: %s", raw)
+			}
+			var restored struct{ Path string }
+			raw = backup("restore", `{"id":"`+item.ID+`"}`)
+			if json.Unmarshal([]byte(raw), &restored) != nil || restored.Path == "" || restored.Path == "agent-only" {
+				t.Fatalf("missing restored copy: %s", raw)
+			}
+			if data, err := os.ReadFile(filepath.Join(remote, restored.Path, "media.mkv")); err != nil || string(data) != "sample data" {
+				t.Fatalf("bad restored file: %v", err)
+			}
+			if entries, err := os.ReadDir(local); err != nil || len(entries) != 0 {
+				t.Fatalf("remote backup touched Hub directory: %v %v", entries, err)
+			}
+
 			body := `{"path":"reports"}`
 			for _, token := range []string{"shared", "reader-test"} {
 				shellRequest(t, server, url, token, body, server.URL, 403)

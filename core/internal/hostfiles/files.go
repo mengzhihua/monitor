@@ -61,6 +61,23 @@ func valid(path string) bool {
 	return fs.ValidPath(path) && !strings.ContainsAny(path, "\\:\x00") && filepath.IsLocal(filepath.FromSlash(path))
 }
 
+// DesktopPath maps an absolute inventory path to a file-browser link.
+// The link grants no access. Opening it still goes through RunContext and os.Root.
+func (s *Store) DesktopPath(absolute string) string {
+	if s == nil || s.Dir == "" || !filepath.IsAbs(absolute) {
+		return ""
+	}
+	root, err := filepath.Abs(s.Dir)
+	if err != nil {
+		return ""
+	}
+	relative, err := filepath.Rel(root, absolute)
+	if err != nil || !valid(filepath.ToSlash(relative)) {
+		return ""
+	}
+	return filepath.ToSlash(relative)
+}
+
 func allowsRoot(action string) bool {
 	switch action {
 	case "list", "zip", "search", "usage", "stat", "trash-list", "trash-empty", "trash-restore", "trash-purge", "backup-list", "backup-restore", "backup-delete", "versions-restore":

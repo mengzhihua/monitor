@@ -7,7 +7,7 @@ import { usePolling } from '../../polling'
 import { pageVisible } from '../../visibility'
 import { allowsPluginAction, pluginAccess } from './model/pluginPolicy'
 
-interface PluginContext { role: string; authenticated: boolean; platform?: PlatformInfo }
+interface PluginContext { role: string; authenticated: boolean; platform?: PlatformInfo; visible?: boolean }
 
 // The server bounds control work to 10 seconds. Also bound stalled transports so
 // an unconfirmed action cannot lock navigation forever.
@@ -28,8 +28,9 @@ export function usePlugins(context: PluginContext) {
   const denied = ref(false)
   const updatedAt = ref(0)
   const access = computed(() => pluginAccess(context.platform, context.role, context.authenticated))
+  const visible = computed(() => pageVisible.value && context.visible !== false)
   const canWrite = computed(() => access.value.control && !!auth.token && !denied.value && !stale.value
-    && !loading.value && !busy.value && pageVisible.value && !!catalog.value?.running)
+    && !loading.value && !busy.value && visible.value && !!catalog.value?.running)
   let disposed = false
   let generation = 0
   let sessionToken = auth.token
@@ -70,7 +71,7 @@ export function usePlugins(context: PluginContext) {
     if (next.schema_version !== 1 || !Number.isSafeInteger(next.revision) || next.revision < 0
       || !Array.isArray(next.plugins) || !Array.isArray(next.diagnostics)) throw new Error('插件目录格式不受支持，请刷新页面或核对服务版本。')
     catalog.value = next
-    stale.value = !pageVisible.value
+    stale.value = !visible.value
     updatedAt.value = Date.now()
     error.value = ''
   }
@@ -86,7 +87,7 @@ export function usePlugins(context: PluginContext) {
 
   const refresh = usePolling(async signal => {
     syncSession()
-    if (busy.value || denied.value || !access.value.read || !auth.token) return
+    if (!visible.value || busy.value || denied.value || !access.value.read || !auth.token) return
     cancelRead()
     const expected = generation
     const token = auth.token
@@ -107,7 +108,7 @@ export function usePlugins(context: PluginContext) {
       signal.removeEventListener('abort', abort)
       if (readRequest === current) { readRequest = undefined; loading.value = false }
     }
-  }, 5000)
+  }, () => visible.value ? 5000 : 0)
 
   async function act(action: PluginAction, name?: string) {
     // A catalog belongs to the credential that read it, even when two accounts
@@ -153,9 +154,10 @@ export function usePlugins(context: PluginContext) {
     if (reconcile && !disposed) await refresh()
   }
 
-  watch(pageVisible, visible => {
-    if (!visible) { stale.value = true; cancelRead() }
+  watch(visible, active => {
+    if (!active) { stale.value = true; cancelRead() }
   }, { flush: 'sync' })
+  watch(() => context.visible, () => { void refresh() })
   watch(() => `${context.role}:${context.authenticated}:${context.platform?.api_version}:${context.platform?.scope}:${context.platform?.capabilities.join(',')}`, () => {
     resetContext()
     if (access.value.read) void refresh()

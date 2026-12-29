@@ -9,7 +9,13 @@ export interface SchedulerJob {
   last_run?: number; last_error?: string
 }
 export interface SchedulerSnapshot { jobs: SchedulerJob[]; functions: string[]; commands: string[] }
-export interface ContainerInfo { id: string; name: string; image: string; state: string; status: string }
+export interface ContainerPort { address?: string; host?: number; container: number; protocol: string }
+export interface ContainerInfo {
+  id: string; name: string; image: string; state: string; status: string
+  created?: number; project?: string; service?: string
+  ports?: ContainerPort[]
+  mounts?: { type: string; target: string; read_only: boolean; file_path?: string }[]
+}
 export interface ContainerSnapshot { available: boolean; reason?: string; containers: ContainerInfo[] }
 export interface StorageDisk {
   name: string; model?: string; bus?: string; size: number; rotational?: boolean; smart?: string; temperature?: number
@@ -111,22 +117,22 @@ export interface LockoutSnapshot { enabled: boolean; engine?: string; deny?: num
 export interface ShareSnapshot {
   file_root: string
   services: ShareService[]
-  smb_shares: { name: string; path?: string }[]
-  nfs_exports: { path: string; clients?: string }[]
+  smb_shares: { name: string; path?: string; file_path?: string }[]
+  nfs_exports: { path: string; clients?: string; file_path?: string }[]
   users: { name: string; role: string }[]
   certificate: { configured: boolean; subject?: string; not_after?: number; days_left?: number; error?: string }
 }
 
 export const applianceApi = {
-  backup: (action: string, args: Record<string, string>, signal?: AbortSignal) =>
-    send<unknown>('POST', `/api/v1/files/${action}`, args, signal),
+  backup: <T>(action: 'backup-list' | 'backup-create' | 'backup-restore' | 'backup-delete', args: Record<string, string>, signal: AbortSignal, node?: string) =>
+    send<T>('POST', `/api/v1/files/${action}` + (node ? '?node=' + encodeURIComponent(node) : ''), args, signal),
   jobs: (signal?: AbortSignal) => get<SchedulerSnapshot>('/api/v1/scheduler/jobs', signal),
   saveJob: (job: Partial<SchedulerJob>, signal?: AbortSignal) => send<SchedulerJob>('POST', '/api/v1/scheduler/jobs', job, signal),
   deleteJob: (id: string, signal?: AbortSignal) => send<{ ok: boolean }>('DELETE', `/api/v1/scheduler/jobs/${id}`, undefined, signal),
   runJob: (id: string, signal?: AbortSignal) => send<SchedulerJob>('POST', `/api/v1/scheduler/jobs/${id}/run`, {}, signal),
   containers: (signal?: AbortSignal) => get<ContainerSnapshot>('/api/v1/containers', signal),
   containerAction: (id: string, action: 'start' | 'stop' | 'restart', signal?: AbortSignal) =>
-    send<{ ok: boolean }>('POST', `/api/v1/containers/${id}/${action}`, {}, signal),
+    send<{ ok: boolean }>('POST', `/api/v1/containers/${encodeURIComponent(id)}/${action}`, {}, signal),
   storage: (signal?: AbortSignal) => get<StorageSnapshot>('/api/v1/storage', signal),
   shares: (signal?: AbortSignal) => get<ShareSnapshot>('/api/v1/shares', signal),
   downloads: (signal?: AbortSignal) => get<{ jobs: DownloadJob[] }>('/api/v1/downloads', signal),

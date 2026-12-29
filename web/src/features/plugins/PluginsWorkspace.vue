@@ -6,7 +6,7 @@ import AppIcon from '../../components/AppIcon.vue'
 import { allowsPluginAction, pluginAccess, pluginSource, pluginState } from './model/pluginPolicy'
 import { usePlugins } from './usePlugins'
 
-const props = defineProps<{ role: string; authenticated: boolean; platform?: PlatformInfo; hostname: string }>()
+const props = withDefaults(defineProps<{ role: string; authenticated: boolean; platform?: PlatformInfo; hostname: string; visible?: boolean }>(), { visible: true })
 const emit = defineEmits<{ close: []; desktopChanged: [enabled: boolean, allowHTTP?: boolean]; openDesktop: [] }>()
 const { catalog, loading, busy, stale, error, notice, denied, updatedAt, canWrite, refresh, act, installPackage, canLeave: canLeaveCatalog } = usePlugins(props)
 async function install(event: Event) {

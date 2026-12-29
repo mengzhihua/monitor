@@ -19,7 +19,7 @@ export const iconPaths = {
   plugins: 'M9 3h6v4h4v6h-4v4H9v-4H5V7h4Z M12 17v4',
   backups: 'M4 7h16v12H4z M8 7V5h8v2 M8 12h8',
   scheduler: 'M12 3a9 9 0 1 0 9 9 M12 7v5l3 2 M16 3h5v5',
-  containers: 'M4 8h16v11H4z M8 8V5h8v3 M8 12h3 M13 12h3',
+  containers: 'M5 5h7v6H5z M12 5h7v6h-7z M2 11h7v6H2z M9 11h6v6H9z M15 11h7v6h-7z M5 20h14',
   storage: 'M4 6h16v4H4z M4 14h16v4H4z M7 8h.01 M7 16h.01',
   analysis: 'M10 3a9 9 0 1 0 11 11H10Z M14 2v8h8a9 9 0 0 0-8-8Z',
   shares: 'M4 7h10v10H4z M10 7V5h10v10h-6',
@@ -96,6 +96,7 @@ export const iconPaths = {
   save: 'M4 3h13l4 4v14H3V3Z M7 3v6h9V3 M7 21v-8h10v8',
   settings: 'M4 7h10 M18 7h2 M4 17h2 M10 17h10 M14 4h4v6h-4z M6 14h4v6H6z',
   filter: 'M3 4h18l-7 8v7l-4 2v-9Z',
+  pin: 'M15 3l6 6-2 2-2-1-4 5 .5 3.5-8-8L9 11l5-4-1-2z M9.5 14.5 3 21',
   grid: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
 } as const
 

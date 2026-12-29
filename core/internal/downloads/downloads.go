@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -38,7 +39,8 @@ type Store struct {
 
 type running struct {
 	Job
-	cancel context.CancelFunc
+	cancel  context.CancelFunc
+	started time.Time
 }
 
 func New(dir string) *Store {
@@ -67,6 +69,9 @@ func (s *Store) List() []Job {
 	for _, job := range s.jobs {
 		out = append(out, job.Job)
 	}
+	sort.Slice(out, func(i, j int) bool {
+		return s.jobs[out[i].ID].started.After(s.jobs[out[j].ID].started)
+	})
 	return out
 }
 
@@ -90,12 +95,16 @@ func (s *Store) Start(rawURL, dest string) (Job, error) {
 		return Job{}, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	item := &running{Job: Job{ID: id, URL: parsed.String(), Path: dest, State: "running"}, cancel: cancel}
+	// The task list is shared by administrators. Never publish signed URLs,
+	// credentials or query strings. Only this request needs the full URL.
+	source := parsed.String()
+	job := Job{ID: id, URL: parsed.Scheme + "://" + parsed.Host, Path: dest, State: "running"}
+	item := &running{Job: job, cancel: cancel, started: time.Now()}
 	s.mu.Lock()
 	s.jobs[id] = item
 	s.mu.Unlock()
-	go s.fetch(ctx, item)
-	return item.Job, nil
+	go s.fetch(ctx, item, source)
+	return job, nil
 }
 
 func (s *Store) Cancel(id string) error {
@@ -126,20 +135,26 @@ func (s *Store) Close() {
 	}
 }
 
-func (s *Store) fetch(ctx context.Context, item *running) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, item.URL, nil)
+func (s *Store) fetch(ctx context.Context, item *running, source string) {
+	defer item.cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, source, nil)
 	if err != nil {
-		s.finish(item, "failed", err.Error())
+		s.finish(item, "failed", "无法创建下载请求")
 		return
 	}
 	resp, err := s.client.Do(req)
 	if err != nil {
+		// url.Error includes the complete request URL.
+		var failure *url.Error
+		if errors.As(err, &failure) {
+			err = failure.Err
+		}
 		s.finish(item, stateOf(ctx), err.Error())
 		return
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		s.finish(item, "failed", resp.Status)
+		s.finish(item, "failed", http.StatusText(resp.StatusCode))
 		return
 	}
 	if resp.ContentLength > maxBytes {
@@ -158,39 +173,71 @@ func (s *Store) fetch(ctx context.Context, item *running) {
 			return
 		}
 	}
-	tmp := item.Path + ".part"
-	file, err := root.OpenFile(filepath.FromSlash(tmp), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	// Use the same private staging namespace and no-replace publication as
+	// file uploads. Pin the directory so a rename cannot redirect cleanup.
+	dir, err := root.OpenRoot(filepath.Dir(filepath.FromSlash(item.Path)))
 	if err != nil {
-		s.finish(item, "failed", "目标已存在或无法写入")
+		s.finish(item, "failed", "无法打开目标目录")
 		return
 	}
-	written, err := io.Copy(file, io.LimitReader(resp.Body, maxBytes+1))
+	defer dir.Close()
+	tmp := ".monitor-upload-" + rand.Text()
+	file, err := dir.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		s.finish(item, "failed", "无法创建临时文件")
+		return
+	}
+	defer dir.Remove(tmp)
+	s.mu.Lock()
+	item.Size = max(0, resp.ContentLength)
+	s.mu.Unlock()
+	progress := &progressWriter{dst: file, update: func(n int64) {
+		s.mu.Lock()
+		item.Written = n
+		s.mu.Unlock()
+	}}
+	written, err := io.Copy(progress, io.LimitReader(resp.Body, maxBytes+1))
 	closeErr := file.Close()
 	if err == nil {
 		err = closeErr
 	}
-	if err != nil || written > maxBytes {
-		_ = root.Remove(filepath.FromSlash(tmp))
-		if written > maxBytes {
-			s.finish(item, "failed", "文件超过 128 MiB")
-			return
-		}
+	if err != nil {
 		s.finish(item, stateOf(ctx), err.Error())
 		return
 	}
-	if _, err := root.Lstat(filepath.FromSlash(item.Path)); err == nil {
-		_ = root.Remove(filepath.FromSlash(tmp))
-		s.finish(item, "failed", "目标已存在")
+	if written > maxBytes {
+		s.finish(item, "failed", "文件超过 128 MiB")
 		return
 	}
-	if err := root.Rename(filepath.FromSlash(tmp), filepath.FromSlash(item.Path)); err != nil {
-		_ = root.Remove(filepath.FromSlash(tmp))
-		s.finish(item, "failed", err.Error())
-		return
-	}
+	// Cancel and publish have one order. A successful cancellation must
+	// never be followed by a visible file and a state change to done.
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if item.State != "running" {
+		return
+	}
+	if err := dir.Link(tmp, filepath.Base(filepath.FromSlash(item.Path))); err != nil {
+		item.State, item.Error = "failed", "目标已存在或无法写入"
+		return
+	}
 	item.Written, item.Size, item.State = written, written, "done"
-	s.mu.Unlock()
+}
+
+type progressWriter struct {
+	dst     io.Writer
+	update  func(int64)
+	written int64
+	next    time.Time
+}
+
+func (w *progressWriter) Write(p []byte) (int, error) {
+	n, err := w.dst.Write(p)
+	w.written += int64(n)
+	if now := time.Now(); !now.Before(w.next) {
+		w.update(w.written)
+		w.next = now.Add(500 * time.Millisecond)
+	}
+	return n, err
 }
 
 func (s *Store) finish(item *running, state, reason string) {
@@ -212,7 +259,7 @@ func stateOf(ctx context.Context) string {
 
 func valid(p string) bool {
 	for _, part := range strings.Split(p, "/") {
-		if part == "" || part == "." || part == ".." || strings.HasPrefix(part, ".monitor-") {
+		if part == "" || part == "." || part == ".." || strings.HasPrefix(strings.ToLower(part), ".monitor-") {
 			return false
 		}
 	}

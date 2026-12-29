@@ -17,12 +17,34 @@ import (
 
 var ErrUnavailable = errors.New("container runtime is unavailable")
 
+type Port struct {
+	Address   string `json:"address,omitempty"`
+	Host      uint16 `json:"host,omitempty"`
+	Container uint16 `json:"container"`
+	Protocol  string `json:"protocol"`
+}
+
+type Mount struct {
+	Type     string `json:"type"`
+	Target   string `json:"target"`
+	ReadOnly bool   `json:"read_only"`
+	// Never serialize an engine's host path. The API can provide a link
+	// relative to an authorized cloud desktop root for bind mounts.
+	Source   string `json:"-"`
+	FilePath string `json:"file_path,omitempty"`
+}
+
 type Container struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Image  string `json:"image"`
-	State  string `json:"state"`
-	Status string `json:"status"`
+	ID      string  `json:"id"`
+	Name    string  `json:"name"`
+	Image   string  `json:"image"`
+	State   string  `json:"state"`
+	Status  string  `json:"status"`
+	Project string  `json:"project,omitempty"`
+	Service string  `json:"service,omitempty"`
+	Created int64   `json:"created,omitempty"`
+	Ports   []Port  `json:"ports,omitempty"`
+	Mounts  []Mount `json:"mounts,omitempty"`
 }
 
 type Client struct {
@@ -90,11 +112,25 @@ func (c *Client) List(ctx context.Context) ([]Container, error) {
 		return nil, err
 	}
 	var raw []struct {
-		ID     string   `json:"Id"`
-		Names  []string `json:"Names"`
-		Image  string   `json:"Image"`
-		State  string   `json:"State"`
-		Status string   `json:"Status"`
+		ID      string   `json:"Id"`
+		Names   []string `json:"Names"`
+		Image   string   `json:"Image"`
+		State   string   `json:"State"`
+		Status  string   `json:"Status"`
+		Created int64
+		Labels  struct {
+			Project string `json:"com.docker.compose.project"`
+			Service string `json:"com.docker.compose.service"`
+		}
+		Ports []struct {
+			IP                      string
+			PrivatePort, PublicPort uint16
+			Type                    string
+		}
+		Mounts []struct {
+			Source, Destination, Type string
+			RW                        bool
+		}
 	}
 	if err := c.do(ctx, http.MethodGet, "/containers/json?all=1", &raw); err != nil {
 		return nil, err
@@ -109,7 +145,19 @@ func (c *Client) List(ctx context.Context) ([]Container, error) {
 		if len(id) > 12 {
 			id = id[:12]
 		}
-		out = append(out, Container{ID: id, Name: name, Image: item.Image, State: item.State, Status: item.Status})
+		entry := Container{
+			ID: id, Name: name, Image: item.Image, State: item.State, Status: item.Status,
+			Project: item.Labels.Project, Service: item.Labels.Service, Created: item.Created,
+		}
+		for _, port := range item.Ports {
+			if port.PrivatePort != 0 {
+				entry.Ports = append(entry.Ports, Port{Address: port.IP, Host: port.PublicPort, Container: port.PrivatePort, Protocol: port.Type})
+			}
+		}
+		for _, mount := range item.Mounts {
+			entry.Mounts = append(entry.Mounts, Mount{Type: mount.Type, Target: mount.Destination, Source: mount.Source, ReadOnly: !mount.RW})
+		}
+		out = append(out, entry)
 	}
 	return out, nil
 }

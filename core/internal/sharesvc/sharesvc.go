@@ -19,13 +19,15 @@ type Service struct {
 }
 
 type Share struct {
-	Name string `json:"name"`
-	Path string `json:"path,omitempty"`
+	FilePath string `json:"file_path,omitempty"`
+	Name     string `json:"name"`
+	Path     string `json:"path,omitempty"`
 }
 
 type Export struct {
-	Path    string `json:"path"`
-	Clients string `json:"clients,omitempty"`
+	FilePath string `json:"file_path,omitempty"`
+	Path     string `json:"path"`
+	Clients  string `json:"clients,omitempty"`
 }
 
 type User struct {

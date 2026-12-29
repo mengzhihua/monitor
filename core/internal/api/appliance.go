@@ -173,6 +173,14 @@ func (s *Server) handleSchedulerRun(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, job)
 }
 
+func (s *Server) desktopLinks(r *http.Request) bool {
+	if s.opt.Files == nil || r.URL.Query().Has("token") {
+		return false
+	}
+	settings := s.views.CloudDesktop(userOf(r).principal)
+	return settings.Enabled && (settings.AllowHTTP || s.shellSecure(r))
+}
+
 func (s *Server) handleContainers(w http.ResponseWriter, r *http.Request) {
 	if !s.allowAppliance(w, r) {
 		return
@@ -185,6 +193,15 @@ func (s *Server) handleContainers(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeJSON(w, map[string]any{"available": false, "reason": err.Error(), "containers": []containers.Container{}})
 		return
+	}
+	if s.desktopLinks(r) {
+		for _, item := range list {
+			for i, mount := range item.Mounts {
+				if mount.Type == "bind" {
+					item.Mounts[i].FilePath = s.opt.Files.DesktopPath(mount.Source)
+				}
+			}
+		}
 	}
 	writeJSON(w, map[string]any{"available": true, "containers": list})
 }
@@ -231,15 +248,20 @@ func (s *Server) handleShares(w http.ResponseWriter, r *http.Request) {
 	if !s.allowAppliance(w, r) {
 		return
 	}
-	root := s.opt.FileRoot
-	if root == "" && s.opt.Files != nil {
-		root = s.opt.Files.Dir
-	}
 	users := make([]sharesvc.User, 0, len(s.opt.Users))
 	for _, user := range s.opt.Users {
 		users = append(users, sharesvc.User{Name: user.Name, Role: string(user.Role)})
 	}
-	writeJSON(w, sharesvc.Inspect(root, s.opt.TLSCert, users))
+	snapshot := sharesvc.Inspect(s.fileRoot(), s.opt.TLSCert, users)
+	if s.desktopLinks(r) {
+		for i, share := range snapshot.SMBShares {
+			snapshot.SMBShares[i].FilePath = s.opt.Files.DesktopPath(share.Path)
+		}
+		for i, export := range snapshot.NFSExports {
+			snapshot.NFSExports[i].FilePath = s.opt.Files.DesktopPath(export.Path)
+		}
+	}
+	writeJSON(w, snapshot)
 }
 
 func (s *Server) handleDownloads(w http.ResponseWriter, r *http.Request) {

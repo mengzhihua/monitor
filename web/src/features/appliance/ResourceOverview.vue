@@ -11,7 +11,7 @@ import { pageVisible } from '../../visibility'
 import { bytes } from '../../size'
 import ResourceIO from './ResourceIO.vue'
 
-const props = defineProps<{ snap: ResourceSnapshot; busy: boolean }>()
+const props = withDefaults(defineProps<{ snap: ResourceSnapshot; busy: boolean; visible?: boolean }>(), { visible: true })
 const emit = defineEmits<{ denied: [] }>()
 const sample = shallowRef<ResourceReadings>(props.snap)
 const paused = ref(false)
@@ -27,7 +27,7 @@ const io = computed<ResourceIOGroup>(() => {
 // update_every=0 stops polling if collectors were disabled on restart.
 const supported = computed(() => !!props.snap.captured_at && (props.snap.update_every !== 0 || !!io.value)
   && (sample.value === props.snap || sample.value.update_every !== 0))
-const enabled = computed(() => supported.value && !props.busy && !paused.value)
+const enabled = computed(() => props.visible && supported.value && !props.busy && !paused.value)
 const seconds = computed(() => Math.max(3, Math.min(30, sample.value.update_every || 1)))
 const clock = useHardwareClock()
 // Measure sample age against the server clock, including when updates are paused.

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { hardwareSearch, memoryDetails, memorySize, topology } from '../../hardware'
+import type { DesktopCatalog } from '../workspace/contracts'
 import FileDesktop from './FileDesktop.vue'
 import type { Sample } from './analysis'
 import { bytes as storageBytes } from '../../size'
@@ -19,7 +20,7 @@ import { disconnected, fileMessage } from './fileErrors'
 import { shortcutKey, useDesktopShortcuts, type DesktopShortcut } from './desktopShortcuts'
 import { useFileFavorites } from './favorites'
 
-const props = defineProps<{ account: string; httpMode: boolean; startAnalysis?: boolean }>()
+const props = defineProps<{ catalog: DesktopCatalog; account: string; httpMode: boolean; startAnalysis?: boolean }>()
 const { shortcuts, save } = useDesktopShortcuts(() => props.account)
 const { favorites, save: saveFavorite, has: isFavorite } = useFileFavorites(() => props.account)
 defineEmits<{ close: [] }>()
@@ -49,6 +50,7 @@ const place = computed(() => places.value[index.value]!)
 // A failed request keeps its share target until it opens or the user navigates elsewhere.
 let pendingShare: { nodeID: string; path: string[]; pick: string; sample?: Sample } | undefined
 let pendingSavedName: string | undefined
+const fileApps = computed(() => props.catalog.apps.filter(app => ['containers', 'storage', 'shares'].includes(app.id)))
 const nodes = ref<NodeInfo[]>([])
 const recent = ref<{ nodeID: string; path: string[] }[]>([])
 const recentHosts = computed(() => recent.value.flatMap(({ nodeID, path }) => {
@@ -124,6 +126,7 @@ const copyValue = ref('')
 const copyInput = ref<HTMLInputElement>()
 const manualCopy = ref(false)
 const desktop = ref<InstanceType<typeof FileDesktop>>()
+defineExpose({ canLeave: () => desktop.value?.canLeave() !== false })
 const details = ref(false)
 const error = ref('')
 const busy = ref(false)
@@ -153,7 +156,7 @@ type SortKey = typeof sortColumns[number]['key']
 const sort = ref<SortKey>('name')
 const sortDesc = ref(false)
 const address = ref('')
-type Submenu = 'create' | 'more'
+type Submenu = 'create' | 'more' | 'apps'
 const menu = ref<{ x: number; y: number; name: string; submenu?: Submenu } | null>(null)
 const dropping = ref(false)
 const progress = ref<{ label: string; percent: number | null }>()
@@ -537,10 +540,11 @@ function changeBatch(batch: number) {
   place.value.deep = false
   readLocation()
 }
-function locate(node: NodeInfo, path: string[], file?: Sample) {
+function locate(node: NodeInfo, path: string[], file?: Sample | string) {
   if (busy.value || pausedUpload.value) return
   pushLocation(newPlace(node, [...path]))
-  pendingShare = file ? { nodeID: node.id, path, pick: baseName(file.path), sample: file } : undefined
+  const sample = typeof file === 'string' ? undefined : file
+  pendingShare = file ? { nodeID: node.id, path, pick: typeof file === 'string' ? file : baseName(file.path), sample } : undefined
   pendingSavedName = undefined
   syncLocation()
   void refresh()
@@ -641,7 +645,27 @@ function runMenuAction(action: 'rename' | 'download' | 'unzip') {
   else void act('unzip', { path: entryPath(entry), dest: parentPath(entryPath(entry)) })
 }
 const menuPanel = ref<HTMLDivElement>()
+const appsButton = ref<HTMLButtonElement>()
+function toggleFolderApps() {
+  if (menu.value?.submenu === 'apps') return backFromMenu()
+  const rect = appsButton.value?.getBoundingClientRect()
+  if (!rect || busy.value || !place.value.node?.local || place.value.trash) return
+  menu.value = { x: rect.left, y: rect.bottom + 4, name: '' }
+  void positionMenu('apps')
+}
+function folderApp(id: 'backups' | 'downloads' | 'containers', path: string) {
+  const node = place.value.node
+  if (!node || place.value.trash || busy.value || (!node.local && id !== 'backups')) return
+  menu.value = null
+  desktop.value?.openApp(id, { path, remote: node.local ? undefined : { id: node.id, hostname: node.hostname } })
+}
+function openFolderTool(id: string) {
+  if (id === 'containers') return folderApp(id, filePath())
+  menu.value = null
+  desktop.value?.openApp(id)
+}
 function dismissOutsideMenu(event: PointerEvent) {
+  if (menu.value?.submenu === 'apps' && appsButton.value?.contains(event.target as Node)) return
   if (menu.value && !menuPanel.value?.contains(event.target as Node)) menu.value = null
 }
 async function showMenu(event: MouseEvent, f?: Entry) {
@@ -666,7 +690,10 @@ async function positionMenu(submenu?: Submenu) {
   menu.value.y = Math.max(8, Math.min(menu.value.y, window.innerHeight - bounds.height - 8))
 }
 function backFromMenu() {
-  if (menu.value?.submenu) void positionMenu()
+  if (menu.value?.submenu === 'apps') {
+    menu.value = null
+    appsButton.value?.focus({ preventScroll: true })
+  } else if (menu.value?.submenu) void positionMenu()
   else {
     menuPanel.value?.closest<HTMLElement>('.pane')?.focus({ preventScroll: true })
     menu.value = null
@@ -1306,6 +1333,7 @@ async function restoreVersion(id: string) {
   await act('versions-restore', { id }, entry.name)
 }
 const unsubscribe = auth.onChange(() => {
+  desktop.value?.resetApplications()
   downloads.cancel()
   replacement.value = undefined
   clipboardLifetime.abort()
@@ -1348,8 +1376,8 @@ onBeforeUnmount(() => {
 
 <template>
   <Teleport to="body"
-    ><dialog ref="windowDialog" class="explorer" @pointerdown.capture="dismissOutsideMenu" @cancel.prevent="$emit('close')" aria-label="文件管理">
-      <FileDesktop ref="desktop" :http-mode="httpMode" :nodes="nodes" :recent="recentHosts" :shortcuts="shortcuts" :shortcut-error="shortcutError" @unpin="setPinned($event, false)" :busy="busy || downloading" :inventory-error="inventoryError" :loading="loadingNodes"
+    ><dialog ref="windowDialog" class="explorer" @pointerdown.capture="dismissOutsideMenu" @cancel.prevent="desktop?.exit()" aria-label="文件管理">
+      <FileDesktop ref="desktop" :catalog="catalog" :account="account" :http-mode="httpMode" :nodes="nodes" :recent="recentHosts" :shortcuts="shortcuts" :shortcut-error="shortcutError" @unpin="setPinned($event, false)" :busy="busy || downloading" :inventory-error="inventoryError" :loading="loadingNodes"
         :transfer-status="transferStatus" :locate-blocked="busy || !!pausedUpload" @locate="locate"
         @refresh="loadNodes" @navigate="go" @close-files="closeFiles" @exit="$emit('close')">
       <aside class="rail">
@@ -1371,6 +1399,12 @@ onBeforeUnmount(() => {
         <button v-if="place.node" class="side-host" :class="{ active: place.trash }" @click="openTrash">
           <AppIcon name="files" :size="15" />回收站
         </button>
+        <template v-if="!place.node || place.node.local">
+          <p class="group">本机应用</p>
+          <button v-for="app in fileApps" :key="app.id" class="side-host" @click="desktop?.openApp(app.id)">
+            <AppIcon :name="app.id" :size="16" />{{ app.label }}
+          </button>
+        </template>
         <template v-if="recentHosts.length">
           <p class="group">最近</p>
           <button v-for="item in recentHosts" :key="JSON.stringify([item.node.id, item.path])" class="side-host"
@@ -1437,6 +1471,11 @@ onBeforeUnmount(() => {
             >
               <AppIcon name="download" :size="16" />{{ selection.length > 1 || selected?.kind !== 'file' ? '打包下载' : '下载' }}
             </button>
+            <button v-if="place.node.local" ref="appsButton" :disabled="busy" :aria-expanded="menu?.submenu === 'apps'"
+              @click="toggleFolderApps" @keydown.down.prevent="toggleFolderApps">
+              <AppIcon name="grid" :size="16" />目录应用 ▾
+            </button>
+            <button v-else :disabled="busy" @click="folderApp('backups', filePath())">{{ place.path.length ? '备份此目录' : '主机备份' }}</button>
             <button :disabled="busy" @click="openTrash">回收站</button>
             <button :aria-pressed="place.deep" :disabled="busy" @click="place.deep = !place.deep; place.deep ? runSearch() : refresh()">
               {{ place.deep ? '搜索子目录' : '当前目录' }}
@@ -1670,14 +1709,25 @@ onBeforeUnmount(() => {
             </div>
             <div v-if="menu" ref="menuPanel" class="menu" :style="{ left: menu.x + 'px', top: menu.y + 'px' }"
               @click.stop @contextmenu.stop.prevent @keydown.stop @keydown.esc.prevent="backFromMenu" @keydown.left.prevent="backFromMenu">
-              <button v-if="menu.submenu" class="back" @click="backFromMenu"><AppIcon name="arrow-left" :size="15" />返回上一级</button>
-              <template v-if="menu.submenu === 'create'">
+              <button v-if="menu.submenu && menu.submenu !== 'apps'" class="back" @click="backFromMenu"><AppIcon name="arrow-left" :size="15" />返回上一级</button>
+              <template v-if="menu.submenu === 'apps'">
+                <button :disabled="busy" @click="folderApp('backups', filePath())">
+                  <AppIcon name="backups" :size="16" />{{ place.path.length ? '备份此目录' : '主机备份' }}
+                </button>
+                <button :disabled="busy" @click="folderApp('downloads', filePath())"><AppIcon name="downloads" :size="16" />下载到此处</button>
+                <button v-for="app in fileApps" :key="app.id" @click="openFolderTool(app.id)">
+                  <AppIcon :name="app.id" :size="16" />{{ app.label }}
+                </button>
+              </template>
+              <template v-else-if="menu.submenu === 'create'">
                 <button :disabled="busy || !place.node" @click="menu = null; ask('mkdir')">新建文件夹</button>
                 <button :disabled="busy || !place.node" @click="menu = null; ask('mkfile')">新建文件</button>
                 <button :disabled="busy || !place.node" @click="menu = null; uploader?.click()">上传</button>
+                <button v-if="place.node?.local" :disabled="busy" @click="folderApp('downloads', filePath())">从网址下载到此处</button>
               </template>
               <template v-else-if="menu.submenu === 'more'">
                 <button v-if="selection.length" :disabled="busy" @click="menu = null; pack()">压缩</button>
+                <button v-if="menuEntry?.kind === 'folder'" :disabled="busy" @click="folderApp('backups', entryPath(menuEntry))">备份此文件夹</button>
                 <button @click="copyPath(menuEntry)">复制路径</button>
                 <button @click="share">分享</button>
                 <button v-if="menuEntry" @click="details = true; menu = null">属性</button>

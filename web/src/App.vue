@@ -11,7 +11,7 @@ import { pluginsApi } from './api/plugins/client'
 import type { PluginCatalog } from './api/plugins/types'
 import WorkspaceHeader from './features/workspace/WorkspaceHeader.vue'
 import WorkspaceModuleHost from './features/workspace/WorkspaceModuleHost.vue'
-import type { WorkspaceModuleHandle } from './features/workspace/contracts'
+import type { DesktopCatalog, WorkspaceModuleHandle } from './features/workspace/contracts'
 import { workspaceKey, workspaceScopeLabel } from './features/workspace/model/workspaceScope'
 import DashboardTools from './components/DashboardTools.vue'
 import AppIcon from './components/AppIcon.vue'
@@ -158,11 +158,30 @@ watch([workspace, moduleView, pendingChart], () => {
     pendingChart.value = null
   }
 }, { flush: 'post' })
+const pluginProps = computed(() => ({
+  role: info.value?.user?.role || 'viewer', authenticated: !!auth.token, platform: info.value?.platform,
+  hostname: info.value?.host.hostname || '',
+}))
+const desktopCatalog = computed<DesktopCatalog>(() => ({
+  hostname: info.value?.host.hostname || '',
+  host: WorkspaceModuleHost,
+  monitor: availableModules.value.filter(module => !module.desktop && module.id !== 'files').map(({ id, label, description }) => ({
+    id, label, description, group: '监控工作台', shortcut: 'monitor', open: () => activateTool(id),
+  })),
+  apps: availableModules.value.filter(module => module.desktop).map(({ id, label, description, group, component }) => ({
+    id, label: id === 'containers' ? 'Docker 容器' : label, description, group, component,
+    bindings: id === 'plugins' ? { ...pluginProps.value, onDesktopChanged: desktopChanged }
+      : id.startsWith('appui-') ? { pluginId: id.slice(6) }
+      : id === 'shell' ? { node: '' }
+      : id === 'storage' ? { desktopEnabled: true }
+      : undefined,
+  })),
+}))
 const moduleProps = computed(() => {
   const role = info.value?.user?.role || 'viewer'
   switch (workspace.value) {
     case 'storage': return { desktopEnabled: availableModules.value.some(m => m.id === 'files') }
-    case 'files': return { account: info.value?.user?.name || '', httpMode: context.value.platform?.cloud_desktop_http_required === true, startAnalysis: fromStorage.value }
+    case 'files': return { catalog: desktopCatalog.value, account: info.value?.user?.name || '', httpMode: context.value.platform?.cloud_desktop_http_required === true, startAnalysis: fromStorage.value }
     case 'operations': return { role }
     case 'setup': return { role }
     case 'services': return { role }
@@ -177,7 +196,7 @@ const moduleProps = computed(() => {
     case 'ai': return { node: selectedNode.value, charts: charts.value, problem: aiProblem.value, role }
     case 'templates': return { role, nodes: nodes.value }
     case 'nodes': return { nodes: nodes.value, canManage: role === 'admin' }
-    case 'plugins': return { role, authenticated: !!auth.token, platform: info.value?.platform, hostname: info.value?.host.hostname || '' }
+    case 'plugins': return pluginProps.value
     case 'config': return { canManage: role === 'admin', isHub: isHub.value }
     default: return workspace.value.startsWith('appui-') ? { pluginId: workspace.value.slice(6) } : {}
   }

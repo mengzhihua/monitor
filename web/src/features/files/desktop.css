@@ -48,14 +48,6 @@ button:focus-visible {
   z-index: 2;
   overflow: auto;
 }
-.brand {
-  height: 62px;
-  display: grid;
-  place-items: center;
-  color: #aee6ff;
-  border-bottom: 1px solid #ffffff21;
-  margin-bottom: 5px;
-}
 .app-dock button {
   flex-direction: column;
   min-height: 54px;
@@ -71,6 +63,14 @@ button:focus-visible {
   background: #ffffff24;
   color: white;
 }
+.app-dock .brand {
+  margin: 8px 0 4px;
+  background: #166fc4;
+  color: #fff;
+  box-shadow: inset 0 1px #ffffff44;
+}
+.app-dock .brand:hover,
+.app-dock .brand[aria-current='page'] { background: #2588dc; }
 .app-dock .leave {
   margin-top: auto;
 }
@@ -91,23 +91,44 @@ button:focus-visible {
 .desktop-space {
   position: absolute;
   inset: 0 0 var(--taskbar-height);
-  padding: 26px 20px;
   overflow: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(170px, 20%);
+  align-content: start;
+  gap: 26px;
+  padding: clamp(22px, 4vw, 56px);
 }
-.clock-widget {
-  position: absolute;
-  top: clamp(20px, 4vw, 54px);
-  right: clamp(18px, 4vw, 60px);
+.desk-content { grid-row: 1; min-width: 0; max-width: 860px; }
+.widgets { grid-column: 2; display: grid; justify-items: center; align-content: start; gap: 30px; min-width: 0; }
+.host-card {
+  width: min(220px,100%);
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  justify-items: start;
+  padding: 16px 18px;
+  gap: 5px;
+  color: white;
+  text-align: left;
+  border: 1px solid #ffffff36;
+  border-radius: 17px;
+  background: #07213970;
+  box-shadow: 0 12px 28px #03132218;
 }
+.host-card:hover { background: #0e3048ad; }
+.host-card strong { overflow: hidden; max-width: 100%; text-overflow: ellipsis; white-space: nowrap; }
+.host-card span,.host-card small { color: #cbe6fa; font-size: 12px; }
+.host-card i { display: inline-block; margin-right: 6px; }
 .shortcuts {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 10px;
-  width: max-content;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 10px 4px;
+  justify-items: center;
 }
+.shortcuts + .shortcuts, .pinned-places { margin-top: 16px; padding-top: 16px; border-top: 1px solid #ffffff36; }
 .shortcuts button {
-  width: 100px;
+  width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
   min-height: 87px;
   flex-direction: column;
   border-radius: 8px;
@@ -132,6 +153,8 @@ button:focus-visible {
     0 4px 9px #041a343a;
   color: white;
 }
+.launcher-art { background: linear-gradient(145deg,#56bcff,#1160c3); }
+.app-art.diagnostics { background: linear-gradient(145deg,#63d3e6,#05788c); }
 .app-art.files {
   background: linear-gradient(148deg, #70bfff, #2b62df 74%);
 }
@@ -191,6 +214,9 @@ button:focus-visible {
   margin: 0;
   outline: none;
 }
+.scope { display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding:9px 18px; background:#ebf3ff; color:#204f86; font-size:12px; overflow-wrap:anywhere; }
+.scope span { margin-left:auto; color:#516784; }
+.titlebar h2 { min-width:0; overflow:hidden; white-space:nowrap; }
 .titlebar button {
   height: 100%;
   width: 36px;
@@ -343,13 +369,13 @@ button:focus-visible {
 .http-mode + .connections {
   margin-left: 0;
 }
-.connections i {
+.host-card i, .connections i {
   width: 6px;
   height: 6px;
   background: #91a0af;
   border-radius: 50%;
 }
-.connections i.live {
+.host-card i.live, .connections i.live {
   background: #7cddbb;
 }
 @media (max-width: 760px) {
@@ -365,23 +391,19 @@ button:focus-visible {
   .app-dock {
     padding-inline: 2px;
   }
-  .brand {
-    height: 45px;
-  }
+  .app-dock .brand { margin-top: 4px; }
   .app-dock button {
     min-height: 49px;
     font-size: 10px;
   }
-  .desktop-space {
-    padding: 14px 4px;
-  }
-  .shortcuts {
-    gap: 4px;
-  }
-  .shortcuts button {
-    width: 84px;
-    min-height: 78px;
-  }
+  .desktop-space { grid-template-columns: minmax(0,1fr); padding: 14px 8px; gap: 14px; }
+  .widgets { grid-column: 1; grid-template-columns: auto minmax(0,1fr); align-items: center; gap: 8px; padding: 0 7px; }
+  .host-card { padding: 10px; }
+  .desk-content { grid-row:auto; }
+  .shortcuts { grid-template-columns:repeat(auto-fill,minmax(78px,1fr)); gap: 6px 2px; --tile-size:44px; }
+  .shortcuts button { min-height: 78px; font-size:12px; padding-inline:1px; }
+  .scope { padding: 6px 10px; font-size: 11px; }
+  .scope span { margin-left: 0; }
   .app-art {
     width: 45px;
     height: 45px;
@@ -414,11 +436,8 @@ button:focus-visible {
   }
 }
 @media (max-height: 510px) {
-  .shortcuts {
-    display: grid;
-    grid-template-rows: repeat(2, auto);
-    grid-auto-flow: column;
-  }
+  .widgets { display: none; }
+  .desktop-space { grid-template-columns: minmax(0,1fr); }
   .app-dock {
     gap: 0;
   }
@@ -436,19 +455,12 @@ button:focus-visible {
   }
 }
 
-.desktop-space:has(.pinned-places) {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  align-content: start;
-  column-gap: clamp(8px, 2vw, 32px);
-}
 .pinned-places {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
   align-self: start;
   gap: 8px;
   max-width: 600px;
-  margin-right: min(22vw, 180px);
 }
 .pinned-place { position: relative; min-width: 0; }
 .open-place {
@@ -477,8 +489,3 @@ button:focus-visible {
   background: #123344;
   color: white;
 }
-@media (max-width: 720px) {
-  .desktop-space:has(.pinned-places) .clock-widget { position: static; grid-column: 1 / -1; justify-self: end; }
-  .pinned-places { margin-right: 0; }
-}
-.app-art.diagnostics { background: linear-gradient(150deg, #53a4b8, #215e87); }

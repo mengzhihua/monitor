@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"io"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -593,4 +595,76 @@ func TestResourceReadingsLocalScopeAndFreshness(t *testing.T) {
 			t.Fatalf("incomplete CPU row reported a percentage: %+v", got)
 		}
 	}
+}
+
+func TestContainerDesktopLinks(t *testing.T) {
+	dir, err := os.MkdirTemp("", "c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "d.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	engine := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/version":
+			_, _ = w.Write([]byte("{}"))
+		case "/containers/json":
+			_ = json.NewEncoder(w).Encode([]map[string]any{{
+				"Id": "123456789abc", "Names": []string{"/test"},
+				"Mounts": []map[string]any{
+					{"Type": "bind", "Source": filepath.Join(root, "inside", "data"), "Destination": "/data"},
+					{"Type": "bind", "Source": filepath.Join(root+"-private", "outside"), "Destination": "/logs"},
+					{"Type": "volume", "Source": filepath.Join(root, "volume-only"), "Destination": "/vol"},
+					{"Type": "bind", "Source": filepath.Join(root, ".monitor-backups"), "Destination": "/archive"},
+				},
+			}})
+		case "/containers/123456789abc/start", "/containers/123456789abc/stop", "/containers/123456789abc/restart":
+			if r.Method != http.MethodPost {
+				t.Errorf("unexpected engine method: %s", r.Method)
+			}
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	})}
+	go engine.Serve(listener)
+	t.Cleanup(func() { _ = engine.Close() })
+	s, _ := aiTestServer(t, Options{
+		OperationsDir: t.TempDir(), ContainerSockets: []string{socket}, Files: &hostfiles.Store{Dir: root},
+		Users: []User{{Name: "alice", Token: "alice-admin", Role: RoleAdmin}, {Name: "bob", Token: "bob-admin", Role: RoleAdmin}, {Name: "reader", Token: "reader-fixture", Role: RoleViewer}},
+	})
+	check := func(base, token, suffix string, status int, link bool) {
+		t.Helper()
+		body := fileRequest(t, s, base, "", token, "/api/v1/containers"+suffix, "", status)
+		if strings.Contains(body, "outside") || strings.Contains(body, "volume-only") ||
+			strings.Contains(body, ".monitor-backups") || strings.Contains(body, "Source") ||
+			strings.Count(body, "file_path") > 1 || strings.Contains(body, "file_path") != link ||
+			strings.Contains(body, "inside/data") != link || (status == 200 && !strings.Contains(body, "/data")) {
+			t.Fatalf("container list: %s", body)
+		}
+	}
+	const target = "/api/v1/containers/123456789abc/"
+	fileRequest(t, s, fileTLS, fileTLS, "reader-fixture", target+"stop", "{}", 403)
+	fileRequest(t, s, fileTLS, fileTLS, "alice-admin", target+"stop?node=remote", "{}", 400)
+	for _, action := range []string{"start", "stop", "restart"} {
+		fileRequest(t, s, fileTLS, fileTLS, "alice-admin", target+action, "{}", 200)
+	}
+	check(fileTLS, "reader-fixture", "", 403, false)
+	check(fileTLS, "alice-admin", "", 200, false)
+	fileRequest(t, s, fileTLS, fileTLS, "alice-admin", filePlugin, desktopOn, 200)
+	check(fileTLS, "alice-admin", "", 200, true)
+	check(fileTLS, "bob-admin", "", 200, false)
+	check(fileTLS, "alice-admin", "?node=remote", 400, false)
+	check(fileTLS, "alice-admin", "?token=", 200, false)
+	check(fileHTTP, "alice-admin", "", 200, false)
+	fileRequest(t, s, fileHTTP, fileHTTP, "alice-admin", filePlugin, desktopHTTPOn, 200)
+	check(fileHTTP, "alice-admin", "", 200, true)
+	fileRequest(t, s, fileHTTP, fileHTTP, "alice-admin", filePlugin, desktopOff, 200)
+	check(fileHTTP, "alice-admin", "", 200, false)
+	check(fileTLS, "alice-admin", "", 200, false)
 }

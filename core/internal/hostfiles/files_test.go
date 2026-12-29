@@ -95,3 +95,27 @@ func TestCloseDiscardsPartialUpload(t *testing.T) {
 		t.Fatalf("partial upload remains after shutdown: entries=%v err=%v", entries, err)
 	}
 }
+
+func TestDesktopPath(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "files")
+	store := &Store{Dir: root}
+	for input, want := range map[string]string{
+		root:                                 ".",
+		filepath.Join(root, "相册", "2026"):    "相册/2026",
+		filepath.Join(root+"-other", "data"): "",
+		filepath.Dir(root):                   "",
+		"relative":                           "",
+		"":                                   "",
+		filepath.Join(root, "docs", trashName, "item"): "",
+		filepath.Join(root, stagePrefix+"pending"):     "",
+		filepath.Join(root, versionName):               "",
+		filepath.Join(root, backupName):                "",
+	} {
+		if got := store.DesktopPath(input); got != want {
+			t.Errorf("DesktopPath(%q)=%q, want %q", input, got, want)
+		}
+	}
+	if (&Store{}).DesktopPath(root) != "" {
+		t.Error("link without a configured root")
+	}
+}

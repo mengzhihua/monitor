@@ -1,46 +1,80 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { onBeforeUnmount, ref, watch } from 'vue'
 import { applianceApi, type LibraryItem } from '../../api/appliance/client'
+import type { DesktopFiles } from '../workspace/contracts'
 import AppIcon from '../../components/AppIcon.vue'
 
-const props = defineProps<{ kind: 'photo' | 'media' }>()
+const props = defineProps<{ kind: 'photo' | 'media'; desktopFiles?: DesktopFiles; visible?: boolean }>()
 defineEmits<{ close: [] }>()
 const items = ref<LibraryItem[]>([])
 const error = ref('')
 const preview = ref('')
 const previewKind = ref('')
-const urls = ref<Record<string, string>>({})
+const chosen = ref('')
+const player = ref<HTMLMediaElement>()
+let request: AbortController | undefined
+let content: AbortController | undefined
 const thumbs = ref<Record<string, string>>({})
 
+function clearPreview() {
+  content?.abort()
+  if (preview.value) URL.revokeObjectURL(preview.value)
+  preview.value = previewKind.value = chosen.value = ''
+}
+function clearThumbs() {
+  for (const url of Object.values(thumbs.value)) URL.revokeObjectURL(url)
+  thumbs.value = {}
+}
 async function refresh() {
+  request?.abort()
+  const next = request = new AbortController()
   error.value = ''
   try {
-    items.value = (await applianceApi.library(props.kind)).items
-    if (props.kind === 'photo') await loadThumbs()
-  } catch (reason) { error.value = reason instanceof Error ? reason.message : '无法读取媒体库' }
+    const data = await applianceApi.library(props.kind, next.signal)
+    if (next.signal.aborted) return
+    clearThumbs()
+    items.value = data.items
+    if (props.kind === 'photo') await loadThumbs(next.signal)
+  } catch (reason) {
+    if (!next.signal.aborted) error.value = reason instanceof Error ? reason.message : '无法读取媒体库'
+  }
 }
-async function loadThumbs() {
+async function loadThumbs(signal: AbortSignal) {
   for (const item of items.value.slice(0, 48)) {
+    if (signal.aborted) return
     if (thumbs.value[item.path]) continue
-    try { thumbs.value[item.path] = URL.createObjectURL(await applianceApi.libraryThumb(item.path)) }
-    catch { /* Keep the filename card when a thumbnail cannot be decoded. */ }
+    try {
+      const blob = await applianceApi.libraryThumb(item.path, signal)
+      if (!signal.aborted) thumbs.value[item.path] = URL.createObjectURL(blob)
+    } catch { /* Keep the filename card when a thumbnail cannot be decoded. */ }
   }
 }
 async function open(item: LibraryItem) {
+  clearPreview()
+  const next = content = new AbortController()
   error.value = ''
   try {
-    if (!urls.value[item.path]) {
-      urls.value[item.path] = URL.createObjectURL(await applianceApi.libraryContent(item.path))
-    }
-    preview.value = urls.value[item.path]!
+    const blob = await applianceApi.libraryContent(item.path, next.signal)
+    if (next.signal.aborted) return
+    preview.value = URL.createObjectURL(blob)
     previewKind.value = item.kind
-  } catch (reason) { error.value = reason instanceof Error ? reason.message : '无法打开文件' }
+    chosen.value = item.path
+  } catch (reason) {
+    if (!next.signal.aborted) error.value = reason instanceof Error ? reason.message : '无法打开文件'
+  }
 }
-onMounted(() => { void refresh() })
-onUnmounted(() => {
-  for (const url of Object.values(urls.value)) URL.revokeObjectURL(url)
-  for (const url of Object.values(thumbs.value)) URL.revokeObjectURL(url)
-})
+watch(() => !props.desktopFiles || props.visible, visible => {
+  if (!visible) {
+    request?.abort()
+    content?.abort()
+    player.value?.pause()
+  } else if (!items.value.length) void refresh()
+  else if (props.kind === 'photo') {
+    request = new AbortController()
+    void loadThumbs(request.signal)
+  }
+}, { immediate: true })
+onBeforeUnmount(() => { request?.abort(); clearPreview(); clearThumbs() })
 </script>
 
 <template>
@@ -60,9 +94,12 @@ onUnmounted(() => {
       </button>
     </div>
     <div v-if="preview" class="preview">
+      <p>{{ chosen }}</p>
+      <button v-if="desktopFiles" :disabled="!desktopFiles.available" @click="desktopFiles.open(chosen, true)">定位文件</button>
+      <button @click="clearPreview">关闭预览</button>
       <img v-if="previewKind === 'photo'" :src="preview" alt="照片预览" />
-      <audio v-else-if="previewKind === 'audio'" :src="preview" controls />
-      <video v-else :src="preview" controls />
+      <audio ref="player" v-else-if="previewKind === 'audio'" :src="preview" controls />
+      <video ref="player" v-else :src="preview" controls />
     </div>
   </section>
 </template>

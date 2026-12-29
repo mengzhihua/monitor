@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, ref } from 'vue'
+import { computed, defineAsyncComponent, nextTick, ref, watch } from 'vue'
 import HardwarePanel from '../../components/HardwarePanel.vue'
 import { useHardwareClock } from '../../useHardwareClock'
 import AppIcon from '../../components/AppIcon.vue'
@@ -7,12 +7,20 @@ import type { NodeInfo } from '../../api/hub/types'
 import { shortcutKey, type DesktopShortcut } from './desktopShortcuts'
 import FileDiagnostics from './FileDiagnostics.vue'
 import DesktopClock from './DesktopClock.vue'
+import DesktopAppIcon from './DesktopAppIcon.vue'
+import DesktopLauncher from './DesktopLauncher.vue'
+import DesktopWindow from './DesktopWindow.vue'
+import { appIcon, appKey, useDesktopApps } from './desktopApps'
+import type { DesktopCatalog, DesktopEntry, DesktopFolder, DesktopFiles, WorkspaceModuleHandle } from '../workspace/contracts'
 import type { Sample } from './analysis'
 
 const SpaceAnalyzer = defineAsyncComponent(() => import('./SpaceAnalyzer.vue'))
-type App = 'files' | 'hosts' | 'recent' | 'diagnostics' | 'analysis' | 'help'
+type NasKey = ReturnType<typeof appKey>
+type App = keyof typeof apps | 'launcher' | NasKey
 type Window = App | 'desktop'
 const props = defineProps<{
+  catalog: DesktopCatalog
+  account: string
   shortcuts: DesktopShortcut[]
   shortcutError: string
   nodes: NodeInfo[]
@@ -26,24 +34,106 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   navigate: [node: NodeInfo | null, path: string[], trash?: boolean]
-  locate: [node: NodeInfo, path: string[], file?: Sample]
+  locate: [node: NodeInfo, path: string[], file?: Sample | string]
   closeFiles: []
   unpin: [item: DesktopShortcut]
   refresh: []
   exit: []
 }>()
 const apps = {
-  files: { title: '文件管理', shortcut: '我的电脑', icon: 'computer' },
-  hosts: { title: '主机信息', shortcut: '主机信息', icon: 'server' },
-  recent: { title: '最近位置', shortcut: '最近位置', icon: 'history' },
-  analysis: { title: '空间分析', shortcut: '空间分析', icon: 'analysis' },
-  diagnostics: { title: '文件诊断', shortcut: '文件诊断', icon: 'charts' },
-  help: { title: '使用帮助', shortcut: '使用帮助', icon: 'info' },
+  files: { title: '文件管理', shortcut: '我的电脑', icon: 'computer', description: '在我的电脑中浏览和管理主机文件' },
+  hosts: { title: '主机信息', shortcut: '主机信息', icon: 'server', description: '注册主机、连接状态与硬件配置' },
+  recent: { title: '最近位置', shortcut: '最近位置', icon: 'history', description: '再次打开最近访问的主机目录' },
+  analysis: { title: '空间分析', shortcut: '空间分析', icon: 'analysis', description: '查找大文件、重复文件和空间变化' },
+  diagnostics: { title: '文件诊断', shortcut: '文件诊断', icon: 'charts', description: '检查主机连接、目录和传输' },
+  help: { title: '使用帮助', shortcut: '使用帮助', icon: 'info', description: '查看云桌面操作说明与快捷键' },
 } as const
+const builtins: DesktopEntry[] = (Object.keys(apps) as (keyof typeof apps)[]).map(id => ({
+  id, label: apps[id].title, description: apps[id].description, icon: apps[id].icon,
+  group: '桌面工具', shortcut: 'builtin', open: () => activate(id),
+}))
+const { byKey, pins, pinned, toggle, error: pinError } = useDesktopApps(() => props.account, () => props.catalog.apps)
 const active = ref<Window>('desktop')
 const showingHosts = computed(() => active.value === 'hosts')
 const now = useHardwareClock()
 const running = ref<App[]>([])
+const local = computed(() => props.nodes.find(node => node.local))
+const tasks = ref<HTMLElement>()
+const folders = ref<Record<string, DesktopFolder>>({})
+const windows = new Map<string, WorkspaceModuleHandle>()
+const runningApps = computed(() => running.value.flatMap(id => isNAS(id) ? byKey.value.get(id) ?? [] : []))
+function isNAS(id: Window): id is NasKey { return id.startsWith('nas:') }
+function title(id: Window) {
+  if (id === 'desktop') return '桌面'
+  if (id === 'launcher') return '应用中心'
+  return isNAS(id) ? byKey.value.get(id)?.label : apps[id].title
+}
+function icon(id: Window) {
+  if (id === 'desktop') return 'computer'
+  if (id === 'launcher') return 'grid'
+  return isNAS(id) ? appIcon(id.slice(4)) : apps[id].icon
+}
+function register(id: string, view: unknown) {
+  if (view) windows.set(id, view as WorkspaceModuleHandle)
+  else windows.delete(id)
+}
+function openApp(id: string, folder?: DesktopFolder) {
+  const key = appKey(id)
+  if (!byKey.value.has(key)) return
+  if (folder) {
+    if (folder.remote && (id !== 'backups' || !folder.remote.id)) return
+    if (windows.get(id)?.canLeave?.() === false) {
+      activate(key)
+      return
+    }
+    folders.value[id] = folder
+  }
+  activate(key)
+}
+function fileLinks(id: string): DesktopFiles {
+  const folder = folders.value[id]
+  const remote = folder?.remote
+  const node = remote ? props.nodes.find(n => !n.local && n.id === remote.id) : local.value
+  const available = !!node && node.status !== 'offline' && !props.locateBlocked
+  return {
+    available, folder,
+    open(path, file) {
+      if (!node || !available || props.locateBlocked) return
+      const parts = path === '.' ? [] : path.split('/')
+      if (parts.some(part => !part || part === '.' || part === '..' || part.includes('\\'))) return
+      const name = file ? parts.pop() : undefined
+      activate('files')
+      emit('locate', node, parts, name)
+    },
+  }
+}
+function canLeave() {
+  for (const [id, view] of windows) {
+    if (view.canLeave?.() === false) {
+      activate(appKey(id))
+      return false
+    }
+  }
+  return true
+}
+function exit() { if (canLeave()) emit('exit') }
+function resetApplications() {
+  running.value = []
+  active.value = 'desktop'
+  folders.value = {}
+  diagnosticLocation.value = undefined
+  analysisLocation.value = undefined
+}
+watch(() => props.account, resetApplications)
+watch(byKey, available => {
+  // Revocation and plugin removal must unmount even minimized windows.
+  for (const key of running.value) {
+    if (!isNAS(key) || available.has(key)) continue
+    running.value = running.value.filter(other => other !== key)
+    delete folders.value[key.slice(4)]
+    if (active.value === key) activate('desktop')
+  }
+})
 const maximized = ref(true)
 const titlebar = ref<HTMLHeadingElement>()
 const frame = ref<HTMLElement>()
@@ -70,6 +160,7 @@ function toggleSize() {
   if (!matchMedia('(max-width:720px)').matches) maximized.value = !maximized.value
 }
 const desktopButton = ref<HTMLButtonElement>()
+const launcher = ref<InstanceType<typeof DesktopLauncher>>()
 const online = computed(() => props.nodes.filter((n) => n.status === 'live').length)
 const desktopLinks = computed(() => props.shortcuts.map(item => {
   const node = props.nodes.find(n => n.id === item.nodeID)
@@ -77,23 +168,33 @@ const desktopLinks = computed(() => props.shortcuts.map(item => {
   return { item, node, label: [host, ...item.path].join(' / '), title: item.path.at(-1) || host }
 }))
 function activate(app: Window) {
+  if (isNAS(app) && !byKey.value.has(app)) return
   if (app !== 'desktop' && !running.value.includes(app)) running.value.push(app)
   if (app === 'hosts' && !showingHosts.value && !props.loading) emit('refresh')
   active.value = app
-  void nextTick(() =>
-    (app === 'desktop' ? desktopButton.value : titlebar.value)?.focus({ preventScroll: true }),
-  )
+  void nextTick(() => {
+    if (app !== active.value) return
+    const focus = app === 'desktop' ? desktopButton.value : titlebar.value
+    if (app === 'launcher' && matchMedia('(pointer:fine)').matches) launcher.value?.focus()
+    else focus?.focus({ preventScroll: true })
+    tasks.value?.querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  })
 }
 function openLocation(node: NodeInfo | null, path: string[] = []) {
   emit('navigate', node, path)
   activate('files')
 }
-function closeWindow() {
-  if (active.value === 'files') emit('closeFiles')
-  if (active.value === 'diagnostics') diagnosticLocation.value = undefined
-  if (active.value === 'analysis') analysisLocation.value = undefined
-  running.value = running.value.filter((id) => id !== active.value)
-  activate('desktop')
+function closeWindow(id: Window) {
+  if (isNAS(id)) {
+    const name = id.slice(4)
+    if (windows.get(name)?.canLeave?.() === false) return
+    delete folders.value[name]
+  }
+  if (id === 'files') emit('closeFiles')
+  if (id === 'diagnostics') diagnosticLocation.value = undefined
+  if (id === 'analysis') analysisLocation.value = undefined
+  running.value = running.value.filter(other => other !== id)
+  if (active.value === id) activate('desktop')
 }
 function status(node: NodeInfo) {
   return node.status === 'live' ? '在线' : node.status === 'stale' ? '数据过期' : '离线'
@@ -122,13 +223,15 @@ function openTrash(node: NodeInfo) {
   activate('files')
   emit('navigate', node, [], true)
 }
-defineExpose({ showingHosts, showFiles: () => activate('files'), diagnoseLocation, analyzeLocation })
+defineExpose({ canLeave, exit, openApp, resetApplications, showingHosts, showFiles: () => activate('files'), diagnoseLocation, analyzeLocation })
 </script>
 
 <template>
   <div class="desktop-shell">
     <nav class="app-dock" aria-label="桌面应用栏">
-      <div class="brand" title="Monitor"><AppIcon name="charts" :size="25" /></div>
+      <button class="brand" :aria-current="active === 'launcher' ? 'page' : undefined" @click="activate('launcher')">
+        <AppIcon name="grid" :size="23" />应用中心
+      </button>
       <button
         ref="desktopButton"
         :aria-current="active === 'desktop' ? 'page' : undefined"
@@ -146,7 +249,7 @@ defineExpose({ showingHosts, showFiles: () => activate('files'), diagnoseLocatio
         <AppIcon :name="id === 'files' ? 'files' : app.icon" />
         {{ app.title }}
       </button>
-      <button class="leave" @click="emit('exit')">
+      <button class="leave" @click="exit">
         <AppIcon name="logout" />
         返回监控
       </button>
@@ -158,29 +261,47 @@ defineExpose({ showingHosts, showFiles: () => activate('files'), diagnoseLocatio
         class="desktop-space"
         aria-label="桌面快捷方式"
       >
-        <DesktopClock class="clock-widget" />
-        <div class="shortcuts">
-          <button
-            v-for="(app, id) in apps"
-            :key="id"
-            @click="id === 'files' ? openLocation(null) : activate(id)"
-          >
-            <span :class="['app-art', id]"><AppIcon :name="app.icon" :size="34" /></span>
-            {{ app.shortcut }}
+        <aside class="widgets">
+          <DesktopClock class="clock-widget" />
+          <button v-if="local" class="host-card" @click="activate('hosts')">
+            <span><i :class="{ live: local.status === 'live' }"></i>{{ status(local) }} · 本机</span>
+            <strong>{{ local.hostname }}</strong>
+            <small>{{ local.os }} / {{ local.arch }}</small>
           </button>
-        </div>
-        <div v-if="desktopLinks.length" class="pinned-places" aria-label="固定位置" role="group">
-          <div v-for="link in desktopLinks" :key="shortcutKey(link.item)" class="pinned-place">
-            <button class="open-place" :aria-label="'打开 ' + link.label" :title="link.label"
-              :disabled="!link.node || link.node.status === 'offline'" @click="link.node && openLocation(link.node, link.item.path)">
-              <span class="app-art pinned-art"><AppIcon :name="link.item.path.length ? 'files' : 'server'" :size="28" /></span>
-              <strong>{{ link.title }}</strong>
-              <small>{{ !link.node ? (loading ? '读取中' : '不可用') : link.node.status === 'offline' ? '离线' : link.item.path.length ? link.node.hostname : '主机根目录' }}</small>
+        </aside>
+        <div class="desk-content">
+          <div class="shortcuts">
+            <button class="launcher-link" @click="activate('launcher')">
+              <span class="app-art launcher-art"><AppIcon name="grid" :size="30" /></span>应用中心
             </button>
-            <button class="remove-place" :aria-label="'移除快捷方式 ' + link.label" title="移除快捷方式" @click="emit('unpin', link.item)">×</button>
+            <button
+              v-for="(app, id) in apps"
+              :key="id"
+              @click="id === 'files' ? openLocation(null) : activate(id)"
+            >
+              <span :class="['app-art', id]"><AppIcon :name="app.icon" :size="34" /></span>
+              {{ app.shortcut }}
+            </button>
           </div>
+          <div v-if="pinned.length" class="shortcuts pinned-apps" role="group" aria-label="桌面应用">
+            <button v-for="app in pinned" :key="app.id" :title="app.description" @click="openApp(app.id)">
+              <DesktopAppIcon :app="app" />
+              <span>{{ app.label }}</span>
+            </button>
+          </div>
+          <div v-if="desktopLinks.length" class="pinned-places" aria-label="固定位置" role="group">
+            <div v-for="link in desktopLinks" :key="shortcutKey(link.item)" class="pinned-place">
+              <button class="open-place" :aria-label="'打开 ' + link.label" :title="link.label"
+                :disabled="!link.node || link.node.status === 'offline'" @click="link.node && openLocation(link.node, link.item.path)">
+                <span class="app-art pinned-art"><AppIcon :name="link.item.path.length ? 'files' : 'server'" :size="28" /></span>
+                <strong>{{ link.title }}</strong>
+                <small>{{ !link.node ? (loading ? '读取中' : '不可用') : link.node.status === 'offline' ? '离线' : link.item.path.length ? link.node.hostname : '主机根目录' }}</small>
+              </button>
+              <button class="remove-place" :aria-label="'移除快捷方式 ' + link.label" title="移除快捷方式" @click="emit('unpin', link.item)">×</button>
+            </div>
+          </div>
+          <p v-if="shortcutError || pinError" role="alert">{{ shortcutError || pinError }}</p>
         </div>
-        <p v-if="shortcutError" role="alert">{{ shortcutError }}</p>
       </section>
       <section
         ref="frame"
@@ -199,17 +320,27 @@ defineExpose({ showingHosts, showFiles: () => activate('files'), diagnoseLocatio
             @lostpointercapture="drag = null"
             @dblclick="toggleSize"
           >
-            <AppIcon :name="active === 'desktop' ? 'computer' : apps[active].icon" :size="16" />
-            {{ active === 'desktop' ? '桌面' : apps[active].title }}
+            <AppIcon :name="icon(active)" :size="16" />
+            {{ title(active) }}
           </h2>
           <button aria-label="最小化窗口" title="最小化" @click="activate('desktop')">−</button>
           <button class="maximize" :aria-label="maximized ? '还原窗口' : '最大化窗口'" @click="toggleSize">
             <AppIcon name="expand" :size="15" />
           </button>
-          <button :disabled="active === 'files' && busy" aria-label="关闭窗口" @click="closeWindow">
+          <button :disabled="active === 'files' && busy" aria-label="关闭窗口" @click="closeWindow(active)">
             <AppIcon name="close" :size="15" />
           </button>
         </div>
+        <div v-if="active === 'launcher'" class="scope">
+          <AppIcon name="server" :size="14" />本机服务 · {{ catalog.hostname }}<span>可从远程主机目录发起文件备份</span>
+        </div>
+        <DesktopLauncher ref="launcher" v-if="running.includes('launcher')" :block-navigation="busy || locateBlocked" v-show="active === 'launcher'"
+          :apps="catalog.apps" :builtins="builtins" :monitor="catalog.monitor" :pins="pins" :running="running" :error="pinError" @pin="toggle" @open="openApp" />
+        <DesktopWindow v-for="app in runningApps" v-show="active === appKey(app.id)" :key="app.id"
+          :ref="el => register(app.id, el)" :catalog="catalog" :app="app" :visible="active === appKey(app.id)"
+          :pinned="pins.includes(app.id)" :files="fileLinks(app.id)"
+          @close="closeWindow(appKey(app.id))" @pin="toggle(app.id)" @launcher="activate('launcher')"
+          @desktop="activate('desktop')" @analyze="analyzeLocation(local)" @local="openApp('backups', { path: '.' })" />
         <div v-show="active === 'files'" class="file-content"><slot /></div>
         <div v-if="active === 'hosts'" class="utility">
           <header>
@@ -269,6 +400,8 @@ defineExpose({ showingHosts, showFiles: () => activate('files'), diagnoseLocatio
             <h4>当前连接使用 HTTP 明文传输</h4>
             <p>登录凭据、文件内容和操作可能被截获或篡改。要关闭 HTTP，请返回监控，在「插件管理」的「个人插件」中取消勾选「允许 HTTP 文件管理」。</p>
           </template>
+          <h4>应用中心与 Docker</h4>
+          <p>在「应用中心」搜索应用，用图钉固定到桌面。容器、存储和下载等应用操作的是当前监控服务所在的本机，不会跟随文件浏览切换到远程主机。容器需要本机已有可访问的 Docker 或 Podman 运行时。在本机文件夹内打开「目录应用」，即可备份或下载到该目录。在远程主机目录中点「备份此目录」，备份和恢复都在该主机内完成。</p>
           <h4>打开主机文件</h4>
           <p>点击桌面的「我的电脑」，选择在线主机。可以双击文件夹进入，也可以选中项目后点「打开」。</p>
           <h4>分析存储空间</h4>
@@ -297,15 +430,15 @@ defineExpose({ showingHosts, showFiles: () => activate('files'), diagnoseLocatio
         <button aria-label="显示桌面" title="显示桌面" @click="activate('desktop')">
           <AppIcon name="operations" :size="17" />
         </button>
-        <div class="tasks">
+        <div ref="tasks" class="tasks">
           <button
             v-for="id in running"
             :key="id"
             :aria-pressed="active === id"
             @click="activate(active === id ? 'desktop' : id)"
           >
-            <AppIcon :name="apps[id].icon" :size="15" />
-            {{ apps[id].title }}
+            <AppIcon :name="icon(id)" :size="15" />
+            {{ title(id) }}
             <span v-if="id === 'files' && active !== id && transferStatus" class="transfer-status">{{ transferStatus }}</span>
           </button>
         </div>
