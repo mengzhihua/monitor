@@ -17,6 +17,7 @@ import (
 	"github.com/mengzhihua/monitor/core/internal/collect"
 	"github.com/mengzhihua/monitor/core/internal/containers"
 	"github.com/mengzhihua/monitor/core/internal/downloads"
+	"github.com/mengzhihua/monitor/core/internal/filetransfer"
 	"github.com/mengzhihua/monitor/core/internal/health"
 	"github.com/mengzhihua/monitor/core/internal/hostfiles"
 	"github.com/mengzhihua/monitor/core/internal/hostshell"
@@ -100,6 +101,7 @@ type Options struct {
 
 type Server struct {
 	uploadCleanupKey   [32]byte
+	transfers          *filetransfer.Queue
 	backgroundCancel   context.CancelFunc
 	backgroundWG       sync.WaitGroup
 	closeOnce          sync.Once
@@ -208,6 +210,7 @@ func New(reg *registry.Registry, db *tsdb.Store, sched *collect.Scheduler, opt O
 		return nil, fmt.Errorf("open service catalog: %w", err)
 	}
 	s.shell = newShellState()
+	s.transfers = filetransfer.New(s.transferAction)
 	jobPath := ""
 	if opt.DataDir != "" {
 		jobPath = filepath.Join(opt.DataDir, "scheduler", "jobs.json")

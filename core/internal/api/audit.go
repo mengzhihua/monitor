@@ -26,7 +26,7 @@ func (w *statusWriter) WriteHeader(code int) {
 // log. Reads (GET/HEAD/OPTIONS) are never audited either.
 func auditSkip(path string) bool {
 	switch path {
-	case "/api/v1/files/diagnostic-history", "/api/v1/checks", "/api/v1/ingest/openmetrics", "/api/v1/ingest/otlp",
+	case "/api/v1/files/transfers", "/api/v1/files/transfer-details", "/api/v1/files/diagnostic-history", "/api/v1/checks", "/api/v1/ingest/openmetrics", "/api/v1/ingest/otlp",
 		"/v1/metrics", stream.Path, stream.PathACLK, "/api/v1/hub/ring", "/api/v1/claim",
 		"/api/v1/agent/config":
 		return true

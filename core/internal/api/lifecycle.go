@@ -52,6 +52,9 @@ func (s *Server) Close() {
 		if s.shell != nil {
 			s.CloseShells()
 		}
+		if s.transfers != nil {
+			s.transfers.Close()
+		}
 		if s.downloads != nil {
 			s.downloads.Close()
 		}

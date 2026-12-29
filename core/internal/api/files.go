@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mengzhihua/monitor/core/internal/audit"
+	"github.com/mengzhihua/monitor/core/internal/hostfiles"
 	"github.com/mengzhihua/monitor/core/internal/operations"
 )
 
@@ -62,6 +63,7 @@ func (s *Server) handleCloudDesktopPlugin(w http.ResponseWriter, r *http.Request
 		http.Error(w, "云桌面设置保存失败", http.StatusServiceUnavailable)
 		return
 	}
+	s.transfers.Recheck(principal)
 	s.live.notifyCloudDesktop(principal)
 	withAuditTarget(r, "cloud-desktop")
 	switch {
@@ -113,6 +115,9 @@ func (s *Server) handleFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch action {
+	case "transfers", "transfer-details", "transfer-start", "transfer-cancel", "transfer-resume", "transfer-clear":
+		s.handleFileTransfer(w, r, action, u, secure)
+		return
 	case "list", "read", "mkdir", "upload", "rename", "delete", "copy", "move", "zip", "unzip", "read-chunk", "upload-start", "upload-chunk", "upload-finish", "upload-cancel",
 		"search", "usage", "stat", "analyze", "trash-list", "trash-restore", "trash-purge", "trash-empty",
 		"backup-create", "backup-list", "backup-restore", "backup-delete",
@@ -168,12 +173,45 @@ func (s *Server) uploadCleanupReceipt(principal, node, path, id string) string {
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
+// Re-evaluate consent and current memberships for deferred or retried work.
+func (s *Server) fileAccess(u User, secure bool, nodes ...string) bool {
+	settings := s.views.CloudDesktop(u.principal)
+	if !settings.Enabled || !secure && !settings.AllowHTTP || u.ExpiresAt != 0 && u.ExpiresAt <= time.Now().Unix() {
+		return false
+	}
+	for _, node := range nodes {
+		if !s.roomAllowed(u, node) {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Server) runFileAction(r *http.Request, action string, args map[string]string) (json.RawMessage, int, error) {
+	node := r.URL.Query().Get("node")
+	switch action {
+	case "list", "stat", "read", "read-chunk":
+		// A background copy holds the host's file lock for one chunk.
+		// Recheck access after a wait and keep browser writes single-shot.
+		for attempt := 0; ; attempt++ {
+			result, status, err := s.fileAction(r.Context(), node, action, args)
+			if !hostfiles.WaitIfBusy(r.Context(), err, attempt) {
+				return result, status, err
+			}
+			if !s.fileAccess(userOf(r), s.shellSecure(r), node) {
+				return nil, 403, errors.New("文件访问权限已变更")
+			}
+		}
+	default:
+		return s.fileAction(r.Context(), node, action, args)
+	}
+}
+
+func (s *Server) fileAction(ctx context.Context, node, action string, args map[string]string) (json.RawMessage, int, error) {
 	var result json.RawMessage
 	var err error
-	node := r.URL.Query().Get("node")
 	if node == "" {
-		result, err = s.opt.Files.RunContext(r.Context(), action, args)
+		result, err = s.opt.Files.RunContext(ctx, action, args)
 	} else {
 		if s.opt.Nodes == nil {
 			return nil, 404, errors.New("未找到主机")
@@ -182,7 +220,7 @@ func (s *Server) runFileAction(r *http.Request, action string, args map[string]s
 		if !ok || nd.IsReplica() {
 			return nil, 409, errors.New("请在主机接入的 Hub 打开文件管理")
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+		ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
 		result, err = nd.Files(ctx, action, args)
 	}

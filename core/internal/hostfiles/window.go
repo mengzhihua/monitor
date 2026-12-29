@@ -105,3 +105,30 @@ func listWindow(ctx context.Context, root *os.Root, path string, dir *os.File, i
 	}
 	return json.Marshal(result)
 }
+
+// checkNames is an opt-in subset of list for copy conflict checks. Lstat
+// respects the target filesystem's case rules and counts symlinks as occupied.
+// No directory enumeration or file contents are needed, even in a large share.
+func checkNames(ctx context.Context, root *os.Root, dir, encoded string) (json.RawMessage, error) {
+	var names []string
+	if len(encoded) > 128<<10 || json.Unmarshal([]byte(encoded), &names) != nil || len(names) == 0 || len(names) > 128 {
+		return nil, errors.New("无效的待检查文件名列表")
+	}
+	found := make([]Entry, 0)
+	for _, name := range names {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if name == "." || !valid(name) || strings.Contains(name, "/") {
+			return nil, errors.New("无效的待检查文件名")
+		}
+		_, err := root.Lstat(filepath.Join(dir, name))
+		switch {
+		case err == nil:
+			found = append(found, Entry{Name: name})
+		case !errors.Is(err, os.ErrNotExist):
+			return nil, err
+		}
+	}
+	return json.Marshal(found)
+}

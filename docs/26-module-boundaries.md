@@ -7,6 +7,8 @@
 ```mermaid
 flowchart TD
   CLI[命令行与启动装配] --> API[HTTP API]
+  API --> TRANSFER[跨主机传输队列]
+  TRANSFER --> HOSTFILES[主机文件操作契约]
   CLI --> Health[告警引擎]
   CLI --> Collect[采集器]
   CLI --> Stream[流式传输与 Hub]
@@ -51,6 +53,8 @@ Trapper 的 listener 同时拥有已接受的 TCP 连接。取消会关闭连接
 告警保持 `tickMu → mu` 的锁顺序：查库与表达式计算在读写锁外，状态提交受锁保护，随后发布事件。查询组件对可替换的 anomaly provider 只捕获一次，避免单次查询内不同维度混用新旧来源。`Engine.Close` 继续幂等。
 
 图表的历史结果、实时尾部、统计、CSV 和触摸查看共用同一份 `ChartSeries`。堆叠只是绘图投影，不改变导出与统计的原始单位；缺失列和非有限数值统一保留 `null`，实时无效时间戳丢弃，维度只读取采样对象自身的属性。取消、代次校验、离屏缓存回收和订阅清理归采样控制器统一管理。
+
+跨主机复制由 `internal/filetransfer` 管理排队、预检、冲突与进度。它只依赖 `internal/hostfiles` 的路径校验、文件元数据和传输限制。API 注入权限检查和执行函数，并在文件服务关闭前停止队列。传输包不持有 HTTP 请求、登录凭据或 Agent 连接。
 
 ## 防止重新耦合
 

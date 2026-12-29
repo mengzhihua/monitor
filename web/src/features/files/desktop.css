@@ -356,19 +356,19 @@ button:focus-visible {
   border-radius: 4px;
   font-variant-numeric: tabular-nums;
 }
+.taskbar .host-transfers { flex:none; position:relative; margin-left:auto; }
+.host-transfers span {
+  font-size:10px; font-variant-numeric:tabular-nums;
+  padding:1px 5px; background:#1464b9; border-radius:12px;
+}
+.host-transfers .warning { background:#b83a1c; }
 .taskbar .http-mode {
   flex: none;
-  margin-left: auto;
   color: #ffe0a6;
   background: #614419;
   font-weight: 600;
 }
-.connections {
-  margin-left: auto;
-}
-.http-mode + .connections {
-  margin-left: 0;
-}
+.connections { flex:none; }
 .host-card i, .connections i {
   width: 6px;
   height: 6px;
@@ -488,4 +488,8 @@ button:focus-visible {
   border-radius: 50%;
   background: #123344;
   color: white;
+}
+
+@media (max-width: 520px) {
+  .host-transfers span { position:absolute; right:0; top:0; }
 }

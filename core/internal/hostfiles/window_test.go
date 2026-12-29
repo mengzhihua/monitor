@@ -25,6 +25,18 @@ func TestLargeDirectoryWindows(t *testing.T) {
 	if _, err := s.Run("list", nil); err == nil {
 		t.Fatal("legacy client silently got a partial list")
 	}
+	// A conflict check must cover names in every batch without exporting
+	// the whole directory or granting a path lookup outside this directory.
+	raw, err := s.Run("list", map[string]string{"check_names": `["04003.txt","absent","00000.txt"]`})
+	var occupied []Entry
+	if err != nil || json.Unmarshal(raw, &occupied) != nil || len(occupied) != 2 || occupied[0].Name != "04003.txt" || occupied[1].Name != "00000.txt" {
+		t.Fatalf("conflict check: %v %v", occupied, err)
+	}
+	for _, input := range []string{`["nested/item"]`, `[".monitor-trash"]`, `[".."]`, `["."]`, `[]`, `bad`} {
+		if _, err := s.Run("list", map[string]string{"check_names": input}); err == nil {
+			t.Fatalf("accepted invalid check: %s", input)
+		}
+	}
 	read := func(batch, focus string) directoryWindow {
 		raw, err := s.Run("list", map[string]string{"window": "1", "batch": batch, "focus": focus})
 		if err != nil {

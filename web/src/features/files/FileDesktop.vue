@@ -13,6 +13,10 @@ import DesktopWindow from './DesktopWindow.vue'
 import { appIcon, appKey, useDesktopApps } from './desktopApps'
 import type { DesktopCatalog, DesktopEntry, DesktopFolder, DesktopFiles, WorkspaceModuleHandle } from '../workspace/contracts'
 import type { Sample } from './analysis'
+import { activeTransfer, useHostTransfers, type HostTransfer, type CopySelection } from './transfers'
+
+const TransferCenter = defineAsyncComponent(() => import('./TransferCenter.vue'))
+const TransferDialog = defineAsyncComponent(() => import('./TransferDialog.vue'))
 
 const SpaceAnalyzer = defineAsyncComponent(() => import('./SpaceAnalyzer.vue'))
 type NasKey = ReturnType<typeof appKey>
@@ -30,17 +34,19 @@ const props = defineProps<{
   busy: boolean
   locateBlocked: boolean
   transferStatus: string
+  accountCheck?: string
   httpMode: boolean
 }>()
 const emit = defineEmits<{
   navigate: [node: NodeInfo | null, path: string[], trash?: boolean]
   locate: [node: NodeInfo, path: string[], file?: Sample | string]
   closeFiles: []
+  copied: [destination: string, directory: string]
   unpin: [item: DesktopShortcut]
   refresh: []
   exit: []
 }>()
-const apps = {
+const desktopTools = {
   files: { title: '文件管理', shortcut: '我的电脑', icon: 'computer', description: '在我的电脑中浏览和管理主机文件' },
   hosts: { title: '主机信息', shortcut: '主机信息', icon: 'server', description: '注册主机、连接状态与硬件配置' },
   recent: { title: '最近位置', shortcut: '最近位置', icon: 'history', description: '再次打开最近访问的主机目录' },
@@ -48,12 +54,33 @@ const apps = {
   diagnostics: { title: '文件诊断', shortcut: '文件诊断', icon: 'charts', description: '检查主机连接、目录和传输' },
   help: { title: '使用帮助', shortcut: '使用帮助', icon: 'info', description: '查看云桌面操作说明与快捷键' },
 } as const
+const apps = {
+  ...desktopTools,
+  transfers: { title: '传输任务', icon: 'rsync', description: '查看、取消和继续跨主机复制任务' },
+} as const
 const builtins: DesktopEntry[] = (Object.keys(apps) as (keyof typeof apps)[]).map(id => ({
   id, label: apps[id].title, description: apps[id].description, icon: apps[id].icon,
   group: '桌面工具', shortcut: 'builtin', open: () => activate(id),
 }))
 const { byKey, pins, pinned, toggle, error: pinError } = useDesktopApps(() => props.account, () => props.catalog.apps)
 const active = ref<Window>('desktop')
+const draft = ref<CopySelection>()
+const { jobs, pending, error: transferError, badge, reset: resetTransfers, update, submitted } = useHostTransfers(
+  () => !props.accountCheck && !!props.account, () => active.value === 'transfers',
+)
+function requestCopy(input: CopySelection) { draft.value = input }
+function showJob(job: HostTransfer) {
+  draft.value = undefined
+  submitted(job)
+  activate('transfers')
+}
+watch(jobs, (current, previous) => {
+  const runningIDs = new Set(previous.filter(activeTransfer).map(job => job.id))
+  for (const job of current) {
+    if (runningIDs.has(job.id) && !activeTransfer(job) && job.completed) emit('copied', job.to, job.directory)
+  }
+})
+const showingFiles = computed(() => active.value === 'files')
 const showingHosts = computed(() => active.value === 'hosts')
 const now = useHardwareClock()
 const running = ref<App[]>([])
@@ -118,6 +145,8 @@ function canLeave() {
 }
 function exit() { if (canLeave()) emit('exit') }
 function resetApplications() {
+  draft.value = undefined
+  resetTransfers()
   // Files and diagnostics have their own session reset handlers. Keep an
   // active one visible so the new account can resume from a clean view.
   const keep = active.value === 'files' || active.value === 'diagnostics' ? active.value : undefined
@@ -127,7 +156,11 @@ function resetApplications() {
   diagnosticLocation.value = undefined
   analysisLocation.value = undefined
 }
-watch(() => props.account, resetApplications)
+watch(() => props.account, () => {
+  resetApplications()
+  void update()
+})
+watch(() => props.accountCheck, check => { if (check) draft.value = undefined })
 watch(byKey, available => {
   // Revocation and plugin removal must unmount even minimized windows.
   for (const key of running.value) {
@@ -216,7 +249,7 @@ function analyzeLocation(node?: NodeInfo, path: string[] = []) {
   analysisLocation.value = node ? { nodeID: node.id, path: [...path] } : undefined
   activate('analysis')
 }
-function locate(node: NodeInfo, path: string[], file?: Sample) {
+function locate(node: NodeInfo, path: string[], file?: Sample | string) {
   if (props.locateBlocked) return
   activate('files')
   emit('locate', node, path, file)
@@ -226,7 +259,7 @@ function openTrash(node: NodeInfo) {
   activate('files')
   emit('navigate', node, [], true)
 }
-defineExpose({ canLeave, exit, openApp, resetApplications, showingHosts, showFiles: () => activate('files'), diagnoseLocation, analyzeLocation })
+defineExpose({ canLeave, requestCopy, showingFiles, exit, openApp, resetApplications, showingHosts, showFiles: () => activate('files'), diagnoseLocation, analyzeLocation })
 </script>
 
 <template>
@@ -244,7 +277,7 @@ defineExpose({ canLeave, exit, openApp, resetApplications, showingHosts, showFil
         桌面
       </button>
       <button
-        v-for="(app, id) in apps"
+        v-for="(app, id) in desktopTools"
         :key="id"
         :aria-current="active === id ? 'page' : undefined"
         @click="activate(id)"
@@ -278,7 +311,7 @@ defineExpose({ canLeave, exit, openApp, resetApplications, showingHosts, showFil
               <span class="app-art launcher-art"><AppIcon name="grid" :size="30" /></span>应用中心
             </button>
             <button
-              v-for="(app, id) in apps"
+              v-for="(app, id) in desktopTools"
               :key="id"
               @click="id === 'files' ? openLocation(null) : activate(id)"
             >
@@ -392,6 +425,8 @@ defineExpose({ canLeave, exit, openApp, resetApplications, showingHosts, showFil
             </li>
           </ul>
         </div>
+        <TransferCenter v-if="active === 'transfers'" :jobs="jobs" :pending="pending" :error="transferError"
+          :nodes="nodes" :blocked="locateBlocked" @locate="locate" @files="activate('files')" @update="update" />
         <FileDiagnostics v-if="running.includes('diagnostics')" v-show="active === 'diagnostics'"
           :key="diagnosticSession" :nodes="nodes" :location="diagnosticLocation" />
         <SpaceAnalyzer v-if="running.includes('analysis')" v-show="active === 'analysis'" :key="'analysis-' + analysisSession"
@@ -407,6 +442,8 @@ defineExpose({ canLeave, exit, openApp, resetApplications, showingHosts, showFil
           <p>在「应用中心」搜索应用，用图钉固定到桌面。容器、存储和下载等应用操作的是当前监控服务所在的本机，不会跟随文件浏览切换到远程主机。容器需要本机已有可访问的 Docker 或 Podman 运行时。在本机文件夹内打开「目录应用」，即可备份或下载到该目录。在远程主机目录中点「备份此目录」，备份和恢复都在该主机内完成。</p>
           <h4>打开主机文件</h4>
           <p>点击桌面的「我的电脑」，选择在线主机。可以双击文件夹进入，也可以选中项目后点「打开」。</p>
+          <h4>跨主机复制</h4>
+          <p>把文件拖到左侧另一台主机，或选中项目点「复制」，在底部点「选择目标主机」。也可以进入另一台主机的目标目录，点「跨主机粘贴」。也可用 Ctrl 或 ⌘ 配合 C、V。点桌面任务栏的双箭头查看「传输任务」。同名文件夹可整体保留两份或跳过。中断后点「继续复制」，已完成的项目会保留，未完成的文件从头复制。剪切仅限同一主机。</p>
           <h4>分析存储空间</h4>
           <p>在「空间分析」中选择主机，或在文件管理中点「分析此目录」。点击子目录可继续分析，点「定位」会打开文件所在目录并选中它。榜单按文件的逻辑大小和修改时间排列，报告不会自动删除文件。</p>
           <h4>在应用间切换</h4>
@@ -445,6 +482,9 @@ defineExpose({ canLeave, exit, openApp, resetApplications, showingHosts, showFil
             <span v-if="id === 'files' && active !== id && transferStatus" class="transfer-status">{{ transferStatus }}</span>
           </button>
         </div>
+        <button class="host-transfers" aria-label="查看传输任务" title="传输任务 · 跨主机复制" @click="activate('transfers')">
+          <AppIcon name="rsync" :size="19" /><span v-if="badge" :class="{ warning: badge === '!' }">{{ badge }}</span>
+        </button>
         <button v-if="httpMode" class="http-mode" title="当前通过 HTTP 明文传输，点此查看风险与关闭方法" @click="activate('help')">HTTP 明文</button>
         <button class="connections" aria-label="查看主机连接状态" @click="activate('hosts')">
           <i :class="{ live: online }" />
@@ -452,6 +492,7 @@ defineExpose({ canLeave, exit, openApp, resetApplications, showingHosts, showFil
         </button>
       </div>
     </div>
+    <TransferDialog v-if="draft" :draft="draft" :nodes="nodes" @close="draft = undefined" @submitted="showJob" />
   </div>
 </template>
 <style scoped src="./desktop.css"></style>

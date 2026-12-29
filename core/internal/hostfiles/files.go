@@ -12,9 +12,28 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 )
 
 const MaxBytes = 512 << 10
+
+// ErrBusy is only returned before a host file operation has started.
+var ErrBusy = errors.New("文件操作进行中，请重试")
+
+// WaitIfBusy yields to a short, competing operation. The Agent protocol
+// transports error text, so match only the exact pre-dispatch rejection.
+// Bound total waiting to 1.016 seconds; never retry an ambiguous failure.
+func WaitIfBusy(ctx context.Context, err error, attempt int) bool {
+	if err == nil || err.Error() != ErrBusy.Error() || attempt < 0 || attempt >= 7 || ctx.Err() != nil {
+		return false
+	}
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After((8 * time.Millisecond) << attempt):
+		return ctx.Err() == nil
+	}
+}
 
 type Entry struct {
 	Name     string `json:"name"`
@@ -51,6 +70,10 @@ func (s *Store) Close() {
 func reservedName(name string) bool {
 	return name == trashName || name == backupName || name == versionName || strings.HasPrefix(name, stagePrefix)
 }
+
+// ValidPath checks desktop-relative names before dispatch to either host.
+// RunContext also validates and confines each operation on the owning host.
+func ValidPath(path string) bool { return valid(path) }
 
 func valid(path string) bool {
 	for part := range strings.SplitSeq(path, "/") {
@@ -110,7 +133,7 @@ func (s *Store) RunContext(ctx context.Context, action string, args map[string]s
 		return s.usage()
 	}
 	if !s.mu.TryLock() {
-		return nil, errors.New("文件操作进行中，请重试")
+		return nil, ErrBusy
 	}
 	defer s.mu.Unlock()
 	if s.closed {
@@ -180,6 +203,9 @@ func (s *Store) RunContext(ctx context.Context, action string, args map[string]s
 		}
 		if !st.IsDir() {
 			return nil, errors.New("请选择目录")
+		}
+		if names := args["check_names"]; names != "" {
+			return checkNames(ctx, root, path, names)
 		}
 		dir, err := root.Open(path)
 		if err != nil {

@@ -118,7 +118,7 @@ func (s *Store) replaceFile(root *os.Root, path string, data []byte, version, mo
 		if err != nil {
 			return err
 		}
-		if !st.Mode().IsRegular() || st.Size() > maxTransfer {
+		if !st.Mode().IsRegular() || st.Size() > MaxTransfer {
 			return errors.New("版本内容无效")
 		}
 		file, err = root.Open(version)
@@ -209,7 +209,7 @@ func versionPrefix(path string) string {
 }
 
 func snapshotVersion(root *os.Root, path string, info os.FileInfo) (string, error) {
-	if info.Size() > maxTransfer {
+	if info.Size() > MaxTransfer {
 		return "", errors.New("文件超过版本保留上限")
 	}
 	if err := root.Mkdir(versionName, 0700); err != nil && !errors.Is(err, os.ErrExist) {

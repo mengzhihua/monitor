@@ -16,6 +16,7 @@ import type { NodeInfo } from '../../api/hub/types'
 import { auth } from '../../api/auth'
 import { ApiError, send } from '../../api/transport'
 import { disconnected, fileMessage } from './fileErrors'
+import { hostID } from './transfers'
 
 import { shortcutKey, useDesktopShortcuts, type DesktopShortcut } from './desktopShortcuts'
 import { useFileFavorites } from './favorites'
@@ -102,6 +103,11 @@ const layout = ref<'grid' | 'list'>(
 )
 const icons = ref(sessionStorage.getItem('monitor.files.icons') === 'small' ? 'small' : 'large')
 const notice = ref('')
+const folderChanged = ref(false)
+function markCopied(destination: string, directory: string) {
+  const node = place.value.node
+  if (node && !place.value.trash && hostID(node) === destination && filePath() === directory) folderChanged.value = true
+}
 type FileClipboard = {
   op: 'copy' | 'cut'
   node: string
@@ -112,14 +118,17 @@ type FileClipboard = {
 }
 const clip = ref<FileClipboard | null>(null)
 let clipboardLifetime = new AbortController()
+const sameHost = computed(() => !!place.value.node && clip.value?.node === hostID(place.value.node))
+const canPaste = computed(() => !!place.value.node && !place.value.trash && (sameHost.value || clip.value?.op === 'copy'))
 const clipboardHint = computed(() => {
   const source = clip.value
   if (!source) return ''
   if (source.pasting) return '正在等待主机确认粘贴结果'
-  const copied = source.node === nodeKey() && source.copiedByDestination.get(filePath())
+  const copied = sameHost.value && source.copiedByDestination.get(filePath())
   if (copied) return `本目录已复制 ${copied}/${source.paths.length} 项，再次粘贴可继续`
   const label = source.op === 'cut' ? '已剪切' : '已复制'
-  const destination = source.node === nodeKey() ? '打开目标目录后粘贴' : '返回该主机后可粘贴'
+  const destination = sameHost.value ? '打开目标目录后粘贴' : source.op === 'copy'
+    ? '进入目标主机的目录后粘贴' : '剪切仅限同一主机'
   return `${label}「${source.hostname}」的 ${source.paths.length} 项，${destination}`
 })
 const copyValue = ref('')
@@ -133,6 +142,7 @@ const busy = ref(false)
 const uploader = ref<HTMLInputElement>()
 const dialog = ref<HTMLDialogElement>()
 const windowDialog = ref<HTMLDialogElement>()
+const pane = ref<HTMLElement>()
 const dialogTitles = {
   mkdir: '新建文件夹', mkfile: '新建文件', rename: '重命名', uploadAs: '换名上传',
   delete: '删除项目', share: '分享', copyPath: '复制路径', replaceDownload: '替换下载任务',
@@ -159,6 +169,9 @@ const address = ref('')
 type Submenu = 'create' | 'more' | 'apps'
 const menu = ref<{ x: number; y: number; name: string; submenu?: Submenu } | null>(null)
 const dropping = ref(false)
+const finePointer = matchMedia('(pointer: fine)').matches
+const dragging = shallowRef<{ from: string; paths: string[] }>()
+const dragTarget = ref<string>()
 const progress = ref<{ label: string; percent: number | null }>()
 const uploading = ref(false)
 type PausedUpload = {
@@ -412,6 +425,8 @@ async function call<T>(action: string, args: Record<string, string>, signal = co
   return callOn<T>(node, action, args, signal)
 }
 function reset() {
+  folderChanged.value = false
+  endDrag()
   epoch++
   controller.abort()
   controller = new AbortController()
@@ -558,6 +573,9 @@ function go(node: NodeInfo | null, path: string[] = [], trash = false) {
   }
   pushLocation(newPlace(node, path, trash))
   readLocation()
+  void nextTick(() => {
+    if (document.activeElement === document.body && desktop.value?.showingFiles) pane.value?.focus({ preventScroll: true })
+  })
 }
 function openTrash() {
   if (!place.value.node) return
@@ -699,6 +717,25 @@ function backFromMenu() {
     menu.value = null
   }
 }
+function onClipboardKey(event: KeyboardEvent) {
+  if (event.defaultPrevented || props.accountCheck || !desktop.value?.showingFiles || menu.value ||
+      !(event.target instanceof HTMLElement) || event.target.closest('dialog') !== windowDialog.value ||
+      event.target.closest('input,textarea,select,[contenteditable]')) return
+  if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && !event.repeat &&
+      place.value.node && !place.value.trash && !busy.value && !window.getSelection()?.toString()) {
+    const key = event.key.toLowerCase()
+    if ((key === 'c' || key === 'x') && selection.value.length) {
+      event.preventDefault()
+      remember(key === 'c' ? 'copy' : 'cut')
+      return
+    }
+    if (key === 'v' && canPaste.value) {
+      event.preventDefault()
+      void paste()
+      return
+    }
+  }
+}
 function onPaneKey(event: KeyboardEvent) {
   const tag = (event.target as HTMLElement).tagName
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
@@ -732,15 +769,56 @@ function nodeKey() {
 function remember(op: 'copy' | 'cut') {
   if (!selection.value.length || !place.value.node) return
   clip.value = {
-    op, node: nodeKey(), hostname: place.value.node.hostname,
+    op, node: hostID(place.value.node), hostname: place.value.node.hostname,
     paths: selection.value.map(entryPath), copiedByDestination: new Map(), pasting: false,
   }
   notice.value = ''
   menu.value = null
 }
+const otherHosts = computed(() => !!place.value.node && nodes.value.some(n => n.id !== place.value.node?.id && !n.replica))
+function endDrag() {
+  dragging.value = undefined
+  dragTarget.value = undefined
+  dropping.value = false
+}
+function startDrag(event: DragEvent, entry: Entry) {
+  const node = place.value.node
+  if (!event.dataTransfer || !node || node.replica || place.value.trash || busy.value) return event.preventDefault()
+  // Paths stay inside this window. A drag from another page or the OS
+  // cannot select content or authorize a transfer by supplying a payload.
+  event.dataTransfer.clearData()
+  event.dataTransfer.setData('application/x-monitor-selection', 'copy')
+  event.dataTransfer.effectAllowed = 'copy'
+  const paths = picked.value.has(entryKey(entry)) ? selection.value.map(entryPath) : [entryPath(entry)]
+  dragging.value = { from: hostID(node), paths }
+}
+function dragOverHost(event: DragEvent, node: NodeInfo) {
+  const id = hostID(node)
+  const accept = dragging.value && dragging.value.from !== id && !node.replica && node.status !== 'offline'
+  dragTarget.value = accept ? id : undefined
+  if (event.dataTransfer) event.dataTransfer.dropEffect = accept ? 'copy' : 'none'
+}
+function dropOnHost(event: DragEvent, node: NodeInfo) {
+  const source = dragging.value
+  endDrag()
+  if (!source || event.dataTransfer?.getData('application/x-monitor-selection') !== 'copy' ||
+      source.from === hostID(node) || node.replica || node.status === 'offline' || props.accountCheck || busy.value) return
+  desktop.value?.requestCopy({ ...source, to: hostID(node) })
+}
+function chooseDestination(paths: string[]) {
+  if (!place.value.node || busy.value || !paths.length) return
+  menu.value = null
+  desktop.value?.requestCopy({ from: hostID(place.value.node), paths: [...paths] })
+}
 function paste() {
   const saved = clip.value
-  if (!saved || saved.pasting || saved.node !== nodeKey() || !place.value.node) return
+  if (!saved || saved.pasting || !canPaste.value || !place.value.node || busy.value) return
+  if (!sameHost.value) {
+    desktop.value?.requestCopy({
+      from: saved.node, to: hostID(place.value.node), paths: [...saved.paths], directory: filePath(),
+    })
+    return
+  }
   return runBatch(saved.op === 'cut' ? 'move' : 'copy', saved.paths, saved)
 }
 function selectRemainingDeletes(paths: string[]) {
@@ -1377,7 +1455,7 @@ onBeforeUnmount(() => {
 
 <template>
   <Teleport to="body"
-    ><dialog ref="windowDialog" class="explorer" @pointerdown.capture="dismissOutsideMenu" @cancel.prevent="desktop?.exit()" aria-label="文件管理">
+    ><dialog ref="windowDialog" class="explorer" @keydown="onClipboardKey" @pointerdown.capture="dismissOutsideMenu" @cancel.prevent="desktop?.exit()" aria-label="文件管理">
       <p v-if="accountCheck" class="account-check" role="status">
         <template v-if="accountCheck === 'failed'">
           暂时无法验证当前账号，云桌面已暂停。<button @click="emit('sessionChanged')">重新验证</button>
@@ -1385,8 +1463,8 @@ onBeforeUnmount(() => {
         <template v-else>正在确认当前账号及云桌面权限…</template>
       </p>
       <FileDesktop v-show="!accountCheck" ref="desktop" :catalog="catalog" :account="account" :http-mode="httpMode" :nodes="nodes" :recent="recentHosts" :shortcuts="shortcuts" :shortcut-error="shortcutError" @unpin="setPinned($event, false)" :busy="busy || downloading" :inventory-error="inventoryError" :loading="loadingNodes"
-        :transfer-status="transferStatus" :locate-blocked="busy || !!pausedUpload" @locate="locate"
-        @refresh="loadNodes" @navigate="go" @close-files="closeFiles" @exit="$emit('close')">
+        :transfer-status="transferStatus" :account-check="accountCheck" :locate-blocked="busy || !!pausedUpload" @locate="locate"
+        @refresh="loadNodes" @copied="markCopied" @navigate="go" @close-files="closeFiles" @exit="$emit('close')">
       <aside class="rail">
         <h1><AppIcon name="files" :size="23" /> 文件管理</h1>
         <p class="group">位置</p>
@@ -1397,8 +1475,9 @@ onBeforeUnmount(() => {
           v-for="n in nodes"
           :key="n.id"
           class="side-host"
-          :class="{ active: place.node?.id === n.id && !place.path.length && !place.trash }"
+          :class="{ active: place.node?.id === n.id && !place.path.length && !place.trash, 'drop-target': dragTarget === hostID(n) }"
           :disabled="n.status === 'offline'"
+          @dragover.prevent="dragOverHost($event, n)" @dragleave="dragTarget = undefined" @drop.prevent="dropOnHost($event, n)"
           @click="go(n)"
         >
           <AppIcon name="server" :size="15" />{{ n.hostname }}
@@ -1500,7 +1579,7 @@ onBeforeUnmount(() => {
               <button v-if="picked.size" :disabled="busy" @click="clearSelection">清除选择</button>
               <button v-if="selection.length" :disabled="busy" @click="remember('copy')">复制</button>
               <button v-if="selection.length" :disabled="busy" @click="remember('cut')">剪切</button>
-              <button v-if="clip && clip.node === nodeKey()" :disabled="busy || clip.pasting" @click="paste">粘贴</button>
+              <button v-if="clip && canPaste" :disabled="busy || clip.pasting" @click="paste">{{ sameHost ? '粘贴' : '跨主机粘贴' }}</button>
               <button v-if="selection.length" :disabled="busy" @click="pack">压缩</button>
               <button v-if="selection.length === 1 && isZip(selected)" :disabled="busy" @click="act('unzip', { path: entryPath(selection[0]!), dest: parentPath(entryPath(selection[0]!)) })">解压</button>
               <button :disabled="busy" @click="share">分享</button>
@@ -1617,12 +1696,13 @@ onBeforeUnmount(() => {
         </div>
         <div class="body">
           <div
+            ref="pane"
             class="pane"
             :class="{ dropping }"
             tabindex="0"
-            @dragover.prevent="dropping = true"
+            @dragover.prevent="dropping = !dragging"
             @dragleave="dropping = false"
-            @drop.prevent="dropFiles($event.dataTransfer?.files)"
+            @drop.prevent="dragging ? endDrag() : dropFiles($event.dataTransfer?.files)"
             @click="onPaneClick"
             @contextmenu="showMenu($event)"
             @keydown="onPaneKey"
@@ -1684,6 +1764,8 @@ onBeforeUnmount(() => {
                 class="item"
                 :class="{ chosen: picked.has(entryKey(f)), row: layout === 'list' }"
                 :aria-pressed="picked.has(entryKey(f))"
+                :draggable="finePointer && otherHosts && !place.trash && !busy && !place.node?.replica && f.kind !== 'other'"
+                @dragstart="startDrag($event, f)" @dragend="endDrag"
                 @click.stop="choose(f, $event)"
                 @dblclick.stop="open(f)"
                 @contextmenu.stop="showMenu($event, f)"
@@ -1735,6 +1817,7 @@ onBeforeUnmount(() => {
                 <button v-if="place.node?.local" :disabled="busy" @click="folderApp('downloads', filePath())">从网址下载到此处</button>
               </template>
               <template v-else-if="menu.submenu === 'more'">
+                <button v-if="otherHosts && selection.length" :disabled="busy" @click="chooseDestination(selection.map(entryPath))">复制到其他主机</button>
                 <button v-if="selection.length" :disabled="busy" @click="menu = null; pack()">压缩</button>
                 <button v-if="menuEntry?.kind === 'folder'" :disabled="busy" @click="folderApp('backups', entryPath(menuEntry))">备份此文件夹</button>
                 <button @click="copyPath(menuEntry)">复制路径</button>
@@ -1748,7 +1831,7 @@ onBeforeUnmount(() => {
                 </button>
                 <button v-if="selection.length" :disabled="busy" @click="remember('copy')">复制</button>
                 <button v-if="selection.length" :disabled="busy" @click="remember('cut')">剪切</button>
-                <button v-if="clip && clip.node === nodeKey()" :disabled="busy || clip.pasting" @click="menu = null; paste()">粘贴</button>
+                <button v-if="clip && canPaste" :disabled="busy || clip.pasting" @click="menu = null; paste()">{{ sameHost ? '粘贴' : '跨主机粘贴' }}</button>
                 <button v-if="menuEntry" :disabled="busy" @click="runMenuAction('rename')">重命名</button>
                 <button v-if="menuEntry && selection.length" :disabled="busy || downloading" @click="runMenuAction('download')">{{ selection.length > 1 || menuEntry.kind !== 'file' ? '打包下载' : '下载' }}</button>
                 <button v-if="isZip(menuEntry)" :disabled="busy" @click="runMenuAction('unzip')">解压</button>
@@ -1810,7 +1893,13 @@ onBeforeUnmount(() => {
           <span v-if="meter" class="meter" role="progressbar" :aria-label="meter.label" :aria-valuenow="meter.percent ?? undefined" aria-valuemin="0" aria-valuemax="100"
             ><i v-if="meter.percent != null" :style="{ width: meter.percent + '%' }"
           /></span>
-          <span v-else-if="notice || clipboardHint">{{ notice || clipboardHint }}</span>
+          <span v-else-if="dragging">将 {{ dragging.paths.length }} 项拖到左侧其他主机，松开后选择目标目录</span>
+          <button v-else-if="folderChanged" :disabled="busy || !!pausedUpload || !!readRequest" @click="refresh()">已复制到此处，刷新目录</button>
+          <span v-else-if="notice || clipboardHint" class="clipboard-hint">
+            {{ notice || clipboardHint }}
+            <button v-if="otherHosts && sameHost && !place.trash && clip?.op === 'copy'" :disabled="busy || clip.pasting"
+              @click="chooseDestination(clip.paths)">选择目标主机</button>
+          </span>
           <button v-if="selected && selected.kind !== 'other'" class="open-entry" :disabled="busy" @click="open(selected)">
             <span :title="selected.name">打开 {{ selected.name }}</span>
           </button>

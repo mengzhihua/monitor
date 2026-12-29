@@ -18,18 +18,19 @@ const internalPrefix = "github.com/mengzhihua/monitor/core/internal/"
 // libraries, but must not reach into another Monitor domain. New cross-domain
 // dependencies require an explicit review here instead of growing invisibly.
 var dependencies = map[string]string{
-	"api":     "accounts advisor afpinv aianalysis audit avahi avinv baninv certinv collect config containers cupsinv ddns dhcpinv dlnainv dnsd downloads firewall ftpinv health hostfiles hostinfo hostshell hub ingest iscsi ldapinv library lockinv mailinv netinfo ntpinv operations plugins proxyinv quotainv radiusinv registry resmon rsyncd scheduler sharesvc sla snaps snmpinv sshinv storage stream sysloginv telnetinv tftpinv tsdb ups vpninv webdavinv",
-	"collect": "diskhealth ingest kafka preprocess registry tsdb",
-	"config":  "collect export health hostshell plugins sla",
-	"export":  "kafka registry",
-	"health":  "registry tsdb",
-	"hub":     "health registry stream tsdb",
-	"ingest":  "registry",
-	"plugins": "registry",
-	"sla":     "health",
-	"storage": "diskhealth",
-	"stream":  "collect health hostfiles registry tsdb",
-	"trapper": "registry",
+	"api":          "accounts advisor afpinv aianalysis audit avahi avinv baninv certinv collect config containers cupsinv ddns dhcpinv dlnainv dnsd downloads filetransfer firewall ftpinv health hostfiles hostinfo hostshell hub ingest iscsi ldapinv library lockinv mailinv netinfo ntpinv operations plugins proxyinv quotainv radiusinv registry resmon rsyncd scheduler sharesvc sla snaps snmpinv sshinv storage stream sysloginv telnetinv tftpinv tsdb ups vpninv webdavinv",
+	"collect":      "diskhealth ingest kafka preprocess registry tsdb",
+	"config":       "collect export health hostshell plugins sla",
+	"export":       "kafka registry",
+	"filetransfer": "hostfiles",
+	"health":       "registry tsdb",
+	"hub":          "health registry stream tsdb",
+	"ingest":       "registry",
+	"plugins":      "registry",
+	"sla":          "health",
+	"storage":      "diskhealth",
+	"stream":       "collect health hostfiles registry tsdb",
+	"trapper":      "registry",
 }
 
 func allowed(from, to string) bool {
@@ -91,12 +92,12 @@ func TestInternalDependencies(t *testing.T) {
 }
 
 func TestDependencyPolicyRejectsInversions(t *testing.T) {
-	for _, pair := range [][2]string{{"health", "api"}, {"health", "config"}, {"tsdb", "health"}, {"registry", "collect"}, {"operations", "api"}, {"collect", "storage"}, {"storage", "collect"}, {"diskhealth", "storage"}, {"newdomain", "api"}} {
+	for _, pair := range [][2]string{{"health", "api"}, {"health", "config"}, {"tsdb", "health"}, {"registry", "collect"}, {"operations", "api"}, {"collect", "storage"}, {"storage", "collect"}, {"diskhealth", "storage"}, {"hostfiles", "filetransfer"}, {"filetransfer", "api"}, {"filetransfer", "hub"}, {"newdomain", "api"}} {
 		if allowed(pair[0], pair[1]) {
 			t.Errorf("inverted dependency allowed: %v", pair)
 		}
 	}
-	for _, pair := range [][2]string{{"health", "tsdb"}, {"api", "health"}, {"collect", "registry"}, {"hub", "stream"}} {
+	for _, pair := range [][2]string{{"health", "tsdb"}, {"api", "health"}, {"collect", "registry"}, {"hub", "stream"}, {"api", "filetransfer"}, {"filetransfer", "hostfiles"}} {
 		if !allowed(pair[0], pair[1]) {
 			t.Errorf("valid dependency rejected: %v", pair)
 		}

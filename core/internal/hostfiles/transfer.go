@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-const maxTransfer = 128 << 20
+const MaxTransfer = 128 << 20
 const stagePrefix = ".monitor-upload-"
 
 // Keep one in-progress upload per host. Its directory handle stays anchored
@@ -44,7 +44,7 @@ func (s *Store) transfer(root *os.Root, action, path string, args map[string]str
 		if err != nil {
 			return nil, err
 		}
-		if !st.Mode().IsRegular() || st.Size() > maxTransfer || off > st.Size() {
+		if !st.Mode().IsRegular() || st.Size() > MaxTransfer || off > st.Size() {
 			return nil, errors.New("不支持的文件类型或大小")
 		}
 		f, err := root.Open(path)
@@ -60,7 +60,7 @@ func (s *Store) transfer(root *os.Root, action, path string, args map[string]str
 			return nil, errors.New("文件已变化，请重新下载")
 		}
 		size := actual.Size()
-		if size > maxTransfer || off > size {
+		if size > MaxTransfer || off > size {
 			return nil, errors.New("文件已变化，请重新下载")
 		}
 		id, err := downloadFileID(f, actual)
@@ -89,7 +89,7 @@ func (s *Store) transfer(root *os.Root, action, path string, args map[string]str
 			return nil, errors.New("此主机有上传任务正在进行")
 		}
 		size, err := strconv.ParseInt(args["size"], 10, 64)
-		if err != nil || size <= MaxBytes || size > maxTransfer {
+		if err != nil || size <= MaxBytes || size > MaxTransfer {
 			return nil, errors.New("文件大小超出范围")
 		}
 		dir, err := root.OpenRoot(filepath.Dir(path))
