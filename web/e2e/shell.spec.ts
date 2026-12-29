@@ -1,9 +1,10 @@
 import { expect, test, type Page } from '@playwright/test'
+import { openTool, openTools } from './mobile-navigation'
+
 async function openShell(page:Page) {
  await page.goto('/?token=browser-admin-token')
  await expect(page.locator('header')).toContainText('browser-test')
- if (await page.getByRole('button',{name:'更多',exact:true}).isVisible()) await page.getByRole('button',{name:'更多',exact:true}).click()
- await page.getByRole('button',{name:'WebShell',exact:true}).click()
+ await openTool(page, '诊断分析', 'WebShell 主机终端')
  const panel=page.getByRole('region',{name:'WebShell 主机终端'});await expect(panel.getByLabel('连接目标')).toHaveValue('browser-local-shell');return panel
 }
 test('real local WebShell requires an explicit connection and executes in a PTY',async({page},info)=>{
@@ -31,8 +32,7 @@ test('real local WebShell requires an explicit connection and executes in a PTY'
 test('closing releases the real WebSocket and reopening does not reconnect',async({page})=>{
  const panel=await openShell(page);await panel.getByRole('checkbox').check();await panel.getByRole('button',{name:'连接终端',exact:true}).click();await expect(panel.getByText('已连接',{exact:true})).toBeVisible()
  await panel.getByRole('button',{name:'关闭 WebShell'}).click();await expect(panel).toHaveCount(0)
- if(await page.getByRole('button',{name:'更多',exact:true}).isVisible())await page.getByRole('button',{name:'更多',exact:true}).click()
- await page.getByRole('button',{name:'WebShell',exact:true}).click();await expect(panel.getByText('未连接',{exact:true})).toBeVisible();await expect(panel.getByRole('checkbox')).not.toBeChecked()
+ await openTool(page, '诊断分析', 'WebShell 主机终端');await expect(panel.getByText('未连接',{exact:true})).toBeVisible();await expect(panel.getByRole('checkbox')).not.toBeChecked()
  await panel.getByRole('checkbox').check();await panel.getByRole('button',{name:'连接终端',exact:true}).click();await expect(panel.getByText('已连接',{exact:true})).toBeVisible()
 })
 test('SSH credentials are ephemeral and host-key failures are clear',async({page})=>{
@@ -42,7 +42,7 @@ test('SSH credentials are ephemeral and host-key failures are clear',async({page
  let credential='';await page.routeWebSocket('**/api/v1/shell/connect',socket=>socket.onMessage(message=>{
   const data=JSON.parse(String(message));if(data.type==='connect'){credential=data.password;socket.send(JSON.stringify({type:'error',message:'SSH authentication or host key validation failed'}));socket.close()}
  }))
- await page.goto('/?token=browser-admin-token');if(await page.getByRole('button',{name:'更多',exact:true}).isVisible())await page.getByRole('button',{name:'更多',exact:true}).click();await page.getByRole('button',{name:'WebShell',exact:true}).click()
+ await page.goto('/?token=browser-admin-token');await openTool(page, '诊断分析', 'WebShell 主机终端')
  const panel=page.getByRole('region',{name:'WebShell 主机终端'});await panel.getByLabel('SSH 密码',{exact:true}).fill('temporary-ssh-secret');await panel.getByRole('checkbox').check();await panel.getByRole('button',{name:'连接终端',exact:true}).click()
  await expect(panel.getByRole('alert')).toContainText('指纹校验失败');expect(credential).toBe('temporary-ssh-secret');await expect(panel.getByLabel('SSH 密码',{exact:true})).toHaveValue('')
  const storage=await page.evaluate(()=>JSON.stringify({session:{...sessionStorage},local:{...localStorage}}));expect(storage).not.toContain('temporary-ssh-secret')
@@ -50,14 +50,14 @@ test('SSH credentials are ephemeral and host-key failures are clear',async({page
 test('disabled configuration and 320px layout remain usable without connecting',async({page},info)=>{
  await page.setViewportSize({width:320,height:780})
  await page.route('**/api/v1/shell/targets',r=>r.fulfill({json:{enabled:false,secure:true,audit_enabled:true,targets:[]}}))
- await page.goto('/?token=browser-admin-token');await page.getByRole('button',{name:'更多',exact:true}).click();await page.getByRole('button',{name:'WebShell',exact:true}).click()
+ await page.goto('/?token=browser-admin-token');await openTool(page, '诊断分析', 'WebShell 主机终端')
  const panel=page.getByRole('region',{name:'WebShell 主机终端'});await expect(panel.getByRole('button',{name:'连接终端',exact:true})).toBeDisabled();await panel.locator('summary').click();await expect(panel).toContainText('enabled: true');expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
  await panel.scrollIntoViewIfNeeded();await page.screenshot({path:info.outputPath('webshell-320.png'),scale:'css'})
 })
 test('shared token and viewer cannot open WebShell',async({page,request})=>{
  for (const token of ['browser-viewer-token','browser-test-token','browser-operator-token']) {
   await page.goto('/?token='+token);await expect(page.locator('header')).toContainText('browser-test')
-  if(await page.getByRole('button',{name:'更多',exact:true}).isVisible())await page.getByRole('button',{name:'更多',exact:true}).click()
+  await openTools(page, '诊断分析')
   await expect(page.getByRole('button',{name:'WebShell',exact:true})).toHaveCount(0)
   const resp=await request.get('/api/v1/shell/targets',{headers:{Authorization:'Bearer '+token}});expect(resp.status()).toBe(403)
  }
@@ -78,14 +78,12 @@ test('target users whitelist hides restricted shells from other admins',async({p
  const ticket=await request.post('/api/v1/shell/tickets',{headers:{Authorization:'Bearer browser-admin-b-token','Content-Type':'application/json',Origin:baseURL!},data:{target:'browser-admin-only-shell'}})
  expect(ticket.status()).toBe(404)
  await page.goto('/?token=browser-admin-b-token')
- if(await page.getByRole('button',{name:'更多',exact:true}).isVisible())await page.getByRole('button',{name:'更多',exact:true}).click()
- await page.getByRole('button',{name:'WebShell',exact:true}).click()
+ await openTool(page, '诊断分析', 'WebShell 主机终端')
  const panel=page.getByRole('region',{name:'WebShell 主机终端'})
  await expect(panel.getByLabel('连接目标')).toHaveValue('browser-local-shell')
  await expect(panel.locator('option[value="browser-admin-only-shell"]')).toHaveCount(0)
  await page.goto('/?token=browser-admin-token')
- if(await page.getByRole('button',{name:'更多',exact:true}).isVisible())await page.getByRole('button',{name:'更多',exact:true}).click()
- await page.getByRole('button',{name:'WebShell',exact:true}).click()
+ await openTool(page, '诊断分析', 'WebShell 主机终端')
  const allowedPanel=page.getByRole('region',{name:'WebShell 主机终端'})
  await allowedPanel.getByLabel('连接目标').selectOption('browser-admin-only-shell')
  await expect(allowedPanel.getByLabel('连接目标')).toHaveValue('browser-admin-only-shell')
