@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Route } from '@playwright/test'
-import { openTools, workspace } from './mobile-navigation'
+import { openTool, workspace } from './mobile-navigation'
 
 const node = { id: 'node-a', hostname: 'node-a', os: 'linux', arch: 'amd64', version: 'test', status: 'live', local: false,
   first_seen: 1, last_seen: 100, charts_count: 0, alarms: { warning: 0, critical: 0 } }
@@ -28,14 +28,6 @@ async function fixture(page: Page, read?: (route: Route, url: URL) => Promise<bo
     await route.fulfill({ json: replies[url.pathname] ?? {} })
   })
 }
-async function openTool(page: Page, title: string) {
-  if (await page.evaluate(() => matchMedia('(max-width: 760px)').matches)) {
-    await openTools(page)
-    await page.getByRole('dialog', { name: '更多功能', exact: true }).getByTitle(title, { exact: true }).click()
-    return
-  }
-  await page.getByTitle(title, { exact: true }).click()
-}
 
 test('a slow node drill cannot replace a newer workspace or discard its config draft', async ({ page }) => {
   const pending = gate()
@@ -50,7 +42,7 @@ test('a slow node drill cannot replace a newer workspace or discard its config d
   await page.goto('/?view=nodes&token=browser-test-token')
   await page.getByRole('button', { name: '查看指标', exact: true }).click()
   await expect.poll(() => started).toBe(true)
-  await openTool(page, '配置：本机与节点')
+  await openTool(page, '系统与设备', '配置：本机与节点')
   const area = page.getByLabel('本机配置内容')
   await area.fill('global:\n  hostname: keep-this-draft\n')
   const completed = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/functions' && new URL(response.url()).searchParams.get('node') === node.id)
@@ -133,9 +125,9 @@ test('rejecting browser back preserves the history entries and the unsaved draft
   await fixture(page)
   await page.goto('/?view=charts&token=browser-test-token')
   await expect(page.locator('.metrics-workspace')).toBeVisible()
-  await openTool(page, '日志')
+  await openTool(page, '诊断分析', '日志')
   await expect(page.getByRole('heading', { name: /^日志/ })).toBeVisible()
-  await openTool(page, '配置：本机与节点')
+  await openTool(page, '系统与设备', '配置：本机与节点')
   const area = page.getByLabel('本机配置内容')
   await area.fill('global:\n  hostname: history-draft\n')
   let prompts = 0
@@ -196,7 +188,7 @@ test('a failed chunk from an abandoned module cannot replace the current workspa
   })
   await page.goto('/?view=charts&token=browser-test-token')
   await expect(page.locator('.metrics-workspace')).toBeVisible()
-  await openTool(page, '日志')
+  await openTool(page, '诊断分析', '日志')
   await expect.poll(() => requested).toBe(true)
   await workspace(page, 'charts')
   await expect(page.locator('.metrics-workspace')).toBeVisible()

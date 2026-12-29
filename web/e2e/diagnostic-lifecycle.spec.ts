@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Route } from '@playwright/test'
-import { openTools } from './mobile-navigation'
+import { openTool } from './mobile-navigation'
 
 const nodeIDs = ['node-a', 'node-b']
 async function hub(page: Page) {
@@ -17,10 +17,6 @@ async function hub(page: Page) {
   await page.route('**/api/v1/alarms?*', route => route.fulfill({ json: { alarms: {} } }))
   await page.route('**/api/v1/hub/spaces*', route => route.fulfill({ json: { spaces: [] } }))
   await page.route('**/api/v1/hub/rooms*', route => route.fulfill({ json: { rooms: [] } }))
-}
-async function openTool(page: Page, title: string) {
-  await openTools(page)
-  await page.getByTitle(title, { exact: true }).click()
 }
 async function selectNode(page: Page, hostname: string) {
   await page.getByTitle('节点', { exact: true }).click()
@@ -44,7 +40,7 @@ async function templates(page: Page) {
   await page.route('**/api/v1/hub/templates', route => route.fulfill({ json: { templates: [] } }))
   await page.route('**/api/v1/hub/inventory', route => route.fulfill({ json: { inventory: Object.fromEntries(nodeIDs.map(id => [id, inventory(id)])) } }))
   await page.goto('/?view=charts&token=browser-test-token')
-  await openTool(page, 'Zabbix 模板 / 主机组 / 资产')
+  await openTool(page, '节点与告警', 'Zabbix 模板 / 主机组 / 资产')
   return page.getByRole('region', { name: '模板与资产', exact: true })
 }
 
@@ -68,7 +64,7 @@ test('template edits preserve nested rule fields and use the saved revision on r
     return route.fulfill({ json: current })
   })
   await page.goto('/?view=charts&token=browser-test-token')
-  await openTool(page, 'Zabbix 模板 / 主机组 / 资产')
+  await openTool(page, '节点与告警', 'Zabbix 模板 / 主机组 / 资产')
   const panel = page.getByRole('region', { name: '模板与资产', exact: true })
   for (const text of ['first edit', 'second edit']) {
     await panel.getByRole('button', { name: '编辑', exact: true }).click()
@@ -92,7 +88,7 @@ test('templates without assignment metadata can add a label selector', async ({ 
     return route.fulfill({ json: { ...saved, updated: 3 } })
   })
   await page.goto('/?view=charts&token=browser-test-token')
-  await openTool(page, 'Zabbix 模板 / 主机组 / 资产')
+  await openTool(page, '节点与告警', 'Zabbix 模板 / 主机组 / 资产')
   const panel = page.getByRole('region', { name: '模板与资产', exact: true })
   await panel.getByRole('button', { name: '编辑', exact: true }).click()
   await panel.getByRole('button', { name: '+ 标签匹配', exact: true }).click()
@@ -187,7 +183,7 @@ for (const diagnostic of ['logs', 'weights', 'contexts'] as const) {
     })
     await page.goto('/?view=charts&token=browser-test-token&node=node-a')
     await expect(page.locator('.node-select-btn')).toContainText('agent-one')
-    await openTool(page, { logs: '日志', weights: '异常顾问 / 关联分析', contexts: 'Context 总览' }[diagnostic])
+    await openTool(page, '诊断分析', { logs: '日志', weights: '异常顾问 / 关联分析', contexts: 'Context 总览' }[diagnostic])
     await expect.poll(() => seen).toContain('node-a')
     await selectNode(page, 'agent-two')
     await expect.poll(() => seen).toContain('node-b')
@@ -210,7 +206,7 @@ test('correlation method changes do not accept a slower previous response', asyn
     return route.fulfill({ json })
   })
   await page.goto('/?view=charts&token=browser-test-token')
-  await openTool(page, '异常顾问 / 关联分析')
+  await openTool(page, '诊断分析', '异常顾问 / 关联分析')
   const panel = page.getByRole('region', { name: '关联分析', exact: true })
   await expect.poll(() => initialRequested).toBe(true)
   await panel.getByLabel('关联分析方法').selectOption('kmeans')
@@ -226,7 +222,7 @@ test('Cloud node navigation uses node identity and clears chart search', async (
   } }))
   await page.goto('/?view=charts&token=browser-test-token&node=node-a')
   await page.getByLabel('筛选图表', { exact: true }).fill('obsolete-search')
-  await openTool(page, 'Cloud 控制台')
+  await openTool(page, '节点与告警', 'Cloud 控制台')
   const panel = page.locator('.panel').filter({ has: page.getByRole('heading', { name: 'Cloud 控制台', exact: false }) })
   await panel.getByRole('button', { name: 'agent-two', exact: false }).click()
   await expect(page.locator('.node-select-btn')).toContainText('agent-two')

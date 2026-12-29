@@ -36,7 +36,7 @@ async function hubFixture(page: Page, deleteStatus = 204) {
 test('node cards offer deletion only for offline remote nodes', async ({ page }) => {
   await hubFixture(page)
   await page.goto('/?view=charts&token=browser-test-token')
-  await openTools(page)
+  await openTools(page, '节点与告警')
   await page.getByTitle('节点管理', { exact: true }).click()
   const cards = page.locator('.node-card')
   await expect(cards).toHaveCount(3)
@@ -48,7 +48,7 @@ test('node cards offer deletion only for offline remote nodes', async ({ page })
 test('forgetting an offline node confirms, sends DELETE and drops the card', async ({ page }) => {
   const { deleted } = await hubFixture(page)
   await page.goto('/?view=charts&token=browser-test-token')
-  await openTools(page)
+  await openTools(page, '节点与告警')
   await page.getByTitle('节点管理', { exact: true }).click()
   const messages: string[] = []
   page.on('dialog', async dialog => { messages.push(dialog.message()); await dialog.accept() })
@@ -62,7 +62,7 @@ test('forgetting an offline node confirms, sends DELETE and drops the card', asy
 test('cancelling the confirmation sends no DELETE', async ({ page }) => {
   const { deleted } = await hubFixture(page)
   await page.goto('/?view=charts&token=browser-test-token')
-  await openTools(page)
+  await openTools(page, '节点与告警')
   await page.getByTitle('节点管理', { exact: true }).click()
   page.on('dialog', dialog => dialog.dismiss())
   await page.locator('.node-card').filter({ hasText: 'Gone agent' }).getByRole('button', { name: '删除节点' }).click()
@@ -73,7 +73,7 @@ test('cancelling the confirmation sends no DELETE', async ({ page }) => {
 test('a rejected delete surfaces the hub error in the banner', async ({ page }) => {
   await hubFixture(page, 409)
   await page.goto('/?view=charts&token=browser-test-token')
-  await openTools(page)
+  await openTools(page, '节点与告警')
   await page.getByTitle('节点管理', { exact: true }).click()
   page.on('dialog', dialog => dialog.accept())
   await page.locator('.node-card').filter({ hasText: 'Gone agent' }).getByRole('button', { name: '删除节点' }).click()

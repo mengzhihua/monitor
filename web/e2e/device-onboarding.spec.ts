@@ -28,7 +28,7 @@ test('admin manages SNMP and Redfish devices from a mobile-friendly form', async
   const before = await (await request.get('/api/v1/manage/config', { headers })).json()
   try {
     await page.goto('/?token=browser-test-token')
-    await openTools(page)
+    await openTools(page, '系统与设备')
     await page.getByRole('button', { name: '配置', exact: true }).click()
     await page.getByRole('button', { name: '添加 SNMP 设备', exact: true }).click()
     await page.getByLabel('SNMP 设备 1 标识', { exact: true }).fill('ups-office')
@@ -99,7 +99,7 @@ test('legacy device settings stay intact when editing unrelated form fields', as
     const seed = await request.put('/api/v1/manage/config', { headers, data: { yaml, if_updated: before.updated } })
     expect(seed.ok()).toBe(true)
     await page.goto('/?token=browser-test-token')
-    await openTools(page)
+    await openTools(page, '系统与设备')
     await page.getByRole('button', { name: '配置', exact: true }).click()
     await expect(page.getByRole('button', { name: '添加 SNMP 设备', exact: true })).toBeDisabled()
     await expect(page.getByRole('button', { name: '添加 Redfish 设备', exact: true })).toBeDisabled()

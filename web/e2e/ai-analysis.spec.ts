@@ -45,7 +45,7 @@ async function setup(page: Page, settings = configured) {
   return calls
 }
 async function openPanel(page: Page) {
-  await openTools(page)
+  await openTools(page, '诊断分析')
   await page.getByRole('button', { name: 'AI 分析', exact: true }).click()
   const panel = page.getByRole('region', { name: 'AI 分析', exact: true })
   await expect(panel).toBeVisible()

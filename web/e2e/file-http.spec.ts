@@ -94,6 +94,7 @@ test('an HTTP file link keeps its destination without reading the host before co
   expect(paths).toContain('/api/v1/files/read')
   expect(new URL(page.url()).searchParams.get('file')).toBe(name)
   await page.locator('.item').filter({ hasText: name }).click({ button: 'right' })
+  await page.locator('.menu').getByRole('button', { name: '更多操作' }).click()
   await page.locator('.menu').getByRole('button', { name: '复制路径' }).click()
   const path = page.getByRole('textbox', { name: '文件路径', exact: true })
   await expect(path).toHaveValue('/' + name)

@@ -40,7 +40,7 @@ async function setup(page: Page) {
   })
   return { calls, conflict: () => { failConflict = true }, outcome: (value: string) => { nextOutcome = value }, pause: (gate: Promise<void>) => { pauseSave = gate }, retired: () => { current = { ...current, node: 'retired-node', hostname: 'retired-host', baseline: { ...current.baseline, node: 'retired-node' } }; hasRecord = true } }
 }
-async function open(page: Page) { await page.goto('/?token=browser-test-token'); await openTools(page); await page.getByRole('button', { name: 'AI 分析', exact: true }).click(); return page.getByRole('region', { name: 'AI 分析', exact: true }) }
+async function open(page: Page) { await page.goto('/?token=browser-test-token'); await openTools(page, '诊断分析'); await page.getByRole('button', { name: 'AI 分析', exact: true }).click(); return page.getByRole('region', { name: 'AI 分析', exact: true }) }
 async function generate(page: Page) {
   const panel = await open(page)
   await panel.getByRole('button', { name: '生成修复方案', exact: true }).click()
@@ -73,7 +73,7 @@ test('structured solution requires explicit generation and preserves manual prog
   })
   await page.screenshot({ path: info.outputPath('ai-solution-viewport.png'), scale: 'css' })
   await page.getByRole('button', { name: '关闭 AI 分析' }).click()
-  await openTools(page); await page.getByRole('button', { name: 'AI 分析', exact: true }).click()
+  await openTools(page, '诊断分析'); await page.getByRole('button', { name: 'AI 分析', exact: true }).click()
   await page.getByRole('button', { name: /内存使用问题人工处理方案/ }).click()
   await expect(page.getByRole('article', { name: '当前问题解决方案' })).toContainText('已核实业务负载')
   expect(state.calls.analyses).toHaveLength(1)

@@ -9,7 +9,7 @@ test('storage and share workspaces show local inventory', async ({ page }) => {
   const usage = page.getByRole('region', { name: '监控历史占用' })
   await expect(usage).toContainText('预写日志')
   await expect(usage).toContainText('原始数据块')
-  await openTools(page)
+  await openTools(page, '文件服务')
   await page.getByRole('button', { name: '共享与安全', exact: true }).click()
   await expect(page.getByRole('heading', { name: '共享与安全' })).toBeVisible()
   await expect(page.getByRole('heading', { name: '文件服务' })).toBeVisible()

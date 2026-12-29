@@ -153,7 +153,8 @@ type SortKey = typeof sortColumns[number]['key']
 const sort = ref<SortKey>('name')
 const sortDesc = ref(false)
 const address = ref('')
-const menu = ref<{ x: number; y: number; name: string } | null>(null)
+type Submenu = 'create' | 'more'
+const menu = ref<{ x: number; y: number; name: string; submenu?: Submenu } | null>(null)
 const dropping = ref(false)
 const progress = ref<{ label: string; percent: number | null }>()
 const uploading = ref(false)
@@ -640,15 +641,36 @@ function runMenuAction(action: 'rename' | 'download' | 'unzip') {
   else void act('unzip', { path: entryPath(entry), dest: parentPath(entryPath(entry)) })
 }
 const menuPanel = ref<HTMLDivElement>()
+function dismissOutsideMenu(event: PointerEvent) {
+  if (menu.value && !menuPanel.value?.contains(event.target as Node)) menu.value = null
+}
 async function showMenu(event: MouseEvent, f?: Entry) {
   event.preventDefault()
+  if (!place.value.node || place.value.trash) return
   if (f && !picked.value.has(entryKey(f))) selectOne(entryKey(f))
   menu.value = { x: event.clientX, y: event.clientY, name: f?.name || '' }
+  await positionMenu()
+}
+async function positionMenu(submenu?: Submenu) {
+  if (!menu.value) return
+  const previous = menu.value.submenu
+  menu.value.submenu = submenu
   await nextTick()
   if (!menu.value || !menuPanel.value) return
+  const selector = previous && !submenu ? '[data-submenu="' + previous + '"]' : 'button:enabled'
+  const button = menuPanel.value.querySelector<HTMLButtonElement>(selector)
+  button?.focus({ preventScroll: true })
+  menuPanel.value.scrollTop = button && button.offsetTop + button.offsetHeight > menuPanel.value.clientHeight ? button.offsetTop : 0
   const bounds = menuPanel.value.getBoundingClientRect()
   menu.value.x = Math.max(8, Math.min(menu.value.x, document.documentElement.clientWidth - bounds.width - 8))
   menu.value.y = Math.max(8, Math.min(menu.value.y, window.innerHeight - bounds.height - 8))
+}
+function backFromMenu() {
+  if (menu.value?.submenu) void positionMenu()
+  else {
+    menuPanel.value?.closest<HTMLElement>('.pane')?.focus({ preventScroll: true })
+    menu.value = null
+  }
 }
 function onPaneKey(event: KeyboardEvent) {
   const tag = (event.target as HTMLElement).tagName
@@ -1326,7 +1348,7 @@ onBeforeUnmount(() => {
 
 <template>
   <Teleport to="body"
-    ><dialog ref="windowDialog" class="explorer" @cancel.prevent="$emit('close')" aria-label="文件管理">
+    ><dialog ref="windowDialog" class="explorer" @pointerdown.capture="dismissOutsideMenu" @cancel.prevent="$emit('close')" aria-label="文件管理">
       <FileDesktop ref="desktop" :http-mode="httpMode" :nodes="nodes" :recent="recentHosts" :shortcuts="shortcuts" :shortcut-error="shortcutError" @unpin="setPinned($event, false)" :busy="busy || downloading" :inventory-error="inventoryError" :loading="loadingNodes"
         :transfer-status="transferStatus" :locate-blocked="busy || !!pausedUpload" @locate="locate"
         @refresh="loadNodes" @navigate="go" @close-files="closeFiles" @exit="$emit('close')">
@@ -1646,22 +1668,36 @@ onBeforeUnmount(() => {
                 </template>
               </button>
             </div>
-            <div v-if="menu" ref="menuPanel" class="menu" :style="{ left: menu.x + 'px', top: menu.y + 'px' }" @click.stop>
-              <button v-if="menuEntry" @click="open(menuEntry)">打开</button>
-              <button :disabled="busy || !place.node" @click="menu = null; ask('mkdir')">新建文件夹</button>
-              <button :disabled="busy || !place.node" @click="menu = null; ask('mkfile')">新建文件</button>
-              <button :disabled="busy || !place.node" @click="menu = null; uploader?.click()">上传</button>
-              <button v-if="selection.length" :disabled="busy" @click="remember('copy')">复制</button>
-              <button v-if="selection.length" :disabled="busy" @click="remember('cut')">剪切</button>
-              <button v-if="clip && clip.node === nodeKey()" :disabled="busy || clip.pasting" @click="menu = null; paste()">粘贴</button>
-              <button v-if="selection.length" :disabled="busy" @click="menu = null; pack()">压缩</button>
-              <button v-if="isZip(menuEntry)" :disabled="busy" @click="runMenuAction('unzip')">解压</button>
-              <button v-if="place.node" @click="copyPath(menuEntry)">复制路径</button>
-              <button v-if="place.node" @click="share">分享</button>
-              <button v-if="menuEntry" @click="details = true; menu = null">属性</button>
-              <button v-if="menuEntry" :disabled="busy" @click="runMenuAction('rename')">重命名</button>
-              <button v-if="menuEntry && selection.length" :disabled="busy || downloading" @click="runMenuAction('download')">{{ selection.length > 1 || menuEntry.kind !== 'file' ? '打包下载' : '下载' }}</button>
-              <button v-if="selection.length" :disabled="busy" @click="menu = null; ask('delete')">删除</button>
+            <div v-if="menu" ref="menuPanel" class="menu" :style="{ left: menu.x + 'px', top: menu.y + 'px' }"
+              @click.stop @contextmenu.stop.prevent @keydown.stop @keydown.esc.prevent="backFromMenu" @keydown.left.prevent="backFromMenu">
+              <button v-if="menu.submenu" class="back" @click="backFromMenu"><AppIcon name="arrow-left" :size="15" />返回上一级</button>
+              <template v-if="menu.submenu === 'create'">
+                <button :disabled="busy || !place.node" @click="menu = null; ask('mkdir')">新建文件夹</button>
+                <button :disabled="busy || !place.node" @click="menu = null; ask('mkfile')">新建文件</button>
+                <button :disabled="busy || !place.node" @click="menu = null; uploader?.click()">上传</button>
+              </template>
+              <template v-else-if="menu.submenu === 'more'">
+                <button v-if="selection.length" :disabled="busy" @click="menu = null; pack()">压缩</button>
+                <button @click="copyPath(menuEntry)">复制路径</button>
+                <button @click="share">分享</button>
+                <button v-if="menuEntry" @click="details = true; menu = null">属性</button>
+              </template>
+              <template v-else>
+                <button v-if="menuEntry" @click="open(menuEntry)">打开</button>
+                <button data-submenu="create" :disabled="busy" @click="positionMenu('create')" @keydown.right.prevent="positionMenu('create')">
+                  新建与上传<AppIcon name="arrow-right" :size="15" />
+                </button>
+                <button v-if="selection.length" :disabled="busy" @click="remember('copy')">复制</button>
+                <button v-if="selection.length" :disabled="busy" @click="remember('cut')">剪切</button>
+                <button v-if="clip && clip.node === nodeKey()" :disabled="busy || clip.pasting" @click="menu = null; paste()">粘贴</button>
+                <button v-if="menuEntry" :disabled="busy" @click="runMenuAction('rename')">重命名</button>
+                <button v-if="menuEntry && selection.length" :disabled="busy || downloading" @click="runMenuAction('download')">{{ selection.length > 1 || menuEntry.kind !== 'file' ? '打包下载' : '下载' }}</button>
+                <button v-if="isZip(menuEntry)" :disabled="busy" @click="runMenuAction('unzip')">解压</button>
+                <button data-submenu="more" @click="positionMenu('more')" @keydown.right.prevent="positionMenu('more')">
+                  更多操作<AppIcon name="arrow-right" :size="15" />
+                </button>
+                <button v-if="selection.length" :disabled="busy" @click="menu = null; ask('delete')">删除</button>
+              </template>
             </div>
             <p v-if="!busy && !error && !(place.node ? entries : hosts).length" class="empty">
               {{ place.filter || place.typeFilter !== 'all' || place.hostStatus !== 'all' ? '没有匹配项' : place.node ? '此文件夹为空，可把文件拖到这里上传' : '暂无已注册主机' }}

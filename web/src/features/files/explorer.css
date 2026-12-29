@@ -466,6 +466,13 @@ h2 {
   width: 100%;
   justify-content: flex-start;
 }
+.menu [data-submenu] {
+  justify-content: space-between;
+}
+.menu .back {
+  color: #2463b5;
+  border-bottom: 1px solid #e2e8f0;
+}
 .item.chosen {
   background: #e5efff;
   border-color: #a1c6fe;

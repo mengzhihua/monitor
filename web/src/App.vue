@@ -265,7 +265,7 @@ onBeforeUnmount(() => { media.removeEventListener('change', syncMobile); window.
       </form>
       <template v-else-if="info">
         <div class="workspace-context">
-          <span v-if="desktopGate">管理 / 云桌面</span>
+          <span v-if="desktopGate">桌面 / 云桌面</span>
           <span v-else>{{ activeModule?.group || '工作区' }} / {{ activeModule?.label || workspace }}</span>
           <span>{{ scopeLabel }}</span>
         </div>
@@ -284,7 +284,7 @@ onBeforeUnmount(() => { media.removeEventListener('change', syncMobile); window.
     <button :aria-current="workspace === 'operations' && !toolsOpen ? 'page' : undefined" @click="navigate('operations')"><AppIcon name="operations" :size="21" /><span>总览</span></button>
     <button :aria-current="workspace === 'charts' && !toolsOpen ? 'page' : undefined" @click="navigate('charts')"><AppIcon name="charts" :size="21" /><span>图表</span></button>
     <button :aria-current="workspace === 'alarms' && !toolsOpen ? 'page' : undefined" @click="navigate('alarms')"><AppIcon name="alarms" :size="21" /><span>告警 <b v-if="raised.critical + raised.warning">{{ raised.critical + raised.warning }}</b></span></button>
-    <button :aria-expanded="toolsOpen" :aria-current="toolsOpen ? 'page' : undefined" aria-haspopup="dialog" @click="toolsMenu?.open($event.currentTarget)"><AppIcon name="more" :size="21" /><span>更多</span></button>
+    <button :aria-expanded="toolsOpen" :aria-current="toolsOpen || tools.some(tool => tool.active) ? 'page' : undefined" aria-haspopup="dialog" @click="toolsMenu?.open($event.currentTarget)"><AppIcon name="more" :size="21" /><span>更多</span></button>
   </nav>
   </Teleport>
 </template>
@@ -292,7 +292,7 @@ onBeforeUnmount(() => { media.removeEventListener('change', syncMobile); window.
 <style scoped>
 .app-layout { display:grid; grid-template-columns:minmax(0,1fr); }.app-layout.authenticated { grid-template-columns:204px minmax(0,1fr); }
 .workspace-nav { position:sticky; top:64px; height:calc(100dvh - 64px); overflow:auto; padding:18px 12px; border-right:1px solid #1e293b; background:#0b1120; }.nav-group { color:#64748b; font-size:11px; margin:0 10px 8px; letter-spacing:.08em; }
-.workspace-tabs { display:grid; gap:3px; margin-bottom:24px; }.workspace-tabs button { display:flex; align-items:center; gap:10px; padding:10px; background:transparent; color:#94a3b8; border:1px solid transparent; border-radius:8px; text-align:left; font:inherit; font-size:13px; cursor:pointer; }.workspace-tabs button:hover { background:#172337; }.workspace-tabs button.selected { color:#5eead4; border-color:#1e5451; background:#123333; }
+.workspace-tabs { display:grid; gap:3px; margin-bottom:3px; }.workspace-tabs button { display:flex; align-items:center; gap:10px; padding:10px; background:transparent; color:#94a3b8; border:1px solid transparent; border-radius:8px; text-align:left; font:inherit; font-size:13px; cursor:pointer; }.workspace-tabs button:hover { background:#172337; }.workspace-tabs button.selected { color:#5eead4; border-color:#1e5451; background:#123333; }
 main { min-width:0; padding:22px 28px 40px; scroll-margin-top:80px; outline:none; }.workspace-context { display:flex; justify-content:space-between; gap:12px; font-size:11px; color:#64748b; margin-bottom:20px; overflow-wrap:anywhere; }
 .banner { background:#3a1e2a; border:1px solid #7f1d1d; color:#fecaca; padding:12px; border-radius:8px; margin-bottom:12px; font-size:13px; overflow-wrap:anywhere; }.node-notice { color:#fcd34d; }.empty { color:#94a3b8; padding:24px; }
 .token { max-width:420px; margin:40px auto; padding:24px; background:#0f172a; border:1px solid #334155; border-radius:12px; display:flex; flex-direction:column; gap:12px; }.token h1 { font-size:24px; margin:0; }.token p { margin:0; color:#94a3b8; font-size:13px; }.token input { background:#0b1120; border:1px solid #475569; border-radius:7px; padding:12px; color:#e2e8f0; font:inherit; }.token button { background:#2dd4bf; color:#042f2e; padding:10px; font:inherit; font-weight:600; border:0; border-radius:7px; cursor:pointer; }.oidc { color:#93c5fd; text-align:center; }
