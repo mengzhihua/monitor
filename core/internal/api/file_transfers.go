@@ -45,7 +45,7 @@ func (s *Server) handleFileTransfer(w http.ResponseWriter, r *http.Request, acti
 			return
 		}
 		if action == "transfer-clear" {
-			s.transfers.Clear(owner)
+			err = s.transfers.Clear(owner)
 		}
 	case "transfer-start":
 		var input struct {
@@ -93,7 +93,7 @@ func (s *Server) handleFileTransfer(w http.ResponseWriter, r *http.Request, acti
 			writeJSON(w, status)
 			return
 		}
-	case "transfer-details", "transfer-cancel", "transfer-resume":
+	case "transfer-details", "transfer-cancel", "transfer-resume", "transfer-remove":
 		var input struct {
 			ID string `json:"id"`
 		}
@@ -109,7 +109,9 @@ func (s *Server) handleFileTransfer(w http.ResponseWriter, r *http.Request, acti
 			}
 			break
 		}
-		if action == "transfer-cancel" {
+		if action == "transfer-remove" {
+			err = s.transfers.Remove(owner, input.ID)
+		} else if action == "transfer-cancel" {
 			err = s.transfers.Cancel(owner, input.ID)
 		} else {
 			err = s.transfers.Resume(owner, input.ID, allowed)
@@ -127,6 +129,8 @@ func (s *Server) handleFileTransfer(w http.ResponseWriter, r *http.Request, acti
 			code = http.StatusConflict
 		case errors.Is(err, filetransfer.ErrForbidden):
 			code = http.StatusForbidden
+		case errors.Is(err, filetransfer.ErrStorage):
+			code = http.StatusServiceUnavailable
 		case errors.Is(err, filetransfer.ErrFull):
 			code = http.StatusTooManyRequests
 		}

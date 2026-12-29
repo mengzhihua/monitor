@@ -247,11 +247,13 @@ func TestDisabledDesktopCanReleaseItsOwnStagedUpload(t *testing.T) {
 	for _, who := range []string{"alice-test", "bob-test"} {
 		post(who, plugin, map[string]bool{"enabled": true}, 200)
 	}
-	args := map[string]string{"path": "first.bin", "size": "700000", "cleanup_receipt": "1"}
+	args := map[string]string{"path": "first.bin", "size": "700000", "cleanup_receipt": "1", "transfer_key": strings.Repeat("a", 64)}
 	var start struct{ ID, Receipt string }
 	if err := json.Unmarshal([]byte(post("alice-test", files+"upload-start", args, 200)), &start); err != nil || start.ID == "" || start.Receipt == "" {
 		t.Fatal("missing upload receipt")
 	}
+	// A browser cannot opt an ordinary upload into Hub stage replacement.
+	post("bob-test", files+"upload-start", args, 400)
 	cancel := map[string]string{"path": "first.bin", "id": start.ID, "receipt": start.Receipt}
 	post("alice-test", plugin, map[string]bool{"enabled": false}, 200)
 	post("alice-test", files+"upload-finish", cancel, 403)

@@ -28,7 +28,7 @@ function status(item: Selection) {
   if (item.skipped) return '已跳过'
   if (!item.output || props.job.completed < item.start) return '未开始'
   if (item.end <= props.job.completed) return '已完成'
-  if (props.job.state === 'failed' || props.job.state === 'canceled') return '未完成'
+  if (props.job.state === 'paused' || props.job.state === 'failed' || props.job.state === 'canceled') return '未完成'
   return '复制中'
 }
 </script>

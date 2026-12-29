@@ -72,7 +72,7 @@ func (s *Store) usage() (json.RawMessage, error) {
 	return json.Marshal(Usage{Free: free, Total: total})
 }
 
-func (s *Store) stat(root *os.Root, target string) (json.RawMessage, error) {
+func (s *Store) stat(root *os.Root, target string, shallow bool) (json.RawMessage, error) {
 	info, err := root.Lstat(target)
 	if err != nil {
 		return nil, err
@@ -81,7 +81,7 @@ func (s *Store) stat(root *os.Root, target string) (json.RawMessage, error) {
 		return nil, errors.New("不支持符号链接")
 	}
 	out := Stat{Entry: entryFrom(info), Path: filepath.ToSlash(target)}
-	if info.IsDir() {
+	if info.IsDir() && !shallow {
 		size, files, err := measureTree(root, target)
 		if err != nil {
 			return nil, err

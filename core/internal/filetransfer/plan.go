@@ -1,10 +1,12 @@
 package filetransfer
 
 import (
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"path"
 	"slices"
 	"strings"
@@ -64,6 +66,7 @@ type item struct {
 }
 
 type plan struct {
+	fingerprint             hash.Hash
 	selection               []Selection
 	items                   []item
 	bytes                   int64
@@ -138,20 +141,23 @@ func (w *worker) uniqueName(used map[string]bool, name string, folder bool) (str
 // Preflight the entire selection before the first write. A conflicting
 // folder is skipped or given a new name as a unit; never merge into it.
 func (w *worker) prepare() (*plan, error) {
-	p := &plan{}
+	p := &plan{fingerprint: sha256.New()}
+	replay := w.stamp != ""
 	req := w.req
 	used := map[string]bool{}
 	names := make([]string, len(req.Paths))
 	for i, p := range req.Paths {
 		names[i] = path.Base(p)
 	}
-	if err := w.check(used, names); err != nil {
-		return nil, err
+	if !replay {
+		if err := w.check(used, names); err != nil {
+			return nil, err
+		}
 	}
-	for _, src := range req.Paths {
+	for i, src := range req.Paths {
 		w.current(src)
 		name := path.Base(src)
-		if used[name] && req.Conflict == "skip" {
+		if replay && w.selection[i].Skipped || !replay && used[name] && req.Conflict == "skip" {
 			p.selection = append(p.selection, Selection{Source: src, Skipped: true})
 			p.skipped++
 			continue
@@ -167,7 +173,13 @@ func (w *worker) prepare() (*plan, error) {
 		if st.Files >= maxEntries-len(p.items) || st.Size > maxBytes-p.bytes {
 			return nil, errTooLarge
 		}
-		if used[name] {
+		if replay {
+			fixed := path.Base(w.selection[i].Output)
+			if fixed != name {
+				p.renamed++
+			}
+			name = fixed
+		} else if used[name] {
 			name, err = w.uniqueName(used, name, st.Kind == "folder")
 			if err != nil {
 				return nil, err
@@ -200,6 +212,7 @@ func (w *worker) walk(p *plan, src, dst string, entry hostfiles.Entry, depth int
 	if !valid(src) || !valid(dst) || len(path.Base(dst)) > 255 {
 		return errors.New("包含无效或过长的文件名")
 	}
+	fmt.Fprintf(p.fingerprint, "%q %q %s %d %d\n", src, dst, entry.Kind, entry.Size, entry.Modified)
 	switch entry.Kind {
 	case "file":
 		if entry.Size < 0 || entry.Size > hostfiles.MaxTransfer {

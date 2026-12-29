@@ -2,9 +2,13 @@ package filetransfer
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -60,15 +64,31 @@ func (w *worker) copy() error {
 		if err != nil {
 			return err
 		}
+		stamp := hex.EncodeToString(p.fingerprint.Sum(nil))
+		if w.stamp != "" {
+			if stamp != w.stamp || !slices.Equal(w.selection, p.selection) || len(p.items) != w.status.Total || p.bytes != w.status.Size {
+				return errors.New("来源清单已变化，请核对目标并重新选择文件")
+			}
+			if err := w.verifyCompleted(p.items); err != nil {
+				return err
+			}
+		}
 		w.plan = p.items
 		w.q.mu.Lock()
+		w.stamp = stamp
 		w.selection = p.selection
 		w.status.Total, w.status.Size = len(p.items), p.bytes
 		w.status.Skipped, w.status.Renamed = p.skipped, p.renamed
 		if len(p.items) > 0 {
 			w.status.First, w.status.Output = p.items[0].from, p.items[0].to
 		}
+		// Only this worker can change the manifest. Snapshot status so the
+		// disk flush before publication never blocks listing or cancellation.
+		snapshot := *w.task
 		w.q.mu.Unlock()
+		if err = w.q.save(&snapshot); err != nil {
+			return err
+		}
 	}
 	w.q.mu.Lock()
 	if w.ctx.Err() != nil {
@@ -93,6 +113,9 @@ func (w *worker) copy() error {
 		}
 		w.status.Bytes = bytes // Discard progress for an unpublished partial file.
 		w.q.mu.Unlock()
+		if err == nil {
+			err = w.checkpoint(bytes)
+		}
 		if err != nil {
 			return err
 		}
@@ -104,7 +127,11 @@ func (w *worker) file(entry item, base int64) error {
 	dst, src := w.req.To, w.req.From
 	var id, revision string
 	if entry.size > hostfiles.MaxBytes {
-		raw, err := w.call(dst, "upload-start", map[string]string{"path": entry.to, "size": strconv.FormatInt(entry.size, 10)})
+		// A retry of this exact task may replace its own unfinished stage.
+		key := sha256.Sum256(fmt.Appendf(nil, "%s/%d/%s", w.filename(), w.created.UnixNano(), entry.to))
+		raw, err := w.call(dst, "upload-start", map[string]string{
+			"path": entry.to, "size": strconv.FormatInt(entry.size, 10), "transfer_key": hex.EncodeToString(key[:]),
+		})
 		if err != nil {
 			return err
 		}
@@ -166,4 +193,25 @@ func (w *worker) file(entry item, base int64) error {
 		id = ""
 	}
 	return err
+}
+
+// Never recreate a missing completed item or merge a renamed folder again.
+func (w *worker) verifyCompleted(items []item) error {
+	var n int64
+	for _, item := range items[:w.status.Completed] {
+		raw, err := w.call(w.req.To, "stat", map[string]string{"path": item.to, "shallow": "1"})
+		if err != nil {
+			return err
+		}
+		var st hostfiles.Stat
+		if json.Unmarshal(raw, &st) != nil || st.Path != item.to || item.size < 0 && st.Kind != "folder" ||
+			item.size >= 0 && (st.Kind != "file" || st.Size != item.size) {
+			return errors.New("已复制的目标项目已变化，请先核对目标目录")
+		}
+		n += max(0, item.size)
+	}
+	if n != w.status.Bytes {
+		return errors.New("恢复进度与清单不符，请核对目标目录")
+	}
+	return nil
 }

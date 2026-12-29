@@ -48,6 +48,7 @@ type Store struct {
 	mu           sync.Mutex
 	closed       bool
 	upload       *upload
+	transferDir  string
 	scanMu       sync.Mutex
 	stopAnalysis context.CancelFunc
 }
@@ -173,7 +174,7 @@ func (s *Store) RunContext(ctx context.Context, action string, args map[string]s
 	case "search":
 		return s.search(ctx, root, filepath.ToSlash(path), args["query"])
 	case "stat":
-		return s.stat(root, path)
+		return s.stat(root, path, args["shallow"] == "1")
 	case "trash-list":
 		return s.listTrash(root)
 	case "trash-restore":

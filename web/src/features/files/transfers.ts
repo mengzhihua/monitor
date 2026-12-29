@@ -11,11 +11,12 @@ export interface TransferDraft {
 }
 const states = {
   queued: '排队中', checking: '正在检查', copying: '正在复制', canceling: '正在取消',
-  done: '已完成', failed: '复制失败', canceled: '已取消',
+  paused: '待恢复', done: '已完成', failed: '复制失败', canceled: '已取消',
 }
 export type CopySelection = Pick<TransferDraft, 'from' | 'paths'> & Partial<Pick<TransferDraft, 'to' | 'directory'>>
 export interface HostTransfer extends Omit<TransferDraft, 'paths'> {
   id: string
+  temporary?: boolean
   state: keyof typeof states
   created: number
   first: string
@@ -47,7 +48,7 @@ export function transferRequest<T>(action: string, payload: unknown, signal: Abo
 }
 
 // Fetch once on entry to recover work from a reload. Only poll while jobs
-// are active and the document is visible. No path or progress goes to disk.
+// are active and the document is visible. No transfer data is cached in the browser.
 export function useHostTransfers(ready: () => boolean, opened: () => boolean) {
   const jobs = shallowRef<HostTransfer[]>([])
   const pending = ref('')
@@ -55,7 +56,7 @@ export function useHostTransfers(ready: () => boolean, opened: () => boolean) {
   const active = computed(() => jobs.value.filter(activeTransfer))
   const badge = computed(() => {
     const [first] = active.value
-    if (!first) return jobs.value.some(j => j.state === 'failed') ? '!' : ''
+    if (!first) return jobs.value.some(j => j.state === 'failed' || j.state === 'paused') ? '!' : ''
     return active.value.length === 1 && first.state === 'copying' ? percent(first) + '%' : String(active.value.length)
   })
   let timer: number | undefined

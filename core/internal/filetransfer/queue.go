@@ -7,6 +7,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
+	"os"
+	"path/filepath"
 	"slices"
 	"sync"
 	"time"
@@ -22,6 +25,7 @@ type Request struct {
 
 // Status is a value snapshot. Do not retain complete manifests in responses.
 type Status struct {
+	Temporary bool   `json:"temporary,omitempty"`
 	ID        string `json:"id"`
 	From      string `json:"from"`
 	To        string `json:"to"`
@@ -54,23 +58,29 @@ type Selection struct {
 }
 
 type task struct {
+	created   time.Time
+	stamp     string
 	selection []Selection
 	owner     string
 	req       Request
 	status    Status
 	allowed   Allowed
 	cancel    context.CancelFunc
-	// Only the assigned worker touches the plan. After interruption keep
-	// its bounded list of unpublished entries for an explicit resume.
+	// Only the assigned worker touches the plan. Durable tasks rebuild
+	// it from the source on resume and verify it against the stored stamp.
 	plan []item
 }
 
 type Queue struct {
-	mu     sync.Mutex
-	run    Run
-	jobs   []*task
-	closed bool
-	wg     sync.WaitGroup
+	dir     string
+	log     *slog.Logger
+	invalid int
+	blocked bool
+	mu      sync.Mutex
+	run     Run
+	jobs    []*task
+	closed  bool
+	wg      sync.WaitGroup
 }
 
 func New(run Run) *Queue { return &Queue{run: run} }
@@ -140,13 +150,33 @@ func (q *Queue) Start(owner string, req Request, allowed Allowed) (Status, error
 		return Status{}, err
 	}
 	req.Paths = slices.Clone(req.Paths)
-	t := &task{owner: owner, req: req, allowed: allowed, status: Status{
-		ID: req.ID, From: req.From, To: req.To, Directory: req.Directory, Conflict: req.Conflict,
-		State: "queued", First: req.Paths[0], Selected: len(req.Paths), Created: time.Now().Unix(),
+	now := time.Now()
+	t := &task{owner: owner, req: req, allowed: allowed, created: now, status: Status{
+		Temporary: q.dir == "",
+		ID:        req.ID, From: req.From, To: req.To, Directory: req.Directory, Conflict: req.Conflict,
+		State: "queued", First: req.Paths[0], Selected: len(req.Paths), Created: now.Unix(),
 	}}
-	for len(q.jobs) >= maxHistory {
-		i := slices.IndexFunc(q.jobs, func(job *task) bool { return !job.active() })
+	if q.dir != "" {
+		if _, err := os.Lstat(filepath.Join(q.dir, t.filename())); !errors.Is(err, os.ErrNotExist) {
+			return Status{}, ErrStorage
+		}
+	}
+	if q.blocked {
+		return Status{}, ErrStorage
+	}
+	for len(q.jobs)+q.invalid >= maxHistory {
+		// Prefer retiring successes over tasks with resumable work.
+		i := slices.IndexFunc(q.jobs, func(job *task) bool { return job.status.State == "done" })
+		if i < 0 {
+			i = slices.IndexFunc(q.jobs, func(job *task) bool { return !job.active() })
+		}
+		if i < 0 || q.forget(q.jobs[i]) != nil {
+			return Status{}, ErrStorage
+		}
 		q.jobs = slices.Delete(q.jobs, i, i+1)
+	}
+	if err := q.save(t); err != nil {
+		return Status{}, err
 	}
 	q.jobs = append(q.jobs, t)
 	q.dispatch()
@@ -185,12 +215,38 @@ func (q *Queue) Details(owner, id string, allowed Allowed) ([]Selection, error) 
 	return items, nil
 }
 
-func (q *Queue) Clear(owner string) {
+func (q *Queue) Clear(owner string) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	var err error
 	q.jobs = slices.DeleteFunc(q.jobs, func(t *task) bool {
-		return t.owner == owner && !t.active()
+		if t.owner != owner || t.active() {
+			return false
+		}
+		if q.forget(t) != nil {
+			err = ErrStorage
+			return false
+		}
+		return true
 	})
+	return err
+}
+
+func (q *Queue) Remove(owner, id string) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	t := q.find(owner, id)
+	if t == nil {
+		return ErrNotFound
+	}
+	if t.active() {
+		return errors.New("任务正在进行，不能移除记录")
+	}
+	if err := q.forget(t); err != nil {
+		return err
+	}
+	q.jobs = slices.DeleteFunc(q.jobs, func(job *task) bool { return job == t })
+	return nil
 }
 
 func (q *Queue) Resume(owner, id string, allowed Allowed) error {
@@ -203,25 +259,33 @@ func (q *Queue) Resume(owner, id string, allowed Allowed) error {
 	if !allowed(t.req.From, t.req.To) {
 		return ErrForbidden
 	}
-	if t.status.State != "failed" && t.status.State != "canceled" {
+	if t.status.State != "failed" && t.status.State != "canceled" && t.status.State != "paused" {
 		return nil
 	}
 	if err := q.capacity(owner); err != nil {
 		return err
 	}
-	t.allowed = allowed
+	previous := t.status
 	t.status.State, t.status.Error = "queued", ""
+	if err := q.save(t); err != nil {
+		t.status = previous
+		return err
+	}
+	t.allowed = allowed
 	q.dispatch()
 	return nil
 }
 
-func (t *task) stop() {
+func (q *Queue) stop(t *task) {
 	if t.cancel != nil {
 		t.status.State = "canceling"
 		t.cancel()
 	} else if t.active() {
 		t.status.State = "canceled"
 		t.allowed = nil
+		if !q.closed {
+			q.finish(t)
+		}
 	}
 }
 
@@ -232,7 +296,7 @@ func (q *Queue) Cancel(owner, id string) error {
 	if t == nil {
 		return ErrNotFound
 	}
-	t.stop()
+	q.stop(t)
 	return nil
 }
 
@@ -243,7 +307,7 @@ func (q *Queue) Recheck(owner string) {
 	defer q.mu.Unlock()
 	for _, t := range q.jobs {
 		if t.owner == owner && t.active() && !t.allowed(t.req.From, t.req.To) {
-			t.stop()
+			q.stop(t)
 		}
 	}
 }
@@ -252,7 +316,7 @@ func (q *Queue) Close() {
 	q.mu.Lock()
 	q.closed = true
 	for _, t := range q.jobs {
-		t.stop()
+		q.stop(t)
 	}
 	q.mu.Unlock()
 	q.wg.Wait()
@@ -301,5 +365,21 @@ func (q *Queue) execute(ctx context.Context, t *task) {
 	}
 	t.cancel()
 	t.cancel, t.allowed = nil, nil
+	// The final confirmed count already records success, including an
+	// all-skipped selection. Do not rewrite that record a second time.
+	if !q.closed && err != nil {
+		q.finish(t)
+	}
 	q.dispatch()
+}
+
+func (q *Queue) finish(t *task) {
+	if q.dir == "" {
+		return
+	}
+	t.plan = nil
+	if err := q.save(t); err != nil {
+		t.status.Temporary = true
+		q.log.Warn("transfer record not saved", "id", t.req.ID)
+	}
 }

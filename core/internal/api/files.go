@@ -115,7 +115,7 @@ func (s *Server) handleFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch action {
-	case "transfers", "transfer-details", "transfer-start", "transfer-cancel", "transfer-resume", "transfer-clear":
+	case "transfers", "transfer-details", "transfer-start", "transfer-cancel", "transfer-resume", "transfer-remove", "transfer-clear":
 		s.handleFileTransfer(w, r, action, u, secure)
 		return
 	case "list", "read", "mkdir", "upload", "rename", "delete", "copy", "move", "zip", "unzip", "read-chunk", "upload-start", "upload-chunk", "upload-finish", "upload-cancel",
@@ -149,6 +149,7 @@ func (s *Server) handleFiles(w http.ResponseWriter, r *http.Request) {
 	withReceipt := action == "upload-start" && args["cleanup_receipt"] == "1"
 	delete(args, "receipt")
 	delete(args, "cleanup_receipt")
+	delete(args, "transfer_key") // Only Hub queue workers may reclaim a stage.
 	result, status, err := s.runFileAction(r, action, args)
 	if err != nil {
 		http.Error(w, err.Error(), status)

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { once } from 'node:events'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
@@ -87,7 +88,8 @@ ${extra}
     const content = randomBytes(1100101)
     await writeFile(join(source, '笔记.bin'), content)
     await writeFile(join(files('archive-hub'), '说明.txt'), 'multi selection')
-    await launch('archive-hub', hubPort, `mode: hub\nhub:\n  api_keys: ["${key}"]`)
+    const launchHub = () => launch('archive-hub', hubPort, `mode: hub\nhub:\n  api_keys: ["${key}"]`)
+    const hub = await launchHub()
     const agent = await launch('backup-nas', await port(), `stream:
   enabled: true
   protocol: ${protocol}
@@ -230,10 +232,41 @@ ${extra}
     await button('开始复制').click()
     await expect(center).toContainText('全部跳过')
     expect(await readdir(target)).toHaveLength(3)
+    // Terminate only this test's isolated Hub while its destination is
+    // stopped in preflight. A restart must never release a pending write.
+    const desktopURL = page.url()
+    const targetID = (await api('files/transfers', {}))[0].to
+    const id = randomBytes(16).toString('hex')
+    await page.goto('about:blank')
+    agent.kill('SIGSTOP')
+    try {
+      await api('files/transfer-start', { id, from: '', to: targetID, paths: ['说明.txt'], directory: '接收目录', conflict: 'rename' })
+      const exit = once(hub, 'exit')
+      hub.kill('SIGKILL')
+      await exit
+    } finally { agent.kill('SIGCONT') }
+    await launchHub()
+    await expect.poll(async () => (await api('nodes')).nodes.some((n: NodeInfo) => n.id === targetID && n.status === 'live'),
+      { timeout: 35000, message: 'same agent reconnects after Hub restart' }).toBe(true)
+    await page.goto(desktopURL)
+    await button('查看传输任务').click()
+    await expect(center.locator('article')).toHaveCount(3)
+    await center.getByRole('button', { name: /待处理/ }).click()
+    await expect(center.locator('article')).toHaveAttribute('data-state', 'paused')
+    await expect(center).toContainText('待恢复')
+    expect(await readdir(target)).toHaveLength(3)
+    await page.screenshot({ path: info.outputPath('recovery.png'), scale: 'css' })
+    await button('继续复制').click()
+    await expect(center.locator('article[data-state=done]')).toHaveCount(3, { timeout: 20000 })
+    expect(await readFile(join(target, '说明 (2).txt'), 'utf8')).toBe('multi selection')
+    await center.locator('article').filter({ hasText: '说明 (2).txt' }).getByRole('button', { name: '移除记录' }).click()
+    await button('确认移除').click()
+    await expect(center.locator('article')).toHaveCount(2)
     await button('清除记录').click()
     await button('确认清除').click()
     await expect(center).toContainText('还没有跨主机复制任务')
-    expect(await readdir(target)).toHaveLength(3)
+    expect(await readdir(target)).toHaveLength(4)
+    expect(await readdir(join(root, 'archive-hub', 'transfer-queue'))).toEqual([])
     expect(unexpected).toEqual([])
     if (proxy) expect([...proxy.escaped]).toEqual([])
   } finally {

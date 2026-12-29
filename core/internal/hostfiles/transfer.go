@@ -3,6 +3,7 @@ package hostfiles
 import (
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +20,8 @@ const stagePrefix = ".monitor-upload-"
 // even if another process moves the directory while chunks are in flight.
 type upload struct {
 	id, path, name, temporary string
+	transferKey               string
+	initial                   os.FileInfo
 	dir                       *os.Root
 	file                      *os.File
 	size, written             int64
@@ -30,7 +33,12 @@ func (s *Store) clearUpload() {
 	u := s.upload
 	u.timer.Stop()
 	u.file.Close()
-	u.dir.Remove(u.temporary)
+	if st, err := u.dir.Lstat(u.temporary); err == nil && os.SameFile(st, u.initial) {
+		u.dir.Remove(u.temporary)
+	}
+	if u.transferKey != "" && s.transferDir != "" {
+		os.Remove(filepath.Join(s.transferDir, stageReceipt))
+	}
 	u.dir.Close()
 	s.upload = nil
 }
@@ -85,12 +93,21 @@ func (s *Store) transfer(root *os.Root, action, path string, args map[string]str
 		return json.Marshal(map[string]any{"data": data, "size": size, "revision": revision})
 	}
 	if action == "upload-start" {
-		if s.upload != nil {
-			return nil, errors.New("此主机有上传任务正在进行")
+		key := args["transfer_key"]
+		if key != "" {
+			if _, err := hex.DecodeString(key); err != nil || len(key) != 64 || args["overwrite"] == "1" {
+				return nil, errors.New("无效的传输标识")
+			}
 		}
 		size, err := strconv.ParseInt(args["size"], 10, 64)
 		if err != nil || size <= MaxBytes || size > MaxTransfer {
 			return nil, errors.New("文件大小超出范围")
+		}
+		if old := s.upload; old != nil {
+			if key == "" || old.transferKey != key || old.path != path || old.size != size {
+				return nil, errors.New("此主机有上传任务正在进行")
+			}
+			s.clearUpload()
 		}
 		dir, err := root.OpenRoot(filepath.Dir(path))
 		if err != nil {
@@ -114,7 +131,23 @@ func (s *Store) transfer(root *os.Root, action, path string, args map[string]str
 			dir.Close()
 			return nil, err
 		}
-		u := &upload{id: id, path: path, name: name, temporary: temporary, dir: dir, file: file, size: size, overwrite: overwrite}
+		initial, err := file.Stat()
+		if err != nil {
+			file.Close()
+			dir.Remove(temporary)
+			dir.Close()
+			return nil, err
+		}
+		u := &upload{initial: initial, id: id, path: path, name: name, temporary: temporary, dir: dir, file: file, size: size, overwrite: overwrite}
+		if key != "" && s.transferDir != "" {
+			if err := u.track(s.transferDir); err != nil {
+				file.Close()
+				dir.Remove(temporary)
+				dir.Close()
+				return nil, errors.New("目标主机无法保存传输暂存记录")
+			}
+		}
+		u.transferKey = key
 		s.upload = u
 		u.timer = time.AfterFunc(2*time.Minute, func() {
 			s.mu.Lock()

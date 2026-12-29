@@ -210,7 +210,6 @@ func New(reg *registry.Registry, db *tsdb.Store, sched *collect.Scheduler, opt O
 		return nil, fmt.Errorf("open service catalog: %w", err)
 	}
 	s.shell = newShellState()
-	s.transfers = filetransfer.New(s.transferAction)
 	jobPath := ""
 	if opt.DataDir != "" {
 		jobPath = filepath.Join(opt.DataDir, "scheduler", "jobs.json")
@@ -254,6 +253,12 @@ func New(reg *registry.Registry, db *tsdb.Store, sched *collect.Scheduler, opt O
 	fileRoot := opt.FileRoot
 	if fileRoot == "" && opt.Files != nil {
 		fileRoot = opt.Files.Dir
+	}
+	s.transfers = filetransfer.Open(s.transferAction, opt.DataDir, fileRoot, s.log)
+	if opt.Files != nil {
+		if err := opt.Files.RecoverTransfers(s.transfers.PrivateDir()); err != nil {
+			s.log.Warn("could not recover interrupted transfer stage", "error", err)
+		}
 	}
 	s.downloads = downloads.New(fileRoot)
 	s.uiTickets = map[string]uiTicket{}

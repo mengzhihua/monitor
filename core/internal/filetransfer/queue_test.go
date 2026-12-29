@@ -55,7 +55,7 @@ func stores(t *testing.T) (string, string, Run) {
 		if node == "a" && (action == "stat" || action == "list" || action == "read-chunk") {
 			return a.RunContext(ctx, action, args)
 		}
-		if node == "b" && (action == "list" || action == "mkdir" || strings.HasPrefix(action, "upload")) {
+		if node == "b" && (action == "stat" || action == "list" || action == "mkdir" || strings.HasPrefix(action, "upload")) {
 			return b.RunContext(ctx, action, args)
 		}
 		return nil, fmt.Errorf("unexpected call: %s/%s", node, action)

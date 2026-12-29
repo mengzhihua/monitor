@@ -40,7 +40,7 @@ func TestDesktopTransferHubStreamMQTT(t *testing.T) {
 	for _, token := range []string{alice, "bob-test"} {
 		shellRequest(t, server, "/api/v1/plugins/cloud-desktop", token, `{"enabled":true}`, server.URL, 200)
 	}
-	for _, action := range []string{"transfers?node=", "transfer-start", "transfer-cancel", "transfer-resume", "transfer-clear"} {
+	for _, action := range []string{"transfers?node=", "transfer-start", "transfer-cancel", "transfer-resume", "transfer-remove", "transfer-clear"} {
 		run(action, alice, `{"unknown":true}`, 400)
 	}
 	run("transfer-start", alice, `{"to":"agent-1"}`, 400)
@@ -113,7 +113,7 @@ func TestDesktopTransferHubStreamMQTT(t *testing.T) {
 	if got := run("transfers", "bob-test", "{}", 200); strings.TrimSpace(got) != "[]" {
 		t.Fatal("second account saw jobs")
 	}
-	for _, action := range []string{"transfer-resume", "transfer-cancel", "transfer-details"} {
+	for _, action := range []string{"transfer-resume", "transfer-cancel", "transfer-details", "transfer-remove"} {
 		run(action, "bob-test", `{"id":"00000000000000000000000000000001"}`, 404)
 	}
 	run("transfer-clear", "bob-test", "{}", 200)
