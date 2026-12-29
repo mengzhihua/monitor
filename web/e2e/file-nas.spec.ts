@@ -1,5 +1,6 @@
 import { createServer } from 'node:http'
 import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test'
+import { serveMonitorPath } from './monitor-path'
 
 const user = 'browser-admin-token'
 const other = 'browser-admin-b-token'
@@ -38,13 +39,8 @@ test('app center is lazy, searchable, account scoped and revocable under the mon
     const url = new URL(req.url())
     if (/\/(containers|storage|shares|downloads|resource-monitor|webdav)$/.test(url.pathname)) calls.push(url.pathname)
   })
-  // Forward the /mon/ entry without changing the document origin or its browser URL.
-  await page.route('**/mon/**', async route => {
-    const url = new URL(route.request().url())
-    url.pathname = url.pathname.slice(4)
-    await route.continue({ url: url.href })
-  })
-  await page.goto('/mon' + home)
+  const { origin, escaped } = await serveMonitorPath(page, baseURL!)
+  await page.goto(origin + '/mon' + home)
   await expect(application(page, 'Docker 容器')).toBeVisible()
   await expect(desktop(page).locator('.host-card')).toContainText('browser-test')
   await page.screenshot({ path: info.outputPath('desktop.png'), scale: 'css' })
@@ -82,11 +78,11 @@ test('app center is lazy, searchable, account scoped and revocable under the mon
   await expect(application(page, 'WebDAV')).toBeVisible()
   await enable(request, baseURL!, true, other)
   try {
-    await page.goto('/mon/?view=files&token=' + other)
+    await page.goto(origin + '/mon/?view=files&token=' + other)
     await expect(application(page, 'Docker 容器')).toBeVisible()
     await expect(application(page, 'WebDAV')).toHaveCount(0)
   } finally { await enable(request, baseURL!, false, other) }
-  await page.goto('/mon' + home)
+  await page.goto(origin + '/mon' + home)
   await application(page, 'WebDAV').click()
   await button(win(page), '取消固定到桌面').click()
   await button(win(page), '最小化窗口').click()
@@ -95,6 +91,7 @@ test('app center is lazy, searchable, account scoped and revocable under the mon
   await enable(request, baseURL!, false)
   await expect(page.locator('.explorer')).toHaveCount(0, { timeout: 12000 })
   await expect(task(page, 'WebDAV')).toHaveCount(0)
+  expect([...escaped]).toEqual([])
 })
 
 test('changing credentials in place closes desktop apps and rechecks pins and access before showing the next account', async ({ page, request, baseURL }) => {

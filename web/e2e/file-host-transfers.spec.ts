@@ -6,6 +6,7 @@ import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { serveMonitorPath } from './monitor-path'
 import type { NodeInfo } from '../src/api/hub/types'
 
 // Separate, short-lived Hub and Agent. No real installation or retained credentials.
@@ -107,17 +108,20 @@ ${extra}
         unexpected.push(new URL(request.url()).pathname)
       }
     })
+    const proxy = mobile ? await serveMonitorPath(page, origin) : undefined
+    const browserOrigin = proxy?.origin ?? origin
     await page.addInitScript(({ origin, token }) => {
       if (location.origin === origin) sessionStorage.setItem('monitor.token', token)
-    }, { origin, token })
+    }, { origin: browserOrigin, token })
     if (mobile) await page.setViewportSize({ width: 320, height: 680 })
-    await page.goto(origin + '/?view=files&fileNode=local&file=/')
+    await page.goto(browserOrigin + (mobile ? '/mon' : '') + '/?view=files&fileNode=local&file=/')
     const item = (name: string) => page.locator('.pane .item').filter({ hasText: name })
     const button = (name: string) => page.getByRole('button', { name, exact: true })
     const tool = (name: string) => page.locator('.toolbar').getByRole('button', { name, exact: true })
     const center = page.getByRole('region', { name: '传输任务', exact: true })
     const dialog = page.getByRole('dialog', { name: '跨主机复制', exact: true })
     const home = page.getByRole('navigation', { name: '文件路径' }).getByRole('button', { name: '我的电脑' })
+    await expect(item('项目资料')).toBeVisible({ timeout: 15000 })
     await item('项目资料').click()
     await item('说明.txt').getByRole('checkbox').click()
     await expect(page.locator('.browser footer')).toContainText('已选 2 项')
@@ -231,6 +235,7 @@ ${extra}
     await expect(center).toContainText('还没有跨主机复制任务')
     expect(await readdir(target)).toHaveLength(3)
     expect(unexpected).toEqual([])
+    if (proxy) expect([...proxy.escaped]).toEqual([])
   } finally {
     try { await Promise.all(children.map(stop)) }
     finally { await rm(root, { recursive: true, force: true }) }
