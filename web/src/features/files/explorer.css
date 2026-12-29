@@ -767,15 +767,13 @@ pre {
   }
   header {
     flex-wrap: wrap;
+    padding: 6px;
   }
   header label {
     width: 100%;
   }
   header input {
     width: 100%;
-  }
-  header {
-    padding: 6px;
   }
   .toolbar-row {
     padding-inline: 6px;
@@ -855,52 +853,86 @@ pre {
   }
 }
 
+/* A paused transfer still needs a usable file list on short screens. */
 @media (max-height: 650px) {
-  /* A sticky heading can cover the entire list when a transfer needs attention. */
-  .cols {
-    position: static;
-  }
-  .transfer-queues {
-    max-height: min(42%, 24dvh);
-  }
-}
-
-/* Leave space for the file list when the phone turns sideways. */
-@media (max-height: 510px) {
   .browser {
     overflow-y: auto;
   }
-  header, footer, .toolbar {
+  .toolbar {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 3px;
+    height: 52px;
+    padding-inline: 6px;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    white-space: nowrap;
+    border-bottom: 1px solid #e0e5ed;
+  }
+  .toolbar-row {
+    display: contents;
+  }
+  .toolbar .download-action {
+    order: -1;
+  }
+  .transfer-progress, .transfer-queues {
+    flex: none;
+  }
+  .transfer-queues {
+    max-height: min(42%, 24dvh);
+    container-type: inline-size;
+  }
+  @container (min-width: 500px) {
+    .download-queue {
+      flex-wrap: nowrap;
+    }
+    .download-queue > [role='status'] {
+      flex: 1;
+    }
+    .download-queue .queue-actions {
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      max-width: 54%;
+      white-space: nowrap;
+    }
+    .download-queue .queue-actions button {
+      flex: none;
+    }
+  }
+  .body {
+    min-height: 116px;
+  }
+  .cols {
+    position: static;
+  }
+  .pane {
+    overscroll-behavior-y: auto;
+    padding: 5px 10px;
+  }
+  h2 {
+    font-size: 14px;
+    margin-bottom: 4px;
+  }
+  header label {
+    padding-block: 0;
+  }
+  footer {
+    padding-block: 5px;
+  }
+}
+
+@media (max-height: 510px) {
+  header, footer {
     flex: none;
     flex-wrap: nowrap;
     padding: 3px 8px;
   }
   header label {
     width: min(30%, 175px);
-    padding-block: 0;
   }
   header label input {
     min-width: 0;
-  }
-  .toolbar {
-    display: flex;
-    overflow-x: auto;
-    scrollbar-width: thin;
-    padding: 0;
-  }
-  .toolbar-row {
-    flex: none;
-    overflow: visible;
-  }
-  .body {
-    min-height: 116px;
-  }
-  .pane {
-    padding: 5px 10px;
-  }
-  h2 {
-    font-size: 14px;
-    margin-bottom: 4px;
   }
   footer {
     overflow-x: auto;

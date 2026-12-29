@@ -77,6 +77,14 @@ test('a paused download keeps the last complete block on refresh and ignores a l
   await expect(panel).toContainText(name)
   await expect(panel).toContainText('512.0 KiB')
   expect((await page.locator('.pane').boundingBox())!.height).toBeGreaterThan(90)
+  if (info.project.name === 'mobile') {
+    // Keep the queue usable when rotating with an in-flight checkpoint.
+    for (const viewport of [{ width: 690, height: 360 }, { width: 320, height: 568 }]) {
+      await page.setViewportSize(viewport)
+      await expect(page.locator('.pane')).toBeInViewport({ ratio: 0.85 })
+      await expect(button(page, '继续下载')).toBeInViewport({ ratio: 0.95 })
+    }
+  }
   await button(page, '最小化窗口').click()
   await expect(task).toContainText('已暂停')
   await task.click()
