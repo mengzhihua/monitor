@@ -266,10 +266,22 @@ func (q *Queue) save(t *task) error {
 }
 
 func (q *Queue) forget(t *task) error {
-	if q.dir != "" {
-		if err := os.Remove(filepath.Join(q.dir, t.filename())); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return ErrStorage
-		}
+	if q.dir == "" {
+		return nil
+	}
+	// Windows can return ErrNotExist for a child of a regular file.
+	// Treat a missing job as cleared only inside an intact queue directory.
+	info, err := os.Lstat(q.dir)
+	if err != nil || !info.IsDir() {
+		return ErrStorage
+	}
+	name := filepath.Join(q.dir, t.filename())
+	info, err = os.Lstat(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil || !info.Mode().IsRegular() || os.Remove(name) != nil {
+		return ErrStorage
 	}
 	return nil
 }

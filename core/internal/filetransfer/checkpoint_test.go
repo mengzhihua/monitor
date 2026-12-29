@@ -176,13 +176,26 @@ func TestRecoveryIsolationAndCorruption(t *testing.T) {
 	if err := os.Rename(q.dir, q.dir+".old"); err != nil {
 		t.Fatal(err)
 	}
+	if err := restored.Remove(user, r.ID); !errors.Is(err, ErrStorage) || len(restored.List(user)) != 1 {
+		t.Fatal("missing queue must not discard a recoverable job")
+	}
 	write(t, dir, "transfer-queue", []byte("blocked"))
 	if _, err := restored.Start(user, request(3, "hello"), allow); !errors.Is(err, ErrStorage) {
 		t.Fatal("write without storage")
 	}
-	if err := restored.Clear(user); err == nil || len(restored.List(user)) != 1 {
+	if err := restored.Clear(user); !errors.Is(err, ErrStorage) || len(restored.List(user)) != 1 {
 		t.Fatal("claimed failed clear succeeded")
 	}
+	if err := os.Remove(q.dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(q.dir+".old", q.dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := restored.Clear(user); err != nil || len(restored.List(user)) != 0 {
+		t.Fatal("clear did not recover after restoring storage")
+	}
+	assertFile(t, q.dir, name, []byte("{"))
 }
 
 func TestRecoveryBoundedHistory(t *testing.T) {
