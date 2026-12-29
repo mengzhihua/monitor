@@ -30,6 +30,10 @@ let historyRequest: AbortController | undefined
 let historyURL = ''
 const unsubscribe = auth.onChange(() => {
   diagnosticRequest?.abort()
+  node.value = historyHost.value = historyURL = ''
+  path.value = '.'
+  mode.value = 'connection'
+  failuresOnly.value = false
   busy.value = false
   result.value = ''
   historyRequest?.abort()

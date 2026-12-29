@@ -45,7 +45,7 @@ const media = window.matchMedia('(max-width: 760px)')
 const isMobile = ref(media.matches)
 const syncMobile = () => { isMobile.value = media.matches }
 const {
-  info, charts, error, needToken, tokenInput, loginError, connected, oidcAvailable,
+  info, charts, error, needToken, checkingAccount, recheckAccount, tokenInput, loginError, connected, oidcAvailable,
   alarms, alarmLog, functions, nodes, selectedNode, nodeNotice, isHub, currentNode,
   healthOn, raised, logsAvailable, refresh, setCloudDesktop, selectNode, forgetNode, refreshAlarms,
   submitToken: submitSessionToken, logout: logoutSession,
@@ -69,13 +69,18 @@ const pluginModules = computed<WorkspaceModule[]>(() => (pluginCatalog.value?.pl
     return next
   }))
 const availableModules = computed(() => [...modules, ...pluginModules.value].filter(module => !module.available || module.available(context.value)))
+let pluginRevision = 0
 async function refreshPluginUIs() {
-  if (!context.value.admin || !context.value.personal || !context.value.authenticated || !context.value.platform?.capabilities.includes('plugins.catalog.v1')) {
+  if (checkingAccount.value || !context.value.admin || !context.value.personal || !context.value.authenticated || !context.value.platform?.capabilities.includes('plugins.catalog.v1')) {
+    pluginRevision++
     pluginCatalog.value = null
     return
   }
-  try { pluginCatalog.value = await pluginsApi.catalog() }
-  catch { pluginCatalog.value = null }
+  const revision = pluginRevision
+  try {
+    const catalog = await pluginsApi.catalog()
+    if (revision === pluginRevision) pluginCatalog.value = catalog
+  } catch { if (revision === pluginRevision) pluginCatalog.value = null }
 }
 const activeModule = computed(() => availableModules.value.find(module => module.id === workspace.value))
 const desktopGate = computed(() => {
@@ -181,7 +186,11 @@ const moduleProps = computed(() => {
   const role = info.value?.user?.role || 'viewer'
   switch (workspace.value) {
     case 'storage': return { desktopEnabled: availableModules.value.some(m => m.id === 'files') }
-    case 'files': return { catalog: desktopCatalog.value, account: info.value?.user?.name || '', httpMode: context.value.platform?.cloud_desktop_http_required === true, startAnalysis: fromStorage.value }
+    case 'files': return {
+      catalog: desktopCatalog.value, account: info.value?.user?.name || '',
+      accountCheck: checkingAccount.value ? (error.value ? 'failed' : 'pending') : undefined,
+      httpMode: context.value.platform?.cloud_desktop_http_required === true, startAnalysis: fromStorage.value,
+    }
     case 'operations': return { role }
     case 'setup': return { role }
     case 'services': return { role }
@@ -207,6 +216,7 @@ function desktopChanged(enabled: boolean, allowHTTP?: boolean) {
 }
 const moduleEvents = computed(() => ({
   close: closeModule,
+  ...(workspace.value === 'files' ? { sessionChanged: recheckAccount } : {}),
   ...(workspace.value === 'storage' ? { analyze: () => { if (navigate('files')) fromStorage.value = true }, plugins: () => navigate('plugins') } : {}),
   ...(workspace.value === 'plugins' ? {
     desktopChanged,
@@ -255,7 +265,7 @@ function popstate(event: PopStateEvent) {
   if (node !== selectedNode.value) void selectNode(node)
   writeURL()
 }
-watch(() => `${context.value.admin}:${context.value.personal}:${context.value.authenticated}:${context.value.platform?.capabilities.join(',')}`, () => { void refreshPluginUIs() }, { immediate: true })
+watch(() => `${checkingAccount.value}:${context.value.admin}:${context.value.personal}:${context.value.authenticated}:${context.value.platform?.capabilities.join(',')}`, () => { void refreshPluginUIs() }, { immediate: true })
 let pluginUITimer = 0
 onMounted(() => { history.replaceState(historyState(), '', location.href); currentURL = location.href; media.addEventListener('change', syncMobile); window.addEventListener('popstate', popstate); pluginUITimer = window.setInterval(() => { void refreshPluginUIs() }, 5000) })
 onBeforeUnmount(() => { media.removeEventListener('change', syncMobile); window.removeEventListener('popstate', popstate); window.clearInterval(pluginUITimer) })

@@ -27,6 +27,7 @@ export function useMonitorSession(options: MonitorSessionOptions) {
   const charts = ref<Chart[]>([])
   const error = ref('')
   const needToken = ref(false)
+  const checkingAccount = ref(false)
   const tokenInput = ref('')
   const loginError = ref('')
   const connected = ref(false)
@@ -161,14 +162,15 @@ export function useMonitorSession(options: MonitorSessionOptions) {
     const request = context()
     try {
       const [metadata, chartResponse] = await Promise.all([monitoringApi.info(signal), monitoringApi.charts(signal)])
-      if (!isCurrent(request, signal)) return
+      if (token !== auth.token || !isCurrent(request, signal)) return
       // A saved setting or live update may arrive while this snapshot is loading.
-      if (revision !== desktopRevision && token === auth.token && typeof metadata.platform?.cloud_desktop === 'boolean'
+      if (revision !== desktopRevision && typeof metadata.platform?.cloud_desktop === 'boolean'
         && typeof info.value?.platform?.cloud_desktop === 'boolean') {
         metadata.platform.cloud_desktop = info.value.platform.cloud_desktop
         metadata.platform.cloud_desktop_allow_http = info.value.platform.cloud_desktop_allow_http
       }
       info.value = metadata
+      checkingAccount.value = false
       await refreshNodes(signal)
       if (!isCurrent(request, signal)) return
       // Updating existing metadata objects keeps chart instances and subscriptions stable.
@@ -193,6 +195,22 @@ export function useMonitorSession(options: MonitorSessionOptions) {
       }
       error.value = String(reason)
     }
+  }
+
+  // A same-tab credential change can leave the previous live connection and
+  // personal desktop visible until the next 30-second poll.
+  function recheckAccount() {
+    if (disposed) return
+    checkingAccount.value = true
+    error.value = ''
+    generation++
+    activeLoad?.abort()
+    cancelAlarmReads()
+    live.stop()
+    connected.value = false
+    nodes.value = []
+    clearNodeData()
+    void refresh()
   }
 
   async function selectNode(id: string) {
@@ -356,7 +374,7 @@ export function useMonitorSession(options: MonitorSessionOptions) {
     activeLoad = controller
     try {
       await load(controller.signal)
-      if (isCurrent(request, controller.signal) && !needToken.value && info.value) live.start()
+      if (isCurrent(request, controller.signal) && !checkingAccount.value && !needToken.value && info.value) live.start()
     } finally {
       signal.removeEventListener('abort', abort)
       if (activeLoad === controller) activeLoad = undefined
@@ -377,7 +395,7 @@ export function useMonitorSession(options: MonitorSessionOptions) {
   })
 
   return {
-    info, charts, error, needToken, tokenInput, loginError, connected, oidcAvailable, setCloudDesktop,
+    info, charts, error, needToken, checkingAccount, recheckAccount, tokenInput, loginError, connected, oidcAvailable, setCloudDesktop,
     alarms, alarmLog, functions, nodes, selectedNode, nodeNotice, isHub, currentNode,
     healthOn, raised, logsAvailable, refresh, selectNode, forgetNode, refreshAlarms, submitToken, logout,
   }

@@ -20,10 +20,10 @@ import { disconnected, fileMessage } from './fileErrors'
 import { shortcutKey, useDesktopShortcuts, type DesktopShortcut } from './desktopShortcuts'
 import { useFileFavorites } from './favorites'
 
-const props = defineProps<{ catalog: DesktopCatalog; account: string; httpMode: boolean; startAnalysis?: boolean }>()
+const props = defineProps<{ catalog: DesktopCatalog; account: string; accountCheck?: 'pending' | 'failed'; httpMode: boolean; startAnalysis?: boolean }>()
 const { shortcuts, save } = useDesktopShortcuts(() => props.account)
 const { favorites, save: saveFavorite, has: isFavorite } = useFileFavorites(() => props.account)
-defineEmits<{ close: [] }>()
+const emit = defineEmits<{ close: []; sessionChanged: [] }>()
 type Entry = { name: string; kind: 'folder' | 'file' | 'other'; size: number; modified: number; mode?: string }
 type DirectoryWindow = { items: Entry[]; batch: number; batches: number; count: number; skipped: number; partial?: boolean }
 type SearchHit = Entry & { path: string }
@@ -1334,6 +1334,7 @@ async function restoreVersion(id: string) {
 }
 const unsubscribe = auth.onChange(() => {
   desktop.value?.resetApplications()
+  emit('sessionChanged')
   downloads.cancel()
   replacement.value = undefined
   clipboardLifetime.abort()
@@ -1377,7 +1378,13 @@ onBeforeUnmount(() => {
 <template>
   <Teleport to="body"
     ><dialog ref="windowDialog" class="explorer" @pointerdown.capture="dismissOutsideMenu" @cancel.prevent="desktop?.exit()" aria-label="文件管理">
-      <FileDesktop ref="desktop" :catalog="catalog" :account="account" :http-mode="httpMode" :nodes="nodes" :recent="recentHosts" :shortcuts="shortcuts" :shortcut-error="shortcutError" @unpin="setPinned($event, false)" :busy="busy || downloading" :inventory-error="inventoryError" :loading="loadingNodes"
+      <p v-if="accountCheck" class="account-check" role="status">
+        <template v-if="accountCheck === 'failed'">
+          暂时无法验证当前账号，云桌面已暂停。<button @click="emit('sessionChanged')">重新验证</button>
+        </template>
+        <template v-else>正在确认当前账号及云桌面权限…</template>
+      </p>
+      <FileDesktop v-show="!accountCheck" ref="desktop" :catalog="catalog" :account="account" :http-mode="httpMode" :nodes="nodes" :recent="recentHosts" :shortcuts="shortcuts" :shortcut-error="shortcutError" @unpin="setPinned($event, false)" :busy="busy || downloading" :inventory-error="inventoryError" :loading="loadingNodes"
         :transfer-status="transferStatus" :locate-blocked="busy || !!pausedUpload" @locate="locate"
         @refresh="loadNodes" @navigate="go" @close-files="closeFiles" @exit="$emit('close')">
       <aside class="rail">
@@ -1456,21 +1463,8 @@ onBeforeUnmount(() => {
           /></label>
         </header>
         <div class="toolbar">
-          <template v-if="place.node && place.trash">
-            <button :disabled="busy" @click="go(place.node)">返回目录</button>
-            <button v-if="selection.length" :disabled="busy" @click="restoreSelected">还原</button>
-            <button v-if="selection.length" :disabled="busy" @click="ask('purge')">永久删除</button>
-            <button v-if="trashItems.length" :disabled="busy" @click="ask('emptyTrash')">清空回收站</button>
-          </template>
-          <template v-else-if="place.node"
-            ><button :disabled="busy" @click="up">上级</button>
-            <button v-if="selection.length" class="download-action"
-              :disabled="busy || downloading"
-              :title="selection.some(item => item.kind !== 'file') ? '先在主机上压缩所选项目，再下载生成的 ZIP' : selection.length > 1 ? '打包为一个 ZIP 下载，不在主机上生成文件' : undefined"
-              @click="requestDownload"
-            >
-              <AppIcon name="download" :size="16" />{{ selection.length > 1 || selected?.kind !== 'file' ? '打包下载' : '下载' }}
-            </button>
+          <div v-if="place.node && !place.trash" class="toolbar-row" role="group" aria-label="目录操作">
+            <button :disabled="busy" @click="up">上级</button>
             <button v-if="place.node.local" ref="appsButton" :disabled="busy" :aria-expanded="menu?.submenu === 'apps'"
               @click="toggleFolderApps" @keydown.down.prevent="toggleFolderApps">
               <AppIcon name="grid" :size="16" />目录应用 ▾
@@ -1486,64 +1480,79 @@ onBeforeUnmount(() => {
             ><button :disabled="busy" @click="uploader?.click()"><AppIcon name="save" />上传</button
             ><input ref="uploader" type="file" multiple hidden :disabled="busy" @change="upload" /><span class="split" />
             <button v-if="currentShortcut" :disabled="busy" :aria-pressed="!!pinned" @click="setPinned(currentShortcut, !pinned)">{{ pinned ? '从桌面移除' : '固定到桌面' }}</button>
-            <button v-if="pageItems.length" :disabled="busy" @click="selectPage">{{ entries.length > 100 ? '全选本页' : '全选' }}</button>
-            <button v-if="picked.size" :disabled="busy" @click="clearSelection">清除选择</button>
-            <button v-if="selection.length" :disabled="busy" @click="remember('copy')">复制</button>
-            <button v-if="selection.length" :disabled="busy" @click="remember('cut')">剪切</button>
-            <button v-if="clip && clip.node === nodeKey()" :disabled="busy || clip.pasting" @click="paste">粘贴</button>
-            <button v-if="selection.length" :disabled="busy" @click="pack">压缩</button>
-            <button v-if="selection.length === 1 && isZip(selected)" :disabled="busy" @click="act('unzip', { path: entryPath(selection[0]!), dest: parentPath(entryPath(selection[0]!)) })">解压</button>
-            <button :disabled="busy" @click="share">分享</button>
-            <template v-if="selection.length"
-              ><button :disabled="busy || selection.length !== 1" @click="ask('rename')">重命名</button
-              ><button :disabled="busy" @click="ask('delete')">删除</button></template
-            ></template
-          >
-          <template v-else>
-            <strong class="host-heading">已注册主机</strong>
-            <div class="types host-filters" role="group" aria-label="主机状态">
-              <button v-for="group in hostGroups" :key="group.id" :aria-pressed="place.hostStatus === group.id"
-                @click="place.hostStatus = group.id">{{ group.label }} {{ group.count }}</button>
+          </div>
+          <div class="toolbar-row" role="group" aria-label="文件操作和视图">
+            <template v-if="place.node && place.trash">
+              <button :disabled="busy" @click="go(place.node)">返回目录</button>
+              <button v-if="selection.length" :disabled="busy" @click="restoreSelected">还原</button>
+              <button v-if="selection.length" :disabled="busy" @click="ask('purge')">永久删除</button>
+              <button v-if="trashItems.length" :disabled="busy" @click="ask('emptyTrash')">清空回收站</button>
+            </template>
+            <template v-else-if="place.node">
+              <button v-if="selection.length" class="download-action"
+                :disabled="busy || downloading"
+                :title="selection.some(item => item.kind !== 'file') ? '先在主机上压缩所选项目，再下载生成的 ZIP' : selection.length > 1 ? '打包为一个 ZIP 下载，不在主机上生成文件' : undefined"
+                @click="requestDownload"
+              >
+                <AppIcon name="download" :size="16" />{{ selection.length > 1 || selected?.kind !== 'file' ? '打包下载' : '下载' }}
+              </button>
+              <button v-if="pageItems.length" :disabled="busy" @click="selectPage">{{ entries.length > 100 ? '全选本页' : '全选' }}</button>
+              <button v-if="picked.size" :disabled="busy" @click="clearSelection">清除选择</button>
+              <button v-if="selection.length" :disabled="busy" @click="remember('copy')">复制</button>
+              <button v-if="selection.length" :disabled="busy" @click="remember('cut')">剪切</button>
+              <button v-if="clip && clip.node === nodeKey()" :disabled="busy || clip.pasting" @click="paste">粘贴</button>
+              <button v-if="selection.length" :disabled="busy" @click="pack">压缩</button>
+              <button v-if="selection.length === 1 && isZip(selected)" :disabled="busy" @click="act('unzip', { path: entryPath(selection[0]!), dest: parentPath(entryPath(selection[0]!)) })">解压</button>
+              <button :disabled="busy" @click="share">分享</button>
+              <button v-if="selection.length" :disabled="busy || selection.length !== 1" @click="ask('rename')">重命名</button>
+              <button v-if="selection.length" :disabled="busy" @click="ask('delete')">删除</button>
+            </template>
+            <template v-else>
+              <strong class="host-heading">已注册主机</strong>
+              <div class="types host-filters" role="group" aria-label="主机状态">
+                <button v-for="group in hostGroups" :key="group.id" :aria-pressed="place.hostStatus === group.id"
+                  @click="place.hostStatus = group.id">{{ group.label }} {{ group.count }}</button>
+              </div>
+            </template>
+            <div class="spacer" />
+            <div v-if="place.node" class="types" role="group" aria-label="类型">
+              <button
+                v-for="item in [
+                  ['all', '全部'],
+                  ['folder', '文件夹'],
+                  ['image', '图片'],
+                  ['doc', '文档'],
+                  ['archive', '压缩包'],
+                ] as const"
+                :key="item[0]"
+                :aria-pressed="place.typeFilter === item[0]"
+                @click="place.typeFilter = item[0]; place.page = 1"
+              >
+                {{ item[1] }}
+              </button>
             </div>
-          </template>
-          <div class="spacer" />
-          <div v-if="place.node" class="types" role="group" aria-label="类型">
+            <button v-if="place.node && layout === 'grid'" :aria-pressed="icons === 'large'" @click="iconSize(icons === 'large' ? 'small' : 'large')">
+              {{ icons === 'large' ? '大图标' : '小图标' }}
+            </button>
+            <select v-if="place.node" :value="sort" aria-label="排序" @change="order(($event.target as HTMLSelectElement).value as SortKey)">
+              <option v-for="column in sortColumns" :key="column.key" :value="column.key">按{{ column.label }}</option>
+            </select>
+            <button v-if="place.node" @click="order(sort)" :aria-label="sortDesc ? '切换排序方向，当前降序' : '切换排序方向，当前升序'">
+              {{ sortDesc ? '降序 ↓' : '升序 ↑' }}
+            </button>
             <button
-              v-for="item in [
-                ['all', '全部'],
-                ['folder', '文件夹'],
-                ['image', '图片'],
-                ['doc', '文档'],
-                ['archive', '压缩包'],
-              ] as const"
-              :key="item[0]"
-              :aria-pressed="place.typeFilter === item[0]"
-              @click="place.typeFilter = item[0]; place.page = 1"
+              v-for="v in ['grid', 'list'] as const"
+              :key="v"
+              :aria-label="v === 'grid' ? '图标视图' : '列表视图'"
+              :aria-pressed="layout === v"
+              @click="view(v)"
             >
-              {{ item[1] }}
+              <AppIcon :name="v" />
+            </button>
+            <button aria-label="详情" :aria-pressed="details" @click="details = !details">
+              <AppIcon name="info" />
             </button>
           </div>
-          <button v-if="place.node && layout === 'grid'" :aria-pressed="icons === 'large'" @click="iconSize(icons === 'large' ? 'small' : 'large')">
-            {{ icons === 'large' ? '大图标' : '小图标' }}
-          </button>
-          <select v-if="place.node" :value="sort" aria-label="排序" @change="order(($event.target as HTMLSelectElement).value as SortKey)">
-            <option v-for="column in sortColumns" :key="column.key" :value="column.key">按{{ column.label }}</option>
-          </select>
-          <button v-if="place.node" @click="order(sort)" :aria-label="sortDesc ? '切换排序方向，当前降序' : '切换排序方向，当前升序'">
-            {{ sortDesc ? '降序 ↓' : '升序 ↑' }}
-          </button>
-          <button
-            v-for="v in ['grid', 'list'] as const"
-            :key="v"
-            :aria-label="v === 'grid' ? '图标视图' : '列表视图'"
-            :aria-pressed="layout === v"
-            @click="view(v)"
-          >
-            <AppIcon :name="v" />
-          </button>
-          <button aria-label="详情" :aria-pressed="details" @click="details = !details">
-            <AppIcon name="info" />
-          </button>
         </div>
         <div v-if="progress" class="transfer-progress" role="status">
           <strong>{{ progress.percent == null ? '排队中' : progress.percent + '%' }}</strong>

@@ -23,6 +23,14 @@
 .explorer * {
   box-sizing: border-box;
 }
+.account-check {
+  margin: auto;
+  padding: 16px;
+  text-align: center;
+}
+.account-check button {
+  color: #205abd;
+}
 button,
 input,
 select {
@@ -102,7 +110,7 @@ h1 {
   flex-direction: column;
 }
 header,
-.toolbar,
+.toolbar-row,
 footer {
   display: flex;
   align-items: center;
@@ -146,9 +154,19 @@ header input {
   background: none;
 }
 .toolbar {
-  flex-wrap: wrap;
+  container-type: inline-size;
+}
+/* A selection must never move a file between the two clicks that open it. */
+.toolbar-row {
   background: white;
-  min-height: 48px;
+  height: 48px;
+  padding-block: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  white-space: nowrap;
+}
+.toolbar-row > * {
+  flex-shrink: 0;
 }
 .toolbar strong {
   padding-left: 6px;
@@ -156,6 +174,16 @@ header input {
 }
 .toolbar button {
   font-size: 13px;
+}
+@container (max-width: 1190px) {
+  .toolbar-row {
+    padding-inline: 8px;
+    gap: 2px;
+  }
+  .toolbar-row button {
+    padding-inline: 5px;
+    gap: 4px;
+  }
 }
 .toolbar .download-action {
   color: #1d57ad;
@@ -167,7 +195,7 @@ header input {
 }
 .split {
   width: 1px;
-  align-self: stretch;
+  height: 22px;
   background: #e0e5ed;
   margin: 4px 2px;
 }
@@ -746,18 +774,12 @@ pre {
   header input {
     width: 100%;
   }
-  .toolbar,
   header {
     padding: 6px;
   }
-  /* Keep the file rows in place when selection reveals additional actions. */
-  .toolbar {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    white-space: nowrap;
-  }
-  .toolbar > * {
-    flex-shrink: 0;
+  .toolbar-row {
+    padding-inline: 6px;
+    height: 52px;
   }
   .transfer-progress {
     gap: 6px;
@@ -840,6 +862,56 @@ pre {
   }
   .transfer-queues {
     max-height: min(42%, 24dvh);
+  }
+}
+
+/* Leave space for the file list when the phone turns sideways. */
+@media (max-height: 510px) {
+  .browser {
+    overflow-y: auto;
+  }
+  header, footer, .toolbar {
+    flex: none;
+    flex-wrap: nowrap;
+    padding: 3px 8px;
+  }
+  header label {
+    width: min(30%, 175px);
+    padding-block: 0;
+  }
+  header label input {
+    min-width: 0;
+  }
+  .toolbar {
+    display: flex;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    padding: 0;
+  }
+  .toolbar-row {
+    flex: none;
+    overflow: visible;
+  }
+  .body {
+    min-height: 116px;
+  }
+  .pane {
+    padding: 5px 10px;
+  }
+  h2 {
+    font-size: 14px;
+    margin-bottom: 4px;
+  }
+  footer {
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+  footer > * {
+    flex: none;
+  }
+  footer > .open-entry {
+    max-width: 40%;
+    order: -1;
   }
 }
 

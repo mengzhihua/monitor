@@ -118,8 +118,11 @@ function canLeave() {
 }
 function exit() { if (canLeave()) emit('exit') }
 function resetApplications() {
-  running.value = []
-  active.value = 'desktop'
+  // Files and diagnostics have their own session reset handlers. Keep an
+  // active one visible so the new account can resume from a clean view.
+  const keep = active.value === 'files' || active.value === 'diagnostics' ? active.value : undefined
+  running.value = keep ? [keep] : []
+  active.value = keep ?? 'desktop'
   folders.value = {}
   diagnosticLocation.value = undefined
   analysisLocation.value = undefined

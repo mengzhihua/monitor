@@ -106,6 +106,39 @@ test('a double click or double tap opens a folder when selection reveals toolbar
   await expect(page.getByRole('textbox', { name: '地址' })).toHaveValue('/' + folder + '/target')
 })
 
+test('selection keeps the same file under the pointer across toolbar breakpoints', async ({ page, request, baseURL, hasTouch }, info) => {
+  const folder = 'toolbar-' + info.project.name
+  const headers = { Authorization: 'Bearer browser-admin-token', Origin: baseURL! }
+  for (const path of [folder, folder + '/target']) {
+    expect((await request.post('/api/v1/files/mkdir', { headers, data: { path } })).ok()).toBe(true)
+  }
+  await page.goto('/?view=files&fileNode=local&file=' + folder + '/&token=browser-admin-token')
+  const target = page.locator('.pane .item').filter({ hasText: 'target' })
+  await expect(target).toBeVisible()
+  const check = target.getByRole('checkbox')
+  const widths = hasTouch ? [320, 390, 720] : [760, 1024, 1280, 1440, 1680]
+  for (const [index, width] of widths.entries()) {
+    await page.setViewportSize({ width, height: 800 })
+    await page.getByRole('button', { name: index % 2 ? '图标视图' : '列表视图' }).click()
+    const before = await target.boundingBox()
+    await check.click()
+    await expect(page.locator('.toolbar .download-action')).toBeEnabled()
+    expect(await target.boundingBox(), 'width ' + width).toEqual(before)
+    await check.click()
+    await expect(target).toHaveAttribute('aria-pressed', 'false')
+  }
+  if (hasTouch) {
+    await page.setViewportSize({ width: 690, height: 360 })
+    await page.getByRole('button', { name: '列表视图' }).click()
+    await target.click()
+    await expect(target).toBeInViewport({ ratio: 0.7 })
+    await expect(page.locator('.pane')).toBeInViewport({ ratio: 0.9 })
+    const address = page.getByRole('textbox', { name: '地址' })
+    await address.click()
+    await expect(address).toBeInViewport({ ratio: 0.9 })
+  }
+})
+
 test('batch operations and shared locations use the visible directory and selection', async ({ page }, info) => {
   await page.goto('/?view=files&fileNode=local&file=/&token=browser-admin-token')
   const pane = page.locator('.pane')
@@ -342,6 +375,7 @@ test('a partial move shows completed files and retries only the remaining select
   await expect(item('a.txt')).toBeVisible()
   await expect(item('b.txt')).toBeVisible()
   await item('dest').dblclick()
+  await expect(page.getByRole('textbox', { name: '地址' })).toHaveValue('/' + folder + '/dest')
   await item('b.txt').click()
   await tool('重命名').click()
   await page.getByRole('textbox', { name: '名称' }).fill('original.txt')

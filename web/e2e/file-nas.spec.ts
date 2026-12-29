@@ -97,6 +97,43 @@ test('app center is lazy, searchable, account scoped and revocable under the mon
   await expect(task(page, 'WebDAV')).toHaveCount(0)
 })
 
+test('changing credentials in place closes desktop apps and rechecks pins and access before showing the next account', async ({ page, request, baseURL }) => {
+  const switchAccount = (token: string) => page.evaluate(value => {
+    const frame = document.createElement('iframe')
+    frame.hidden = true
+    document.body.appendChild(frame)
+    frame.contentWindow!.sessionStorage.setItem('monitor.token', value)
+  }, token)
+  await enable(request, baseURL!, true, other)
+  try {
+    await page.goto(home)
+    await application(page, '应用中心').click()
+    await button(win(page), '固定到桌面WebDAV').click()
+    await button(win(page), '打开WebDAV').click()
+    await expect(win(page).getByRole('region', { name: 'WebDAV' })).toBeVisible()
+    await button(win(page), '最小化窗口').click()
+    await expect(application(page, 'WebDAV')).toBeVisible()
+    await application(page, 'Docker 容器').click()
+    await expect(win(page).getByRole('region', { name: '本机容器' })).toBeVisible()
+    // Losing the first account check must leave no clickable shortcuts from the old account.
+    await page.route('**/api/v1/info', route => route.fulfill({ status: 503 }), { times: 1 })
+    const failed = page.waitForResponse(res => res.url().endsWith('/api/v1/info') && res.status() === 503)
+    await switchAccount(other)
+    await failed
+    await expect(page.locator('.desktop-shell')).toBeHidden()
+    await expect(page.locator('.desktop-application')).toHaveCount(0)
+    await page.getByRole('button', { name: '重新验证' }).click()
+    await expect(application(page, 'Docker 容器')).toBeVisible()
+    await expect(application(page, 'WebDAV')).toHaveCount(0)
+    await expect(task(page, 'WebDAV')).toHaveCount(0)
+    await expect(task(page, 'Docker 容器')).toHaveCount(0)
+    await switchAccount(user)
+    await expect(application(page, 'WebDAV')).toBeVisible()
+    await switchAccount('browser-viewer-token')
+    await expect(page.locator('.explorer')).toHaveCount(0)
+  } finally { await enable(request, baseURL!, false, other) }
+})
+
 test('Docker filters, confirmations, single submission, recovery and mapped bind mounts', async ({ page, request, baseURL }, info) => {
   const dir = '服务数据-' + info.project.name
   await mkdir(request, baseURL!, dir)
